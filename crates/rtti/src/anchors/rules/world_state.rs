@@ -1,12 +1,12 @@
 //! Anchor rules for the `world_state` capability's classes.
 
-use super::super::{Anchor::Holds, Rule, Slots::AtLeast, Source};
+use super::super::{Anchor::Holds, Rule, Slots::AtLeast, Source::Literal};
 
 pub const RULES: &[Rule] = &[
-    // `ServerLevel` may gain virtuals between game versions, so `_subTick` can
-    // move: LeviLamina's headers give `ILevel` 405 virtuals and `Level` 5 more,
-    // `_subTick` among them. The override builds a lambda of its own and
-    // names its profiler scope; the rule resolves uniquely on the public game.
+    // `ServerLevel` may gain virtuals between game versions, so its slots
+    // move: LeviLamina's headers give `ILevel` 405 virtuals and `Level` 5 more.
+    // `_subTick` names its profiler scope and watches the dynamic properties
+    // saved each minute, which the capability reads.
     Rule {
         class: "ServerLevel",
         offset: 0,
@@ -14,10 +14,12 @@ pub const RULES: &[Rule] = &[
         shared: None,
         anchors: &[
             Holds {
-                source: Source::Lambda("ServerLevel::_subTick"),
+                source: Literal("Server Level - tick"),
             },
             Holds {
-                source: Source::Literal("Server Level - tick"),
+                source: Literal(
+                    "%.2f MB of dynamic properties were saved during the last minute, exceeding the %d MB threshold.",
+                ),
             },
         ],
     },

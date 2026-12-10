@@ -7,9 +7,10 @@ description: Use when adding, fixing or reviewing a string-anchor rule in crates
 
 Public game builds ship without the game's RTTI, so the unstable layer cannot find a class by
 name there. An anchor rule finds the class's vtable through things its code still uses: string
-literals, the type names of `std::function` lambdas, and imported functions. Read the module
-comment at the top of `crates/rtti/src/anchors.rs` first; it explains how vtables and function
-extents are found.
+literals (log and error messages, profiler scope names, the names of systems a module registers)
+and imported functions. Read the
+module comment at the top of `crates/rtti/src/anchors.rs` first; it explains how vtables and
+function extents are found.
 
 ## Where things live
 
@@ -30,7 +31,6 @@ Every part of a rule must hold on public builds and come from a public source:
   class first, destructor at 0; an override keeps its base slot.
 - **`Literal`:** a string that exists in the public executable:
   `grep -c -a -F -- "<string>" <public Minecraft.Windows.exe>` must be at least 1.
-- **`Lambda("Class::method")`:** a method LeviLamina's headers list for that class.
 - **`Import("<decorated name>")`:** a function the game imports by name from a DLL it ships
   (for example Gameface's exports), visible in the public executable's import table.
 
@@ -44,7 +44,6 @@ make a rule easier. A build with RTTI is only for checking that a rule found the
 | Source | Matches code that |
 | --- | --- |
 | `Literal(s)` | loads the address of the NUL-terminated string `s` |
-| `Lambda("Class::method")` | builds a `std::function` from a lambda declared in that method |
 | `Import(name)` | calls the imported function through its import address table slot |
 
 `Anchor` says how the source ties to the vtable. Every anchor of a rule must hold; the first one
@@ -52,9 +51,9 @@ picks the candidates, so put the most selective first.
 
 | Anchor | Holds when | Example |
 | --- | --- | --- |
-| `Slot { slot, source }` | the function in `slot` uses `source` | `ClientAnimationComponent` slot 4, a lambda in `ensureClientAnimationComponentIsInitialized` |
+| `Slot { slot, source }` | the function in `slot` uses `source` | `UIScene` slot 19, which names its profiler scope `UIScene - render` |
 | `Calls { slot, source, depth }` | the function in `slot` uses `source` itself or in a function it reaches within `depth` direct calls | `ActorAnimationControllerStatePlayer` slot 1, whose error string can sit in a helper |
-| `Holds { source }` | some slot uses `source`; for classes that may gain virtuals, where the slot moves | `ServerLevel`, by `ServerLevel::_subTick` and its profiler scope |
+| `Holds { source }` | some slot uses `source`; for classes that may gain virtuals, where the slot moves | `ServerLevel`, by its `_subTick` profiler scope |
 | `Stored { source, depth }` | a function that uses `source` (or one it reaches) stores the vtable at the rule's offset: a constructor | `OreUI::EmptyLogHandler`, whose constructor calls Gameface's exported base constructor |
 | `Sibling { class, offset }` | every store of an earlier rule's vtable stores this one next to it through the same register: two subobjects of one object | `ServerInstance` +0x38 beside +0x18 |
 | `After { class, offset }` | this vtable starts right after an earlier rule's | `VanillaCameraAPI` after `CameraAPI` |
@@ -73,7 +72,7 @@ one family instead of being ambiguous (`ContentLogFileEndPoint`).
 ## Writing or fixing a rule
 
 1. Read the class in LeviLamina: its bases, virtuals and slot count. Pick the slots whose
-   functions are most likely to keep a distinctive string, lambda or import.
+   functions are most likely to keep a distinctive string or import.
 2. Find a candidate source in the public executable. Error and log strings, profiler scope names
    and Ore UI routes are good; short or generic strings are not.
 3. Add the rule to the capability's file under `rules/`. Write a comment that says which header
@@ -98,7 +97,7 @@ one family instead of being ambiguous (`ContentLogFileEndPoint`).
 
 ## When no anchor exists
 
-Some classes keep no string, lambda or import of their own, such as EnTT's storage templates.
+Some classes keep no string or import of their own, such as EnTT's storage templates.
 Identify them from the data at runtime instead: follow pointers from an object an anchor did find
 and validate what you reach against LeviLamina's layout (sizes, back-pointers, value ranges), as
 `world_state.rs` does for entity pools and component layouts. Every guess needs a check that

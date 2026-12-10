@@ -8,18 +8,24 @@ use super::super::{
     Anchor::{Calls, Slot},
     Rule,
     Slots::Exact,
-    Source::{Lambda, Literal},
+    Source::Literal,
 };
 
 pub const RULES: &[Rule] = &[
+    // `initializeClientAnimationComponent` (3) builds the animation
+    // controllers, which report a loop in their definitions; the code sits in
+    // a helper of a helper.
     Rule {
         class: "ClientAnimationComponent",
         offset: 0,
         slots: Exact(10),
         shared: None,
-        anchors: &[Slot {
-            slot: 4,
-            source: Lambda("ClientAnimationComponent::ensureClientAnimationComponentIsInitialized"),
+        anchors: &[Calls {
+            slot: 3,
+            source: Literal(
+                "Error: detected loop in animation controller creation, trying to create an animation controller that already exists: {} ",
+            ),
+            depth: 2,
         }],
     },
     Rule {

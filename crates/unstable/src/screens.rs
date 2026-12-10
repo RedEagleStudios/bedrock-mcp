@@ -1,14 +1,15 @@
 //! Screen stacks: the names of the screens on every `SceneStack`.
 //!
-//! `SceneStack` implements `ISceneStack` (70 slots). Its `update()` (slot 34) runs on the
-//! game thread, so the hook does all reads there and never touches a stack from another
-//! thread. Each stack updates at least once per frame; on each update the hook compares
-//! `getSize()` (38) and `getTopScene()` (49), which allocate nothing, and only when either
-//! changes does it call `getScreenNames()` (42). The game's allocator owns that vector and
-//! its strings, and the agent has no safe way to free them, so each screen change leaks one
-//! small vector (a read the code rejects is retried on the next update, leaking one more).
-//! Slot reference: LeviLamina's `src-client/mc/client/gui/screens/SceneStack.h` and
-//! `interfaces/ISceneStack.h`.
+//! `SceneStack` implements `ISceneStack` (70 slots in LeviLamina's 1.26.60 header; the public
+//! 1.26.70 build has 71, so the code accepts more). Its `update()` (slot 34)
+//! runs on the game thread, so the hook does all reads there and never touches a stack from
+//! another thread. Each stack updates at least once per frame; on each update the hook
+//! compares `getSize()` (38) and `getTopScene()` (49), which allocate nothing, and only when
+//! either changes does it call `getScreenNames()` (42). The game's allocator owns that vector
+//! and its strings, and the agent has no safe way to free them, so each screen change leaks
+//! one small vector (a read the code rejects is retried on the next update, leaking one more).
+//! The capability reports active only once those reads return readable names. Slot reference:
+//! LeviLamina's `src-client/mc/client/gui/screens/SceneStack.h` and `interfaces/ISceneStack.h`.
 
 use std::{
     ffi::c_void,
@@ -248,7 +249,7 @@ fn top_name(id: usize) -> String {
 
 /// Hook `SceneStack::update`; the result says whether it is in place.
 pub fn install(resolver: &Resolver<'_>) -> Result<(), String> {
-    let result = resolver.table(CLASS, 0, SLOTS).and_then(|table| {
+    let result = resolver.table_at_least(CLASS, 0, SLOTS).and_then(|table| {
         capability::found(NAME, &[(CLASS, table.found)]);
         GET_SIZE_FN.store(table.get(GET_SIZE), Ordering::Release);
         GET_TOP_SCENE_FN.store(table.get(GET_TOP_SCENE), Ordering::Release);
