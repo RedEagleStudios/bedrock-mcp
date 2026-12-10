@@ -1415,19 +1415,13 @@ fn identifier(memory: &mut Memory, component: usize) -> Option<String> {
 /// [`SYNCHED_ITEMS_SPAN`] bytes of a component and inside it. With two live components in the
 /// sample, the second one's vector pins the stride; a lone component reads the same under any.
 fn synched_layout(memory: &mut Memory, pool: &Pool) -> Option<(usize, usize)> {
+    let sample = live_sample(memory, pool);
     let fits = |memory: &mut Memory, (stride, items): (usize, usize)| {
-        let mut sampled = 0;
-        (0..pool.count.min(SYNCHED_SAMPLE)).all(|index| {
-            if pool
-                .entity(memory, index)
-                .is_none_or(|entity| !live(entity))
-            {
-                return true;
-            }
-            sampled += 1;
-            pool.component(memory, index, stride)
-                .is_some_and(|component| item_vector(memory, component + items))
-        }) && sampled > 0
+        !sample.is_empty()
+            && sample.iter().all(|&index| {
+                pool.component(memory, index, stride)
+                    .is_some_and(|component| item_vector(memory, component + items))
+            })
     };
     let last = SYNCHED_LAYOUT.load(Ordering::Acquire);
     let searched = (VECTOR_SIZE..=MAX_SYNCHED_STRIDE)
@@ -1509,19 +1503,13 @@ fn component_stride(memory: &mut Memory, pool: &Pool, name: &str) -> Option<usiz
         }),
         _ => return None,
     };
+    let sample = live_sample(memory, pool);
     let fits = |memory: &mut Memory, stride: usize| {
-        let mut sampled = 0;
-        (0..pool.count.min(SYNCHED_SAMPLE)).all(|index| {
-            if pool
-                .entity(memory, index)
-                .is_none_or(|entity| !live(entity))
-            {
-                return true;
-            }
-            sampled += 1;
-            pool.component(memory, index, stride)
-                .is_some_and(|component| check(memory, component))
-        }) && sampled > 0
+        !sample.is_empty()
+            && sample.iter().all(|&index| {
+                pool.component(memory, index, stride)
+                    .is_some_and(|component| check(memory, component))
+            })
     };
     let last = cache.load(Ordering::Acquire);
     let found = (last != 0)
@@ -1533,6 +1521,16 @@ fn component_stride(memory: &mut Memory, pool: &Pool, name: &str) -> Option<usiz
         log!("world_state: {name} stride {found} (LeviLamina's is {size})");
     }
     Some(found)
+}
+
+/// The first [`SYNCHED_SAMPLE`] positions of `pool` that hold a live entity. Deleted entries
+/// keep their positions, so the scan goes on past them, up to the pool's count (at most
+/// [`MAX_ENTITIES`]).
+fn live_sample(memory: &mut Memory, pool: &Pool) -> Vec<usize> {
+    (0..pool.count)
+        .filter(|&index| pool.entity(memory, index).is_some_and(live))
+        .take(SYNCHED_SAMPLE)
+        .collect()
 }
 
 /// The `name` pool's components by entity id, at the stride [`component_stride`] finds.

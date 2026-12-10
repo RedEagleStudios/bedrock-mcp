@@ -1763,7 +1763,7 @@ Reads the local player's client animation components, with their controllers, an
 - Without a WebSocket connection the layer knows the player only once a menu showed its model or first person ran; detail says so.
 - Fails when the capability is not active.
 
-Returns {frame, components, visits_by_group, detail}. Each component has group, owner (AnimationComponentID), last_update_frame, frames_behind (lag behind frame), applied (last pose application, or null), read_age_ms, read_us, players and children; each player has kind, name, state, state_index (-1: none yet), last_state_index, state_time (s) and animations. visits_by_group counts evaluations per group index since load.
+Returns {frame, components, visits_by_group, detail}. Each component has group, owner (AnimationComponentID), last_update_frame, frames_behind (lag behind frame, null for a component the game never updated), applied (last pose application, or null), read_age_ms, read_us, players and children; each player has kind, name, state, state_index (-1: none yet), last_state_index, state_time (s) and animations. visits_by_group counts evaluations per group index since load.
 
 | Argument | Type | Description |
 | --- | --- | --- |

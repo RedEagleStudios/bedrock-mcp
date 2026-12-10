@@ -124,11 +124,23 @@ pub fn namesakes(worlds: &[WorldFolder], name: &str) -> Vec<WorldFolder> {
 }
 
 /// The world whose folder id is `key`, or else every world named `key` (ignoring case), most
-/// recently played first. Fails, listing the worlds, when none matches.
+/// recently played first. Fails, listing the worlds, when none matches, and when several
+/// world folders hold a world with that id.
 pub fn matching(shared: &Path, key: &str) -> Result<Vec<WorldFolder>> {
     let worlds = list(shared);
-    if let Some(world) = worlds.iter().find(|world| world.folder == key) {
-        return Ok(vec![world.clone()]);
+    let by_id: Vec<&WorldFolder> = worlds.iter().filter(|world| world.folder == key).collect();
+    match by_id[..] {
+        [world] => return Ok(vec![world.clone()]),
+        [] => {}
+        _ => bail!(
+            "Several world folders hold a world with the id {key:?}: {}. Move or rename one \
+             of them.",
+            by_id
+                .iter()
+                .map(|world| world.path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
     let named = namesakes(&worlds, key);
     if named.is_empty() {
@@ -382,6 +394,10 @@ mod tests {
         assert_eq!(found.folder, "def=");
         assert!(found.path.starts_with(users.join("123")));
         assert_eq!(list(&shared).len(), 2);
+        world(&users.join("123/games/com.mojang"), "abc=", "Alpha");
+        let error = find(&shared, "abc=").unwrap_err().to_string();
+        assert!(error.contains("Several world folders"), "{error}");
+        assert_eq!(find(&shared, "Shared World").unwrap().folder, "abc=");
     }
 
     #[test]

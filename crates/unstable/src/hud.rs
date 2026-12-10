@@ -433,10 +433,7 @@ fn find_gui(memory: &mut Memory, tables: &Tables) -> Result<Gui, String> {
             .filter_map(|before| title.checked_sub(*before))
             .find(|&messages| messages_at(memory, base + messages))
             .ok_or("layout: no GuiData::mGuiMessages before the TitleMessage")?;
-        log!(
-            "hud_text: GuiData::mTitleMessage at mClient+{title}, mGuiMessages at +{messages}, GuiMessage of {:?} bytes",
-            gui_messages(memory, base + messages).map(|(_, _, size)| size)
-        );
+        log!("hud_text: GuiData::mTitleMessage at mClient+{title}, mGuiMessages at +{messages}");
         return Ok(Gui {
             address: candidate,
             client: base,

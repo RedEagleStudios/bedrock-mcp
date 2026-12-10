@@ -312,6 +312,7 @@ impl Session {
                     {
                         clicked.push(entry);
                         before = Some(written);
+                        self.accept_experimental(&mut notes)?;
                         break;
                     }
                     if let Ok(play) = self.click_label("Play", false, false) {
