@@ -46,6 +46,11 @@ const WORLD_SCROLLS: u32 = 10;
 /// `pagination-index-<n>` (in the game's public Ore UI scripts). Pages world_open turns at most.
 const PAGE_BUTTON: &str = "pagination-index-";
 const WORLD_PAGES: u32 = 100;
+/// The play screen warns before it loads a world with experiments on; this button (the
+/// public `options.loadWorldAnyway` text) loads it. How long the code looks for the warning
+/// after the click on the world, unless loading starts first.
+const EXPERIMENTAL_BUTTON: &str = "Load World Anyway";
+const EXPERIMENTAL_WAIT: Duration = Duration::from_secs(5);
 
 /// Look for something on each page of a paged list: the page showing first, then pages 1, 2,
 /// … up to `max_pages`, each opened by `open`, which returns false when the list has no such
@@ -424,7 +429,48 @@ impl Session {
         self.select_worlds_tab(notes);
         let before = Written::now(shared, name);
         let entry = self.click_world_card(name, card, true, MENU_WAIT);
-        Ok((self.loading_after(entry, notes)?, before))
+        let entry = self.loading_after(entry, notes)?;
+        self.accept_experimental(notes)?;
+        Ok((entry, before))
+    }
+
+    /// Load a world with experiments on: when the game warns about them instead of loading,
+    /// click its button that loads the world anyway. The agent asked for this world, and the
+    /// note tells it the world has experiments on.
+    fn accept_experimental(&mut self, notes: &mut Vec<String>) -> Result<()> {
+        let clock = self.clock.clone();
+        let warned = poll(&*clock, EXPERIMENTAL_WAIT, LEAVE_POLL, || {
+            if matches!(self.menu_now(), Shown::Loading) {
+                return Ok(Some(false));
+            }
+            Ok(self.experimental_warning().then_some(true))
+        })?;
+        if warned == Some(true) {
+            self.click_label(EXPERIMENTAL_BUTTON, false, false)?;
+            notes.push(format!(
+                "The world has experiments on; world_open clicked {EXPERIMENTAL_BUTTON:?} on the \
+                 game's warning."
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether the warning before an experimental world shows its button: in the UI tree
+    /// when the unstable layer reads the play screen, else by OCR.
+    fn experimental_warning(&mut self) -> bool {
+        let mut notes = Vec::new();
+        if self.reads_play_screen(&mut notes)
+            && let Ok(mut screens) = self.unstable.ui_tree(None, None, true)
+        {
+            self.read_pages(&mut screens, &mut notes);
+            return !ui_tree::candidates(&screens, EXPERIMENTAL_BUTTON, true, |_, _| true)
+                .is_empty();
+        }
+        self.screen_lines().is_ok_and(|lines| {
+            lines
+                .iter()
+                .any(|line| line.trim().eq_ignore_ascii_case(EXPERIMENTAL_BUTTON))
+        })
     }
 
     /// Wait up to `timeout` for the player to be in the world: by the screens capability or

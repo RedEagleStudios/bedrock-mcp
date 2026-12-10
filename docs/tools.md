@@ -137,6 +137,7 @@ It clicks through the menus like a player: Play, the Worlds tab, then the card l
 - An unknown name fails at once and lists the worlds; a name several worlds share fails and lists their folder ids and last-played times.
 - For a folder id whose name others share, it picks that world's card by last-played order (needs the UI tree), and leaves and fails if another world loaded.
 - It opens only local worlds: if the loading screen names another job or the world's files stay unwritten, it backs out and fails.
+- A world with experiments on gets the game's warning first; it clicks Load World Anyway and says so in notes.
 - The unstable screens capability tells the menus apart; without it, it looks for the name before clicking Play.
 - It knows the player is in from the screens capability or the WebSocket, else from OCR seeing no menu or loading text (noted).
 - It then waits up to 20 s for the HUD, or a pause or chat screen.
@@ -1163,6 +1164,7 @@ Use this right after world_open, before tools that need commands, events or the 
 It connects Minecraft's WebSocket automation session to this server now, instead of when a tool first needs it. It types /connect 127.0.0.1:<port> into chat while the player is in a world and waits for the game to connect.
 
 - Does nothing when already connected.
+- Accepts the game's prompt to trust the server when it names this server's address, with the keyboard, which the prompt follows after chat (OCR cannot read the address and goes by the prompt's title and button).
 - WebSocket events arrive only while connected, so connect before the events you want to observe.
 
 Returns {connected, url, connections, bridge, notes}. bridge is whether the bedrock-mcp Bridge pack answers in this world; without it, notes list what still works and what needs the pack, so you can decide whether this test is worth offering the pack to the user.

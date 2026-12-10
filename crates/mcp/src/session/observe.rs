@@ -875,6 +875,23 @@ impl Session {
             .ok_or_else(|| Error::msg(format!("Cannot find the game directory of process {pid}.")))
     }
 
+    /// The lines of text OCR reads on the game window now.
+    pub(super) fn screen_lines(&mut self) -> Result<Vec<String>> {
+        let fonts = screen_text::fonts(&self.game_dir()?)?;
+        let path = self
+            .install
+            .agent_dir()
+            .join("screenshots")
+            .join(format!(".lines-{}.png", std::process::id()));
+        let pid = self.running_pid()?;
+        let window = self.game_window(pid)?;
+        self.capture(&window, &path, None)?;
+        let image = ocr::Image::open(&path).map_err(|error| Error::msg(error.to_string()));
+        let _ = std::fs::remove_file(&path);
+        let lines = screen_text::read(&image?, window.width as f64, None, &fonts)?;
+        Ok(lines.into_iter().map(|line| line.text).collect())
+    }
+
     pub(crate) fn record_start(&mut self, args: RecordArgs) -> Result<Value> {
         if self.recording.as_mut().is_some_and(Recording::running) {
             bail!("A recording is already running; call video_stop first.");
