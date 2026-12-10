@@ -32,6 +32,7 @@ pub fn tools() -> Vec<Tool> {
                     "It connects Minecraft's WebSocket automation session to this server now, instead of when a tool first needs it. ",
                     "It types /connect 127.0.0.1:<port> into chat while the player is in a world and waits for the game to connect.\n\n",
                     "- Does nothing when already connected.\n",
+                    "- Accepts the game's prompt to trust the server when it names this server's address, with the keyboard, which the prompt follows after chat (OCR cannot read the address and goes by the prompt's title and button).\n",
                     "- WebSocket events arrive only while connected, so connect before the events you want to observe.\n\n",
                     "Returns {connected, url, connections, bridge, notes}. bridge is whether the bedrock-mcp Bridge pack answers in this world; without it, notes list what still works and what needs the pack, so you can decide whether this test is worth offering the pack to the user."
                 ),

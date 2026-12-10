@@ -53,6 +53,7 @@ pub fn tools() -> Vec<Tool> {
                     "- An unknown name fails at once and lists the worlds; a name several worlds share fails and lists their folder ids and last-played times.\n",
                     "- For a folder id whose name others share, it picks that world's card by last-played order (needs the UI tree), and leaves and fails if another world loaded.\n",
                     "- It opens only local worlds: if the loading screen names another job or the world's files stay unwritten, it backs out and fails.\n",
+                    "- A world with experiments on gets the game's warning first; it clicks Load World Anyway and says so in notes.\n",
                     "- The unstable screens capability tells the menus apart; without it, it looks for the name before clicking Play.\n",
                     "- It knows the player is in from the screens capability or the WebSocket, else from OCR seeing no menu or loading text (noted).\n",
                     "- It then waits up to 20 s for the HUD, or a pause or chat screen.\n",

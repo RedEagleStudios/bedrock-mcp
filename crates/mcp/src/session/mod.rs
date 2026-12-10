@@ -56,6 +56,16 @@ use lock::InputLock;
 
 /// How long the game gets to connect after the agent typed `/connect`.
 const WEBSOCKET_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often the wait for the connection looks for the game's trust prompt, how long the
+/// focus gets to move in it, and how many parents of the accept label may carry the focus.
+const TRUST_POLL: Duration = Duration::from_secs(1);
+const TRUST_FOCUS_SETTLE: Duration = Duration::from_millis(300);
+const TRUST_FOCUS_DEPTH: usize = 4;
+/// The prompt the game shows before it connects to a WebSocket server, by its title and
+/// accept button (the public `websocket.title` and `websocket.button.accept` texts). Its
+/// text names the address `/connect` gave.
+const TRUST_TITLE: &str = "Websocket Server Request";
+const TRUST_BUTTON: &str = "I trust this server";
 /// How long a screen gets to close after Escape.
 const SCREEN_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Screens over gameplay that Escape closes, so typing `/connect` can go ahead.
@@ -237,13 +247,14 @@ impl Session {
             );
         }
         self.clear_gameplay_screen()?;
-        let command = format!("/connect 127.0.0.1:{}", world.socket().port());
+        let address = format!("127.0.0.1:{}", world.socket().port());
+        let command = format!("/connect {address}");
         let bindings = self.bindings();
         let clock = Arc::clone(&self.clock);
         self.with_input(|agent, controller| {
             controller.send_chat(agent, &*clock, &bindings, &command)
         })?;
-        if !world.socket().wait_connected(WEBSOCKET_CONNECT_TIMEOUT) {
+        if !self.wait_trusted_connection(&world, &address)? {
             let unsure = if in_world.is_none() {
                 format!(
                     " Nothing confirmed that the player is in a world ({}), so the server typed \
@@ -254,16 +265,86 @@ impl Session {
                 String::new()
             };
             bail!(
-                "Minecraft did not connect to ws://127.0.0.1:{}. In a world without cheats, \
+                "Minecraft did not connect to ws://{address}. In a world without cheats, \
                  /connect gets the answer \"Cheats aren't enabled in this world.\" in chat (the \
                  game's commands.generic.disabled text); turn cheats on in the world's settings. \
                  Otherwise turn on Settings → General → WebSockets and turn off Require \
                  Encrypted WebSockets (game_launch sets both while the game is stopped), or \
-                 run {command} in chat yourself.{unsure}",
-                world.socket().port()
+                 run {command} in chat yourself.{unsure}"
             );
         }
         Ok(world)
+    }
+
+    /// Wait up to [`WEBSOCKET_CONNECT_TIMEOUT`] for the game to connect. The game asks the
+    /// player to trust the server first; the `/connect` just typed asked for this server, so
+    /// the wait accepts that prompt once it shows, and only when it names `address` (the UI
+    /// tree reads the prompt's text; OCR cannot read its font and goes by title and button).
+    /// The prompt opens with Cancel focused and, after typing in chat, ignores the pointer,
+    /// so the code moves the focus up to the accept button and presses Enter, checking the
+    /// focus first when the UI tree shows it.
+    fn wait_trusted_connection(&mut self, world: &World, address: &str) -> Result<bool> {
+        let mut trusted = false;
+        for _ in 0..WEBSOCKET_CONNECT_TIMEOUT.as_secs() / TRUST_POLL.as_secs() {
+            if world.socket().wait_connected(TRUST_POLL) {
+                return Ok(true);
+            }
+            if trusted || self.trust_prompt(address).is_none() {
+                continue;
+            }
+            self.input(serde_json::from_value(
+                serde_json::json!({ "press": ["ArrowUp"] }),
+            )?)?;
+            self.clock.sleep(TRUST_FOCUS_SETTLE);
+            if self.trust_prompt(address) != Some(Some(false)) {
+                self.input(serde_json::from_value(
+                    serde_json::json!({ "press": ["Enter"] }),
+                )?)?;
+            }
+            trusted = true;
+        }
+        Ok(world.socket().wait_connected(Duration::ZERO))
+    }
+
+    /// The game's trust prompt for `address`, when it shows: whether its accept button has
+    /// the focus, or None when only OCR sees the prompt.
+    fn trust_prompt(&mut self, address: &str) -> Option<Option<bool>> {
+        let mut notes = Vec::new();
+        if self.unstable_requestable(ui::CAPABILITY, &mut notes)
+            && let Ok(screens) = self.unstable.ui_tree(None, None, true)
+        {
+            return screens.iter().find_map(|screen| {
+                let nodes = &screen.nodes;
+                let shows = |wanted: &dyn Fn(&str) -> bool| {
+                    nodes
+                        .iter()
+                        .any(|node| node.text.as_deref().is_some_and(wanted))
+                };
+                if !(shows(&|text| text == TRUST_TITLE) && shows(&|text| text.contains(address))) {
+                    return None;
+                }
+                // The label sits in the button, which has the focus.
+                let label = nodes
+                    .iter()
+                    .position(|node| node.text.as_deref() == Some(TRUST_BUTTON))?;
+                let mut focused = false;
+                let mut at = Some(label as u32);
+                for _ in 0..TRUST_FOCUS_DEPTH {
+                    let Some(node) = at.and_then(|index| nodes.get(index as usize)) else {
+                        break;
+                    };
+                    focused |= node.hover;
+                    at = node.parent;
+                }
+                Some(Some(focused))
+            });
+        }
+        self.screen_lines()
+            .is_ok_and(|lines| {
+                lines.iter().any(|line| line == TRUST_TITLE)
+                    && lines.iter().any(|line| line == TRUST_BUTTON)
+            })
+            .then_some(None)
     }
 
     /// Make sure chat can open: close a pause, chat or content log history screen with
