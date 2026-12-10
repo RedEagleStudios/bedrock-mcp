@@ -875,8 +875,9 @@ impl Session {
             .ok_or_else(|| Error::msg(format!("Cannot find the game directory of process {pid}.")))
     }
 
-    /// The lines of text OCR reads on the game window now.
-    pub(super) fn screen_lines(&mut self) -> Result<Vec<String>> {
+    /// The lines of text OCR reads on the game window now, waiting at most `timeout` for a
+    /// frame when the agent's frame copy takes the capture.
+    pub(super) fn screen_lines(&mut self, timeout: Duration) -> Result<Vec<String>> {
         let fonts = screen_text::fonts(&self.game_dir()?)?;
         let path = self
             .install
@@ -885,7 +886,7 @@ impl Session {
             .join(format!(".lines-{}.png", std::process::id()));
         let pid = self.running_pid()?;
         let window = self.game_window(pid)?;
-        self.capture(&window, &path, None)?;
+        self.capture_within(&window, &path, None, timeout)?;
         let image = ocr::Image::open(&path).map_err(|error| Error::msg(error.to_string()));
         let _ = std::fs::remove_file(&path);
         let lines = screen_text::read(&image?, window.width as f64, None, &fonts)?;
@@ -1015,6 +1016,17 @@ impl Session {
         path: &Path,
         max_width: Option<u32>,
     ) -> Result<Option<Vec<u8>>> {
+        self.capture_within(window, path, max_width, still::FRAME_TIMEOUT)
+    }
+
+    /// [`Self::capture`], waiting at most `timeout` for a frame from the agent.
+    fn capture_within(
+        &mut self,
+        window: &Window,
+        path: &Path,
+        max_width: Option<u32>,
+        timeout: Duration,
+    ) -> Result<Option<Vec<u8>>> {
         if let Some(captured) = platform::desktop().screenshot(window, path, max_width) {
             return captured;
         }
@@ -1023,7 +1035,7 @@ impl Session {
         {
             let file = FrameFile::open(recording.frames())?
                 .ok_or_else(|| Error::msg("The recording has no frames yet."))?;
-            return still::from_file(&file, &*self.clock)?.save(path, max_width);
+            return still::from_file(&file, &*self.clock, timeout)?.save(path, max_width);
         }
         let pid = self.running_pid()?;
         let frames = platform::frame_file(pid, unix_millis(self.clock.wall()));
@@ -1033,7 +1045,7 @@ impl Session {
             game_fps: 0,
         };
         self.with_agent(|agent, _| agent.send(request.clone()))?;
-        let grabbed = still::grab(&frames, &*self.clock);
+        let grabbed = still::grab(&frames, &*self.clock, timeout);
         let _ = self.with_agent(|agent, _| agent.send(protocol::Request::FramesStop));
         let _ = std::fs::remove_file(&frames);
         grabbed?.save(path, max_width)

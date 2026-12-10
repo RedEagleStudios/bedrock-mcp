@@ -368,6 +368,11 @@ pub fn headless_game() -> Option<(u32, u32)> {
     None
 }
 
+/// Windows starts the game through its link handler, which always gets the link.
+pub fn launch_drops_args() -> bool {
+    false
+}
+
 /// Open `target` with the shell on a thread of its own, which COM needs initialised.
 fn shell_open(target: &str) -> Result<()> {
     let target = wide(target);

@@ -284,25 +284,27 @@ impl Session {
     /// so the code moves the focus up to the accept button and presses Enter, checking the
     /// focus first when the UI tree shows it.
     fn wait_trusted_connection(&mut self, world: &World, address: &str) -> Result<bool> {
+        // Every wait and prompt read below takes from one budget; the round cap bounds the
+        // loop even when a clock does not move.
         let deadline = self.clock.now() + WEBSOCKET_CONNECT_TIMEOUT;
+        let left = |session: &Self| deadline.saturating_duration_since(session.clock.now());
         let mut trusted = false;
         for _ in 0..WEBSOCKET_CONNECT_TIMEOUT.as_secs() / TRUST_POLL.as_secs() {
-            if world.socket().wait_connected(TRUST_POLL) {
+            if world.socket().wait_connected(TRUST_POLL.min(left(self))) {
                 return Ok(true);
             }
-            // OCR reads of the prompt take time of their own; they share the budget.
-            if self.clock.now() >= deadline {
-                break;
-            }
-            if trusted || self.trust_prompt(address).is_none() {
+            if trusted || left(self).is_zero() || self.trust_prompt(address, left(self)).is_none() {
                 continue;
             }
             self.input(serde_json::from_value(
                 serde_json::json!({ "press": ["ArrowUp"] }),
             )?)?;
-            self.clock.sleep(TRUST_FOCUS_SETTLE);
+            self.clock.sleep(TRUST_FOCUS_SETTLE.min(left(self)));
+            if left(self).is_zero() {
+                break;
+            }
             // Accept not focused yet: the next round moves the focus again.
-            if self.trust_prompt(address) != Some(Some(false)) {
+            if self.trust_prompt(address, left(self)) != Some(Some(false)) {
                 self.input(serde_json::from_value(
                     serde_json::json!({ "press": ["Enter"] }),
                 )?)?;
@@ -313,8 +315,9 @@ impl Session {
     }
 
     /// The game's trust prompt for `address`, when it shows: whether its accept button has
-    /// the focus, or None when only OCR sees the prompt.
-    fn trust_prompt(&mut self, address: &str) -> Option<Option<bool>> {
+    /// the focus, or None when only OCR sees the prompt. An OCR read waits at most `timeout`
+    /// for a frame.
+    fn trust_prompt(&mut self, address: &str, timeout: Duration) -> Option<Option<bool>> {
         let mut notes = Vec::new();
         if self.unstable_requestable(ui::CAPABILITY, &mut notes)
             && let Ok(screens) = self.unstable.ui_tree(None, None, true)
@@ -345,7 +348,7 @@ impl Session {
                 Some(Some(focused))
             });
         }
-        self.screen_lines()
+        self.screen_lines(timeout)
             .is_ok_and(|lines| {
                 lines.iter().any(|line| line == TRUST_TITLE)
                     && lines.iter().any(|line| line == TRUST_BUTTON)
