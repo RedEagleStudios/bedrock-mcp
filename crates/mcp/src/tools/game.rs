@@ -142,7 +142,7 @@ pub fn tools() -> Vec<Tool> {
                     "It reads the HUD through the unstable layer's hud_text capability, without the Bridge pack or OCR, and fails when that is not active.\n\n",
                     "- toasts holds every toast since the DLL loaded, oldest first, at most 32.\n",
                     "- title, subtitle, actionbar, popup (item name) and tip are {text, changed_ms} or null. changed_ms is when the DLL first saw the text (Unix ms), null if it was there before.\n",
-                    "- actionbar may still hold text after it faded from the screen: compare changed_ms with title_ticks (50 ms ticks). title and subtitle may read null even while the screen shows them.\n",
+                    "- actionbar may still hold text after it faded from the screen: compare changed_ms with title_ticks (50 ms ticks). The game clears title and subtitle from its HUD data once it shows them; while they show, they come from the HUD's UI tree instead, with source ui_tree and changed_ms null.\n",
                     "- death comes from the camera's damage parameters or a JSON UI death screen (not Ore UI); shown is null when nothing tells.\n\n",
                     "Returns {toasts, title, subtitle, actionbar, title_ticks, popup, tip, chat, detail, fresh, death, notes}. ",
                     "Toasts are {seq, at_ms, kind (achievement, recipe_unlocked, message, ...), title, message, message_id, persistent}. ",

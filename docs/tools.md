@@ -215,7 +215,7 @@ It reads the HUD through the unstable layer's hud_text capability, without the B
 
 - toasts holds every toast since the DLL loaded, oldest first, at most 32.
 - title, subtitle, actionbar, popup (item name) and tip are {text, changed_ms} or null. changed_ms is when the DLL first saw the text (Unix ms), null if it was there before.
-- actionbar may still hold text after it faded from the screen: compare changed_ms with title_ticks (50 ms ticks). title and subtitle may read null even while the screen shows them.
+- actionbar may still hold text after it faded from the screen: compare changed_ms with title_ticks (50 ms ticks). The game clears title and subtitle from its HUD data once it shows them; while they show, they come from the HUD's UI tree instead, with source ui_tree and changed_ms null.
 - death comes from the camera's damage parameters or a JSON UI death screen (not Ore UI); shown is null when nothing tells.
 
 Returns {toasts, title, subtitle, actionbar, title_ticks, popup, tip, chat, detail, fresh, death, notes}. Toasts are {seq, at_ms, kind (achievement, recipe_unlocked, message, ...), title, message, message_id, persistent}. chat lines are {kind (chat, system, ...), username, message, full (as drawn), duration (seconds left), seen}, oldest first. detail says why texts could not be read; fresh is whether they come from the answering frame. death is {shown, message, ticks, screen, texts, respawn_available}.

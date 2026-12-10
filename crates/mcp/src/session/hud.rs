@@ -16,6 +16,8 @@ use crate::{
 
 const CAMERA: &str = "camera";
 const HUD: &str = "hud_text";
+/// The JSON UI screen that draws the title and subtitle.
+const HUD_SCREEN: &str = "hud_screen";
 /// The binding `camera_set` presses; the game cycles first person, third person back, third
 /// person front.
 const TOGGLE_PERSPECTIVE: &str = "key.togglePerspective";
@@ -266,6 +268,31 @@ pub fn hud_json(hud: &HudState) -> Value {
     })
 }
 
+/// The title and subtitle the HUD shows, from its UI tree. The game clears them from
+/// `GuiData` on the frame the HUD takes them, so the HUD's labels hold them while they show:
+/// the vanilla `hud_title_text` control's `title` label in `title_frame` and `subtitle`
+/// label in `subtitle_frame` (the public `hud_screen` UI definitions).
+fn shown_titles(trees: &[UiScreen]) -> [Option<String>; 2] {
+    let label = |frame: &str, name: &str| {
+        trees
+            .iter()
+            .filter(|screen| screen.scene == HUD_SCREEN)
+            .find_map(|screen| {
+                screen.nodes.iter().find_map(|node| {
+                    let parent = screen.nodes.get(node.parent? as usize)?;
+                    (node.name == name && parent.name == frame && node.visible)
+                        .then(|| node.text.clone())
+                        .flatten()
+                        .filter(|text| !text.is_empty())
+                })
+            })
+    };
+    [
+        label("title_frame", "title"),
+        label("subtitle_frame", "subtitle"),
+    ]
+}
+
 impl Session {
     fn require(&mut self, capability: &str, tool: &str) -> Result<()> {
         self.connect_running_agent();
@@ -351,6 +378,16 @@ impl Session {
         let hud = self.unstable.hud(args.chat_limit)?;
         let mut out = hud_json(&hud);
         let mut notes = Vec::new();
+        if (out["title"].is_null() || out["subtitle"].is_null())
+            && self.unstable_requestable("ui_tree", &mut notes)
+            && let Ok(trees) = self.unstable.ui_tree(None, None, true)
+        {
+            for (key, text) in ["title", "subtitle"].into_iter().zip(shown_titles(&trees)) {
+                if let Some(text) = text.filter(|_| out[key].is_null()) {
+                    out[key] = json!({ "text": text, "changed_ms": null, "source": "ui_tree" });
+                }
+            }
+        }
         out["death"] = match self.death_with(Some(&hud), &mut notes) {
             Some(Some(death)) => death_json(&death),
             Some(None) => json!({ "shown": false }),
@@ -589,5 +626,44 @@ mod tests {
             None,
             "no tree: unknown"
         );
+    }
+
+    #[test]
+    fn titles_come_from_the_labels_in_their_frames() {
+        let node = |parent: Option<u32>, name: &str, text: Option<&str>| UiNode {
+            parent,
+            name: name.into(),
+            rect: [0.0, 0.0, 10.0, 10.0],
+            alpha: 1.0,
+            visible: true,
+            enabled: true,
+            hover: false,
+            clips: false,
+            components: Vec::new(),
+            text: text.map(Into::into),
+            checked: None,
+            child_count: 0,
+        };
+        let tree = |scene: &str| UiScreen {
+            stack: 1,
+            scene: scene.into(),
+            nodes: vec![
+                node(None, "root", None),
+                node(Some(0), "title_frame", None),
+                node(Some(1), "title", Some("Round 2")),
+                node(Some(0), "subtitle_frame", None),
+                node(Some(3), "subtitle", Some("")),
+                node(Some(0), "title", Some("Not the HUD title")),
+            ],
+            truncated: false,
+            detail: None,
+            read_us: 1,
+            fresh: true,
+        };
+        assert_eq!(
+            shown_titles(&[tree("hud_screen")]),
+            [Some("Round 2".to_owned()), None]
+        );
+        assert_eq!(shown_titles(&[tree("pause_screen")]), [None, None]);
     }
 }
