@@ -105,6 +105,8 @@ const MAX_NAME: usize = 256;
 const MAX_DEPTH: usize = 2;
 const MAX_TRACKED: usize = 32;
 const MAX_FRAME: i64 = 1 << 40;
+/// `mLastUpdateFrame` of a component the game has not updated yet, such as one on a menu.
+const NEVER_UPDATED: i64 = -1;
 const MAX_STATE_TIME: f32 = 1.0e7;
 /// Calls that may try to calibrate before the capability gives up.
 const MAX_CALIBRATIONS: u32 = 5000;
@@ -495,6 +497,11 @@ fn unique(range: (usize, usize), mut test: impl FnMut(usize) -> bool) -> Result<
     Ok(found)
 }
 
+/// Whether `frame` can be an `mLastUpdateFrame`.
+fn plausible_frame(frame: i64) -> bool {
+    frame == NEVER_UPDATED || (0..MAX_FRAME).contains(&frame)
+}
+
 /// Find the component layout on `this`. Many components get a try; one with players and a
 /// readable field block settles it.
 fn calibrate(this: usize) {
@@ -537,7 +544,7 @@ fn calibrate(this: usize) {
             .is_none_or(|group| group as usize >= GROUPS)
             || memory
                 .read::<i64>(at + FRAME_AFTER)
-                .is_none_or(|frame| !(0..MAX_FRAME).contains(&frame))
+                .is_none_or(|frame| !plausible_frame(frame))
         {
             return false;
         }
@@ -710,8 +717,12 @@ fn read_component(
         let group = memory.read::<u32>(address + at + GROUP_AFTER)?;
         let owner = memory.read::<u64>(address + at + OWNER_AFTER)?;
         let frame = memory.read::<i64>(address + at + FRAME_AFTER)?;
-        (initialized <= 1 && (group as usize) < GROUPS && (0..MAX_FRAME).contains(&frame))
-            .then_some((initialized == 1, group, owner, frame))
+        (initialized <= 1 && (group as usize) < GROUPS && plausible_frame(frame)).then_some((
+            initialized == 1,
+            group,
+            owner,
+            frame,
+        ))
     })();
     let Some((initialized, group, owner, frame)) = fields else {
         component.detail = Some("layout: the component's field block failed its checks".into());

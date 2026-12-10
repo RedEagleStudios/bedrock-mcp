@@ -14,11 +14,14 @@
 //! the `ClientInstance` the camera capability names: it scans that object for a pointer
 //! whose target carries both `GuiData` vtables (the primary one and the
 //! `AppPlatformListener` subobject's at +8) and whose `mClient` points back at the client.
-//! The fields after `mClient` follow from the header's member sizes, relative to it:
-//! `mLastPopupText` +40, `mTickCount` +168, `mGuiMessages` +184 (272-byte `GuiMessage`s),
-//! `mTitleMessage` +696 (title +0, subtitle +72, fade in, stay, fade out +144, action bar
-//! +160) and `mTipMessage` +1048. Reads run on the game thread from the `screens` hook:
-//! the texts every few frames, to see when they change, and the chat lines on request.
+//! `mLastPopupText` sits at `mClient` +40. The members between it and `mTitleMessage` change
+//! between game versions, so the capability finds the title message by its shape (three
+//! strings, each followed by an optional string, and plausible fade times; title +0,
+//! subtitle +72, fade in, stay, fade out +144, action bar +160) at exactly one place, then
+//! takes `mGuiMessages` (272-byte `GuiMessage`s) and `mTickCount` before it where they check
+//! out, and `mTipMessage` after it, by the header's member sizes. Reads run on the game
+//! thread from the `screens` hook: the texts every few frames, to see when they change, and
+//! the chat lines on request.
 
 use std::{
     collections::VecDeque,
@@ -57,18 +60,34 @@ const GUI_LISTENER_SLOTS: usize = 21;
 /// Where to look for `GuiData::mClient`, and for the `GuiData` pointer in the client.
 const GUI_CLIENT_SCAN: std::ops::Range<usize> = 64..512;
 const CLIENT_SCAN: usize = 0x4000;
-/// Offsets from `GuiData::mClient`.
+/// Offsets from `GuiData::mClient`. The popup text follows the two toolbar rectangles.
 const POPUP: usize = 40;
-const TICK_COUNT: usize = 168;
-const MESSAGES: usize = 184;
-const TITLE: usize = 696;
-const TIP: usize = 1048;
-/// Within `TitleMessage`.
+/// Where `mTitleMessage` may start: the members between `mClient` and it change between game
+/// versions, so the code finds it by its own shape (see [`title_at`]).
+const TITLE_SCAN: std::ops::Range<usize> = 200..1200;
+/// Offsets from `mTitleMessage`, from `GuiData.h`'s member order. Before it: `mTickCount`,
+/// two floats and two flags, then `mGuiMessages`, `mSubtitleMessages` and
+/// `mDevConsoleMessages`, `mMaxDevConsoleMessages`, two more vectors and a `uint64`, and in
+/// LeviLamina's 1.26.60 header a 376-byte `std::optional<ModalScreenData>`, which 1.26.70
+/// no longer has there. The code takes whichever distance leaves valid message vectors.
+/// After it: the HUD visibility array, the server settings, then `mTipMessage`.
+const MESSAGES_BEFORE_TITLE: [usize; 2] = [136, 136 + 376];
+const TICK_COUNT_BEFORE_MESSAGES: usize = 16;
+/// `mMaxDevConsoleMessages`, after the three vectors.
+const MAX_DEV_CONSOLE_AFTER_MESSAGES: usize = 72;
+const TIP_AFTER_TITLE: usize = 352;
+/// Within `TitleMessage`: the title, subtitle and action bar strings, each followed by an
+/// `std::optional<std::string>` (its engaged flag 32 bytes in), and the three fade times.
 const SUBTITLE: usize = 72;
 const TITLE_TICKS: usize = 144;
 const ACTIONBAR: usize = 160;
-/// `GuiMessage`: size and fields.
-const MESSAGE_SIZE: usize = 272;
+const OPTIONAL_ENGAGED: usize = 64;
+/// `std::vector<std::string>`'s element size, for `mDevConsoleMessages`.
+const STRING_SIZE: usize = 32;
+/// `GuiMessage`: its size (272 bytes in LeviLamina's 1.26.60 header; 1.26.70 adds 8 bytes
+/// after the fields read here, so the code takes whichever size the chat vector holds), and
+/// fields.
+const MESSAGE_SIZES: [usize; 2] = [272, 280];
 const MESSAGE_TEXT: usize = 8;
 const MESSAGE_USERNAME: usize = 112;
 const MESSAGE_FULL: usize = 144;
@@ -181,11 +200,14 @@ static PARTS: Mutex<Parts> = Mutex::new(Parts {
     texts: None,
 });
 
-/// `GuiData` and its `mClient` field, once found.
+/// `GuiData`, its `mClient` field, and the offsets from that field of `mTitleMessage` and
+/// `mGuiMessages`, once found.
 #[derive(Clone, Copy)]
 struct Gui {
     address: usize,
     client: usize,
+    title: usize,
+    messages: usize,
 }
 
 #[derive(Default)]
@@ -387,17 +409,76 @@ fn find_gui(memory: &mut Memory, tables: &Tables) -> Result<Gui, String> {
         let back = GUI_CLIENT_SCAN
             .step_by(8)
             .find(|at| memory.read::<usize>(candidate + at) == Some(client));
-        return match back {
-            Some(at) => Ok(Gui {
-                address: candidate,
-                client: candidate + at,
-            }),
-            None => Err("layout: GuiData::mClient does not point at the ClientInstance".into()),
+        let Some(at) = back else {
+            return Err("layout: GuiData::mClient does not point at the ClientInstance".into());
         };
+        let base = candidate + at;
+        if !memory.object(base, TITLE_SCAN.end + TIP_AFTER_TITLE + 32) {
+            return Err("layout: GuiData is not readable past mClient".into());
+        }
+        let mut titles = TITLE_SCAN
+            .step_by(8)
+            .filter(|&offset| title_at(memory, base + offset));
+        let title = match (titles.next(), titles.next()) {
+            (Some(title), None) => title,
+            (None, _) => return Err("layout: no TitleMessage after GuiData::mClient".into()),
+            (Some(_), Some(_)) => {
+                return Err(
+                    "layout: several places after GuiData::mClient look like a TitleMessage".into(),
+                );
+            }
+        };
+        let messages = MESSAGES_BEFORE_TITLE
+            .iter()
+            .filter_map(|before| title.checked_sub(*before))
+            .find(|&messages| messages_at(memory, base + messages))
+            .ok_or("layout: no GuiData::mGuiMessages before the TitleMessage")?;
+        log!(
+            "hud_text: GuiData::mTitleMessage at mClient+{title}, mGuiMessages at +{messages}, GuiMessage of {:?} bytes",
+            gui_messages(memory, base + messages).map(|(_, _, size)| size)
+        );
+        return Ok(Gui {
+            address: candidate,
+            client: base,
+            title,
+            messages,
+        });
     }
     Err(format!(
         "no GuiData within {CLIENT_SCAN:#x} bytes of the ClientInstance"
     ))
+}
+
+/// Whether `mTitleMessage` can start at `at`: its three strings read, each optional's
+/// engaged flag is 0 or 1, and its fade times are plausible.
+fn title_at(memory: &mut Memory, at: usize) -> bool {
+    [0, SUBTITLE, ACTIONBAR].iter().all(|&offset| {
+        memory.string(at + offset, MAX_TEXT).is_some()
+            && memory
+                .read::<u8>(at + offset + OPTIONAL_ENGAGED)
+                .is_some_and(|flag| flag <= 1)
+    }) && memory
+        .read::<[i32; 3]>(at + TITLE_TICKS)
+        .is_some_and(|ticks| {
+            ticks
+                .iter()
+                .all(|tick| (-1..MAX_TITLE_TICKS).contains(tick))
+        })
+}
+
+/// Whether `mGuiMessages` can start at `at`: it, `mSubtitleMessages` and
+/// `mDevConsoleMessages` are vectors, and `mMaxDevConsoleMessages` and `mTickCount` are
+/// plausible.
+fn messages_at(memory: &mut Memory, at: usize) -> bool {
+    gui_messages(memory, at).is_some()
+        && gui_messages(memory, at + 24).is_some()
+        && memory.vector(at + 48, STRING_SIZE, MAX_MESSAGES).is_some()
+        && memory
+            .read::<i32>(at + MAX_DEV_CONSOLE_AFTER_MESSAGES)
+            .is_some_and(|max| (1..=MAX_MESSAGES as i32).contains(&max))
+        && memory
+            .read::<i32>(at - TICK_COUNT_BEFORE_MESSAGES)
+            .is_some_and(|ticks| ticks >= 0)
 }
 
 fn text(memory: &mut Memory, address: usize) -> Result<String, String> {
@@ -428,27 +509,28 @@ fn read_texts(texts: &mut Texts, gui: Gui, chat: Option<usize>) -> Result<(), St
         return Err("GuiData moved".into());
     }
     let base = gui.client;
+    let title_at = base + gui.title;
+    let messages = base + gui.messages;
     if memory
-        .read::<i32>(base + TICK_COUNT)
+        .read::<i32>(messages - TICK_COUNT_BEFORE_MESSAGES)
         .is_none_or(|ticks| ticks < 0)
     {
         return Err("layout: GuiData::mTickCount is not plausible".into());
     }
     let title_ticks = memory
-        .read::<[i32; 3]>(base + TITLE + TITLE_TICKS)
+        .read::<[i32; 3]>(title_at + TITLE_TICKS)
         .filter(|ticks| {
             ticks
                 .iter()
                 .all(|tick| (-1..MAX_TITLE_TICKS).contains(tick))
         })
         .ok_or("layout: TitleMessage fade times are not plausible")?;
-    let title = text(&mut memory, base + TITLE)?;
-    let subtitle = text(&mut memory, base + TITLE + SUBTITLE)?;
-    let actionbar = text(&mut memory, base + TITLE + ACTIONBAR)?;
+    let title = text(&mut memory, title_at)?;
+    let subtitle = text(&mut memory, title_at + SUBTITLE)?;
+    let actionbar = text(&mut memory, title_at + ACTIONBAR)?;
     let popup = text(&mut memory, base + POPUP)?;
-    let tip = text(&mut memory, base + TIP)?;
-    let (first, count) = memory
-        .vector(base + MESSAGES, MESSAGE_SIZE, MAX_MESSAGES)
+    let tip = text(&mut memory, title_at + TIP_AFTER_TITLE)?;
+    let (first, count, size) = gui_messages(&mut memory, messages)
         .ok_or("layout: GuiData::mGuiMessages is not a vector of GuiMessage")?;
     let fresh = texts.title.is_none();
     track(&mut texts.title, title, fresh);
@@ -462,7 +544,7 @@ fn read_texts(texts: &mut Texts, gui: Gui, chat: Option<usize>) -> Result<(), St
     };
     let mut lines = Vec::new();
     for index in count.saturating_sub(limit)..count {
-        let message = first + index * MESSAGE_SIZE;
+        let message = first + index * size;
         let kind = memory
             .read::<u32>(message)
             .filter(|kind| *kind <= MAX_MESSAGE_TYPE)
@@ -482,6 +564,25 @@ fn read_texts(texts: &mut Texts, gui: Gui, chat: Option<usize>) -> Result<(), St
     }
     texts.chat = lines;
     Ok(())
+}
+
+/// The vector of `GuiMessage`s at `address`: its first element, count and element size, for
+/// the size in [`MESSAGE_SIZES`] at which every element has a valid type and duration.
+fn gui_messages(memory: &mut Memory, address: usize) -> Option<(usize, usize, usize)> {
+    MESSAGE_SIZES.iter().find_map(|&size| {
+        let (first, count) = memory.vector(address, size, MAX_MESSAGES)?;
+        (0..count)
+            .all(|index| {
+                let message = first + index * size;
+                memory
+                    .read::<u32>(message)
+                    .is_some_and(|kind| kind <= MAX_MESSAGE_TYPE)
+                    && memory
+                        .read::<f32>(message + MESSAGE_DURATION)
+                        .is_some_and(f32::is_finite)
+            })
+            .then_some((first, count, size))
+    })
 }
 
 /// Called by the `screens` hook on the game thread after each `SceneStack::update`.
