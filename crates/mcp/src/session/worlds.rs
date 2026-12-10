@@ -14,7 +14,7 @@ use crate::{
     error::{Error, Result, bail},
     game_files,
     packs::{self, Kind, Pack},
-    still, ui_tree,
+    ui_tree,
     unstable::live::{self, Menu},
     worlds::{self, WorldFolder, Written},
 };
@@ -467,7 +467,7 @@ impl Session {
             return !ui_tree::candidates(&screens, EXPERIMENTAL_BUTTON, true, |_, _| true)
                 .is_empty();
         }
-        self.screen_lines(still::FRAME_TIMEOUT).is_ok_and(|lines| {
+        self.screen_lines(None).is_ok_and(|lines| {
             lines
                 .iter()
                 .any(|line| line.trim().eq_ignore_ascii_case(EXPERIMENTAL_BUTTON))

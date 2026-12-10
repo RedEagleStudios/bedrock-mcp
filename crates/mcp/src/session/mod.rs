@@ -25,7 +25,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::Value;
@@ -293,7 +293,7 @@ impl Session {
             if world.socket().wait_connected(TRUST_POLL.min(left(self))) {
                 return Ok(true);
             }
-            if trusted || left(self).is_zero() || self.trust_prompt(address, left(self)).is_none() {
+            if trusted || left(self).is_zero() || self.trust_prompt(address, deadline).is_none() {
                 continue;
             }
             self.input(serde_json::from_value(
@@ -304,7 +304,7 @@ impl Session {
                 break;
             }
             // Accept not focused yet: the next round moves the focus again.
-            if self.trust_prompt(address, left(self)) != Some(Some(false)) {
+            if self.trust_prompt(address, deadline) != Some(Some(false)) {
                 self.input(serde_json::from_value(
                     serde_json::json!({ "press": ["Enter"] }),
                 )?)?;
@@ -315,9 +315,9 @@ impl Session {
     }
 
     /// The game's trust prompt for `address`, when it shows: whether its accept button has
-    /// the focus, or None when only OCR sees the prompt. An OCR read waits at most `timeout`
-    /// for a frame.
-    fn trust_prompt(&mut self, address: &str, timeout: Duration) -> Option<Option<bool>> {
+    /// the focus, or None when only OCR sees the prompt. An OCR read waits for a frame until
+    /// `deadline` at most.
+    fn trust_prompt(&mut self, address: &str, deadline: Instant) -> Option<Option<bool>> {
         let mut notes = Vec::new();
         if self.unstable_requestable(ui::CAPABILITY, &mut notes)
             && let Ok(screens) = self.unstable.ui_tree(None, None, true)
@@ -348,7 +348,7 @@ impl Session {
                 Some(Some(focused))
             });
         }
-        self.screen_lines(timeout)
+        self.screen_lines(Some(deadline))
             .is_ok_and(|lines| {
                 lines.iter().any(|line| line == TRUST_TITLE)
                     && lines.iter().any(|line| line == TRUST_BUTTON)
