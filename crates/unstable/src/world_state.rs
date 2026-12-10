@@ -29,9 +29,10 @@
 //! - `ActorOwnerComponent` (`src/mc/entity/components/ActorOwnerComponent.h`) owns each `Actor`.
 //!   `Actor::mEntityContext` (`src/mc/world/actor/Actor.h`) points back at the registry and the
 //!   id, which every actor must match. `Actor::mBuiltInComponents` (`BuiltInActorComponents.h`:
-//!   state vector, AABB, rotation) sits 64 bytes after `Actor::mLevel`, past `mActorRendererId`,
-//!   `mCategories` and `mVersion`; `mLevel` is found by its value, and the state vector it
-//!   points at must be the entity's `StateVectorComponent`
+//!   state vector, AABB, rotation) follows `Actor::mLevel`, past `mActorRendererId`,
+//!   `mCategories` and `mVersion` (64 bytes in LeviLamina's 1.26.60 headers; later versions add
+//!   members). `mLevel` is found by its value, and `mBuiltInComponents` as the word after it
+//!   that points at the entity's `StateVectorComponent`
 //!   (`src/mc/deps/vanilla_components/`). `ActorRotationComponent`
 //!   (`src/mc/entity/components/`) holds the rotation. The id scripts see is the
 //!   `ActorUniqueIDComponent`.
@@ -109,7 +110,10 @@ const LEVEL_OWN_FROM: usize = 0x400;
 /// From `ServerLevel::mServerResourcePackManager` to `mMobEvents` and to
 /// `mDynamicPropertiesManager`.
 const LEVEL_MOB_EVENTS: usize = 40;
-const LEVEL_PROPERTIES_MANAGER: usize = 152;
+/// `mDynamicPropertiesManager`: 152 in LeviLamina's 1.26.60 header, 144 in 1.26.70. The code
+/// takes the first that is null or points at an object without a vtable, as the manager
+/// (its first member is a byte count) has none.
+const LEVEL_PROPERTIES_MANAGER: [usize; 2] = [152, 144];
 /// `DynamicPropertiesManager::mLevelDynamicProperties`.
 const MANAGER_PROPERTIES: usize = 32;
 /// Bytes of `MobEvents` searched for its events' names (LeviLamina's header puts its
@@ -189,12 +193,16 @@ const VERSION_MASK: u32 = 0x3FFF;
 /// `Actor::mEntityContext`: the EnTT registry and the id.
 const ACTOR_REGISTRY: usize = 16;
 const ACTOR_ENTITY: usize = 24;
-/// Where `Actor::mLevel` may sit, and its neighbours relative to it.
+/// Where `Actor::mLevel` may sit.
 const ACTOR_LEVEL_FROM: usize = 0x100;
 const ACTOR_LEVEL_TO: usize = 0x800;
-const LEVEL_TO_STATE_VECTOR: usize = 64;
-const LEVEL_TO_AABB: usize = 72;
-const LEVEL_TO_ROTATION: usize = 80;
+/// Where `Actor::mBuiltInComponents` may sit after `mLevel` (64 bytes in LeviLamina's 1.26.60
+/// headers, 72 in 1.26.70): the word that points at the entity's pooled
+/// `StateVectorComponent`. The AABB and rotation component pointers follow it.
+const BUILT_IN_FROM: usize = 8;
+const BUILT_IN_TO: usize = 256;
+const BUILT_IN_AABB: usize = 8;
+const BUILT_IN_ROTATION: usize = 16;
 /// `AABBShapeComponent::mAABB`: min and max corners
 /// (`src/mc/deps/vanilla_components/AABBShapeComponent.h`).
 const AABB_SIZE: usize = 24;
@@ -205,7 +213,12 @@ const MAX_FEET_DROP: f32 = 16.0;
 const OWNER_SIZE: usize = 8;
 const UNIQUE_ID_SIZE: usize = 8;
 const STATE_VECTOR_SIZE: usize = 36;
+/// `ActorDefinitionIdentifierComponent`: 176 bytes in LeviLamina's 1.26.60 headers, 184 in the
+/// public 1.26.70 build. The stride is found on live components, from that size up to
+/// [`MAX_COMPONENT_STRIDE`], as the one under which each sampled component reads as an
+/// identifier.
 const IDENTIFIER_SIZE: usize = 176;
+const MAX_COMPONENT_STRIDE: usize = 512;
 /// `ActorDefinitionIdentifier::mNamespace`, `mIdentifier` and `mCanonicalName`'s string.
 const IDENTIFIER_NAMESPACE: usize = 0;
 const IDENTIFIER_NAME: usize = 32;
@@ -230,6 +243,8 @@ const ITEM_TYPE_STRING: u8 = 4;
 /// `DataItemType::Unknown`, past the last real type (`src/mc/world/actor/DataItemType.h`).
 const ITEM_TYPE_UNKNOWN: u8 = 9;
 const ITEM_ID_NAME: u16 = 4;
+/// `AttributesComponent`: 80 bytes in LeviLamina's headers; the stride is found as for the
+/// identifier, as the one under which each sampled component holds an attribute map.
 const ATTRIBUTES_SIZE: usize = 80;
 /// `AttributeInstance::mAttribute`, `mCurrentValues` (min, max, value);
 /// `Attribute::mName`'s string.
@@ -326,6 +341,8 @@ static CONFIRMED: AtomicBool = AtomicBool::new(false);
 static PAYLOAD: AtomicUsize = AtomicUsize::new(0);
 static PAGE: AtomicUsize = AtomicUsize::new(0);
 static ACTOR_LEVEL: AtomicUsize = AtomicUsize::new(0);
+/// `Actor::mBuiltInComponents` relative to `mLevel`; zero until found.
+static BUILT_IN: AtomicUsize = AtomicUsize::new(0);
 static DESCRIPTOR: AtomicUsize = AtomicUsize::new(0);
 /// The offsets of `ServerInstance::mMinecraft` and `Minecraft::mGameSession`, plus one; zero
 /// until found.
@@ -333,6 +350,9 @@ static MINECRAFT_AT: AtomicUsize = AtomicUsize::new(0);
 static SESSION_AT: AtomicUsize = AtomicUsize::new(0);
 /// The `SynchedActorDataComponent` layout last found, as `stride << 8 | items`.
 static SYNCHED_LAYOUT: AtomicUsize = AtomicUsize::new(0);
+/// The `ActorDefinitionIdentifierComponent` and `AttributesComponent` strides last found.
+static IDENTIFIER_STRIDE: AtomicUsize = AtomicUsize::new(0);
+static ATTRIBUTES_STRIDE: AtomicUsize = AtomicUsize::new(0);
 /// The offset of `Player::mInventory`; zero until found.
 static INVENTORY_AT: AtomicUsize = AtomicUsize::new(0);
 static LOGGED_WORLD_PATH: AtomicBool = AtomicBool::new(false);
@@ -1186,7 +1206,7 @@ fn actors(
     };
     let unique_ids = index_of(UNIQUE_ID, UNIQUE_ID_SIZE, memory);
     let state_vectors = index_of(STATE_VECTOR, STATE_VECTOR_SIZE, memory);
-    let identifiers = index_of(IDENTIFIER, IDENTIFIER_SIZE, memory);
+    let identifiers = strided_index(memory, world, IDENTIFIER);
     // Item vectors by entity id.
     let synched = world
         .pools
@@ -1198,7 +1218,7 @@ fn actors(
             Some(index)
         })
         .unwrap_or_default();
-    let attributes = index_of(ATTRIBUTES, ATTRIBUTES_SIZE, memory);
+    let attributes = strided_index(memory, world, ATTRIBUTES);
     let dimensions = index_of(DIMENSION, DIMENSION_SIZE, memory);
     let mut actors = Vec::new();
     let mut skipped = 0;
@@ -1225,15 +1245,13 @@ fn actors(
             continue;
         };
         // The state vector the actor points at must be the entity's pooled component.
-        let state = memory.read::<usize>(actor + level_field + LEVEL_TO_STATE_VECTOR);
-        if let Some(&pooled) = state_vectors.get(&entity)
-            && state != Some(pooled)
-        {
+        let Some(built_in) = built_in(memory, actor + level_field, state_vectors.get(&entity))
+        else {
             mismatched_states += 1;
             skipped += 1;
             continue;
-        }
-        let Some((position, rotation)) = transform(memory, actor + level_field) else {
+        };
+        let Some((position, rotation)) = transform(memory, actor + level_field + built_in) else {
             skipped += 1;
             continue;
         };
@@ -1267,7 +1285,7 @@ fn actors(
     }
     if mismatched_states > 0 && actors.is_empty() {
         return Err(format!(
-            "layout: the state vector after Actor::mLevel is not the StateVectorComponent for all {mismatched_states} actors"
+            "layout: no word after Actor::mLevel points at the StateVectorComponent for all {mismatched_states} actors"
         ));
     }
     if actors.is_empty() && skipped > 0 {
@@ -1292,12 +1310,32 @@ fn level_field(memory: &mut Memory, actor: usize, level: usize) -> Option<usize>
     Some(found)
 }
 
-/// Feet position, and (pitch, yaw) when readable, through `mBuiltInComponents`, 64 bytes after
-/// `mLevel`. The state vector's position can differ from the AABB bottom, so the code uses the
-/// AABB bottom as the feet.
-fn transform(memory: &mut Memory, level_field: usize) -> Option<([f32; 3], Option<[f32; 2]>)> {
-    let state = memory.read::<usize>(level_field + LEVEL_TO_STATE_VECTOR)?;
-    let aabb = memory.read::<usize>(level_field + LEVEL_TO_AABB)?;
+/// The offset of `Actor::mBuiltInComponents` from `mLevel` at `level_field`: where it was found
+/// before, else the first word after `mLevel` that points at the entity's pooled state vector.
+/// An actor whose entity has no pooled state vector keeps the known offset unchecked.
+fn built_in(memory: &mut Memory, level_field: usize, pooled: Option<&usize>) -> Option<usize> {
+    let known = BUILT_IN.load(Ordering::Acquire);
+    let Some(&pooled) = pooled else {
+        return (known != 0).then_some(known);
+    };
+    if known != 0 && memory.read::<usize>(level_field + known) == Some(pooled) {
+        return Some(known);
+    }
+    let found = (BUILT_IN_FROM..BUILT_IN_TO)
+        .step_by(8)
+        .find(|offset| memory.read::<usize>(level_field + offset) == Some(pooled))?;
+    if BUILT_IN.swap(found, Ordering::AcqRel) != found {
+        log!("world_state: Actor::mBuiltInComponents at Actor::mLevel + {found}");
+    }
+    Some(found)
+}
+
+/// Feet position, and (pitch, yaw) when readable, through `mBuiltInComponents` at
+/// `components`. The state vector's position can differ from the AABB bottom, so the code uses
+/// the AABB bottom as the feet.
+fn transform(memory: &mut Memory, components: usize) -> Option<([f32; 3], Option<[f32; 2]>)> {
+    let state = memory.read::<usize>(components)?;
+    let aabb = memory.read::<usize>(components + BUILT_IN_AABB)?;
     // Pooled components are packed at their own alignment: a 36-byte state vector is only
     // 4-aligned.
     if !state.is_multiple_of(4)
@@ -1325,7 +1363,7 @@ fn transform(memory: &mut Memory, level_field: usize) -> Option<([f32; 3], Optio
     }
     position[1] = min[1];
     let rotation = memory
-        .read::<usize>(level_field + LEVEL_TO_ROTATION)
+        .read::<usize>(components + BUILT_IN_ROTATION)
         .filter(|&rotation| rotation.is_multiple_of(4) && memory.readable(rotation, 16))
         .and_then(|rotation| memory.read::<[f32; 2]>(rotation))
         .filter(|rotation| finite(rotation));
@@ -1457,6 +1495,71 @@ fn name_tag(memory: &mut Memory, classes: &Classes, items: usize) -> Option<Stri
     })
 }
 
+/// The stride of the `name` pool (the identifier or attributes pool): the one found last,
+/// LeviLamina's size, then each larger multiple of 8, the first under which every sampled live
+/// component passes its check. With two live components in the sample, the second pins the
+/// stride; a lone component reads the same under any.
+fn component_stride(memory: &mut Memory, pool: &Pool, name: &str) -> Option<usize> {
+    let (cache, size, check): (&AtomicUsize, usize, fn(&mut Memory, usize) -> bool) = match name {
+        IDENTIFIER => (&IDENTIFIER_STRIDE, IDENTIFIER_SIZE, |memory, component| {
+            identifier(memory, component).is_some()
+        }),
+        ATTRIBUTES => (&ATTRIBUTES_STRIDE, ATTRIBUTES_SIZE, |memory, component| {
+            attribute_instances(memory, component).is_some()
+        }),
+        _ => return None,
+    };
+    let fits = |memory: &mut Memory, stride: usize| {
+        let mut sampled = 0;
+        (0..pool.count.min(SYNCHED_SAMPLE)).all(|index| {
+            if pool
+                .entity(memory, index)
+                .is_none_or(|entity| !live(entity))
+            {
+                return true;
+            }
+            sampled += 1;
+            pool.component(memory, index, stride)
+                .is_some_and(|component| check(memory, component))
+        }) && sampled > 0
+    };
+    let last = cache.load(Ordering::Acquire);
+    let found = (last != 0)
+        .then_some(last)
+        .into_iter()
+        .chain((size..=MAX_COMPONENT_STRIDE).step_by(8))
+        .find(|&stride| fits(memory, stride))?;
+    if cache.swap(found, Ordering::AcqRel) != found {
+        log!("world_state: {name} stride {found} (LeviLamina's is {size})");
+    }
+    Some(found)
+}
+
+/// The `name` pool's components by entity id, at the stride [`component_stride`] finds.
+fn strided_index(memory: &mut Memory, world: &World, name: &str) -> HashMap<u32, usize> {
+    world
+        .pools
+        .get(name)
+        .and_then(|pool| {
+            let stride = component_stride(memory, pool, name)?;
+            Some(pool.index(memory, stride))
+        })
+        .unwrap_or_default()
+}
+
+/// The attribute map's instances: the first, how many, and their stride, when the map has
+/// the shape of a flat map of ids and `AttributeInstance`s.
+fn attribute_instances(memory: &mut Memory, component: usize) -> Option<(usize, usize, usize)> {
+    let (_, keys) = memory.vector(component, 4, MAX_ATTRIBUTES)?;
+    let [first, last] = memory.read::<[usize; 2]>(component + 24)?;
+    if keys == 0 || first == 0 || last < first || (last - first) % keys != 0 {
+        return None;
+    }
+    let stride = (last - first) / keys;
+    (stride.is_multiple_of(8) && (INSTANCE_CURRENT + 12..=1024).contains(&stride))
+        .then_some((first, keys, stride))
+}
+
 /// The attribute `name` (current and maximum) from the attribute map: a flat map of ids and
 /// `AttributeInstance`s.
 fn attribute(
@@ -1465,15 +1568,7 @@ fn attribute(
     component: usize,
     name: &str,
 ) -> Option<[f32; 2]> {
-    let (_, keys) = memory.vector(component, 4, MAX_ATTRIBUTES)?;
-    let [first, last] = memory.read::<[usize; 2]>(component + 24)?;
-    if keys == 0 || first == 0 || last < first || (last - first) % keys != 0 {
-        return None;
-    }
-    let stride = (last - first) / keys;
-    if !(INSTANCE_CURRENT + 12..=1024).contains(&stride) || !stride.is_multiple_of(8) {
-        return None;
-    }
+    let (first, keys, stride) = attribute_instances(memory, component)?;
     (0..keys).find_map(|index| {
         let instance = first + index * stride;
         if !image_vtable(memory, classes, instance)
@@ -1482,8 +1577,7 @@ fn attribute(
             return None;
         }
         let attribute = memory.read::<usize>(instance + INSTANCE_ATTRIBUTE)?;
-        let (found, _) = text(memory, attribute + ATTRIBUTE_NAME, 64)?;
-        if found != name {
+        if !attribute_named(memory, attribute + ATTRIBUTE_NAME, name) {
             return None;
         }
         let [min, max, current] = memory.read::<[f32; 3]>(instance + INSTANCE_CURRENT)?;
@@ -1492,6 +1586,22 @@ fn attribute(
             && (min..=max).contains(&current);
         plausible.then_some([current, max])
     })
+}
+
+/// Whether the attribute name at `address` is `name`: an MSVC `std::string` as LeviLamina's
+/// `HashedString` holds it, or a pointer and a length, as the public 1.26.70 build keeps the
+/// names of its built-in attributes.
+fn attribute_named(memory: &mut Memory, address: usize, name: &str) -> bool {
+    if text(memory, address, 64).is_some_and(|(found, _)| found == name) {
+        return true;
+    }
+    let Some([data, length]) = memory.read::<[usize; 2]>(address) else {
+        return false;
+    };
+    length == name.len()
+        && memory.readable(data, length)
+        // SAFETY: checked readable above.
+        && unsafe { std::slice::from_raw_parts(data as *const u8, length) } == name.as_bytes()
 }
 
 /// The player named `name`, or the only player.
@@ -1531,10 +1641,10 @@ fn read_player(
 ) -> Result<NativePlayer, String> {
     let actor = find_player(actors, name)?;
     let mut notes = Vec::new();
-    let attributes = world
-        .pools
-        .get(ATTRIBUTES)
-        .and_then(|pool| pool.find(memory, actor.entity, ATTRIBUTES_SIZE));
+    let attributes = world.pools.get(ATTRIBUTES).and_then(|pool| {
+        let stride = component_stride(memory, pool, ATTRIBUTES)?;
+        pool.find(memory, actor.entity, stride)
+    });
     let mut read_attribute = |memory: &mut Memory, name: &str| {
         let value = attributes.and_then(|component| attribute(memory, classes, component, name));
         if value.is_none() {
@@ -1784,7 +1894,7 @@ fn world_properties(
     classes: &Classes,
     level: usize,
 ) -> Result<Option<usize>, String> {
-    let own = (LEVEL_OWN_FROM..LEVEL_SPAN - LEVEL_PROPERTIES_MANAGER - 8)
+    let own = (LEVEL_OWN_FROM..LEVEL_SPAN - LEVEL_PROPERTIES_MANAGER[0] - 8)
         .step_by(8)
         .find(|&offset| {
             pack_managers(memory, classes, level + offset)
@@ -1795,8 +1905,17 @@ fn world_properties(
         .ok_or(
             "layout: ServerLevel's ResourcePackManager references and mMobEvents were not found",
         )?;
-    let manager = memory
-        .read::<usize>(level + own + LEVEL_PROPERTIES_MANAGER)
+    let manager = LEVEL_PROPERTIES_MANAGER
+        .iter()
+        .find_map(|&offset| {
+            let manager = memory.read::<usize>(level + own + offset)?;
+            (manager == 0
+                || (memory.object(manager, MANAGER_PROPERTIES + 8)
+                    && memory
+                        .read::<usize>(manager)
+                        .is_some_and(|saved| !classes.image.contains(&saved))))
+            .then_some(manager)
+        })
         .ok_or("layout: ServerLevel::mDynamicPropertiesManager is not readable")?;
     if !LOGGED_WORLD_PATH.swap(true, Ordering::AcqRel) {
         let head = memory.read::<[u64; 6]>(manager);
@@ -1806,9 +1925,6 @@ fn world_properties(
     }
     if manager == 0 {
         return Ok(None);
-    }
-    if !memory.object(manager, MANAGER_PROPERTIES + 8) {
-        return Err("layout: ServerLevel::mDynamicPropertiesManager is not readable".into());
     }
     let properties = memory
         .read::<usize>(manager + MANAGER_PROPERTIES)
