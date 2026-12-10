@@ -284,10 +284,15 @@ impl Session {
     /// so the code moves the focus up to the accept button and presses Enter, checking the
     /// focus first when the UI tree shows it.
     fn wait_trusted_connection(&mut self, world: &World, address: &str) -> Result<bool> {
+        let deadline = self.clock.now() + WEBSOCKET_CONNECT_TIMEOUT;
         let mut trusted = false;
         for _ in 0..WEBSOCKET_CONNECT_TIMEOUT.as_secs() / TRUST_POLL.as_secs() {
             if world.socket().wait_connected(TRUST_POLL) {
                 return Ok(true);
+            }
+            // OCR reads of the prompt take time of their own; they share the budget.
+            if self.clock.now() >= deadline {
+                break;
             }
             if trusted || self.trust_prompt(address).is_none() {
                 continue;
@@ -296,12 +301,13 @@ impl Session {
                 serde_json::json!({ "press": ["ArrowUp"] }),
             )?)?;
             self.clock.sleep(TRUST_FOCUS_SETTLE);
+            // Accept not focused yet: the next round moves the focus again.
             if self.trust_prompt(address) != Some(Some(false)) {
                 self.input(serde_json::from_value(
                     serde_json::json!({ "press": ["Enter"] }),
                 )?)?;
+                trusted = true;
             }
-            trusted = true;
         }
         Ok(world.socket().wait_connected(Duration::ZERO))
     }

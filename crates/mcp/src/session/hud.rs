@@ -276,7 +276,7 @@ fn shown_titles(trees: &[UiScreen]) -> [Option<String>; 2] {
     let label = |frame: &str, name: &str| {
         trees
             .iter()
-            .filter(|screen| screen.scene == HUD_SCREEN)
+            .filter(|screen| screen.scene == HUD_SCREEN && screen.fresh)
             .find_map(|screen| {
                 screen.nodes.iter().find_map(|node| {
                     let parent = screen.nodes.get(node.parent? as usize)?;

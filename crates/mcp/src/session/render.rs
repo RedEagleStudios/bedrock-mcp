@@ -104,7 +104,9 @@ fn component_json(component: &AnimationComponent, frame: i64) -> Value {
     // 64-bit ids lose precision as JSON numbers.
     value["owner"] = json!(format!("{:#018x}", component.owner));
     value["id"] = json!(format!("{:#x}", component.id));
-    value["frames_behind"] = json!(frame - component.last_update_frame);
+    // A component the game never updated holds frame -1; it lags nothing yet.
+    value["frames_behind"] =
+        json!((component.last_update_frame >= 0).then(|| frame - component.last_update_frame));
     value["applied"] = json!(component.applied);
     value["children"] = component
         .children

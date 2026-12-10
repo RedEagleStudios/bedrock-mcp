@@ -269,7 +269,9 @@ lists them and `game_launch {pid}` picks one. When none runs, `game_launch` runs
 For another launcher, point these settings at it so `game_launch` can also start the game and set
 its options first. For [Bedrock On Linux](https://github.com/Wyze3306/BedrockOnLinux):
 `BEDROCK_MCP_LAUNCH_COMMAND='bedrock-on-linux play'`, `MCBE_GDK_ROOT=~/.local/share/bedrock-on-linux`
-and `BOL_WINEPREFIX=~/.local/share/bedrock-on-linux/compatdata/pfx`.
+and `BOL_WINEPREFIX=~/.local/share/bedrock-on-linux/compatdata/pfx`. Its `play` command takes no
+game arguments and drops the connection link `server_join` passes, so the game starts at the
+main menu instead of joining the server.
 
 It works on any desktop. On Hyprland it places, sizes and captures the window, and sets
 `render_unfocused` so a hidden game keeps rendering at `misc:render_unfocused_fps`, which is 15 by
