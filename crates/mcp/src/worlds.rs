@@ -1,6 +1,7 @@
 //! Client worlds under `com.mojang/minecraftWorlds`: one folder per world, named by an id,
 //! with the display name in `levelname.txt` and the applied packs in
-//! `world_behavior_packs.json` / `world_resource_packs.json`.
+//! `world_behavior_packs.json` / `world_resource_packs.json`. The game keeps worlds in the
+//! shared `Users/Shared` folder, and new ones in the signed-in user's `Users/<id>` folder.
 
 use std::{
     fs,
@@ -65,12 +66,32 @@ fn utc_text(seconds: i64) -> String {
     )
 }
 
-/// Every world, by name.
-pub fn list(shared: &Path) -> Vec<WorldFolder> {
-    let mut worlds: Vec<WorldFolder> = fs::read_dir(shared.join(WORLDS))
+/// The `minecraftWorlds` folders: the shared one, then each user's beside it.
+fn world_dirs(shared: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![shared.join(WORLDS)];
+    // `shared` is `Users/Shared/games/com.mojang`.
+    let users = shared
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::parent);
+    let mut others: Vec<PathBuf> = users
+        .and_then(|users| fs::read_dir(users).ok())
         .into_iter()
         .flatten()
         .flatten()
+        .map(|entry| entry.path().join("games/com.mojang").join(WORLDS))
+        .filter(|dir| dir.is_dir() && *dir != dirs[0])
+        .collect();
+    others.sort();
+    dirs.extend(others);
+    dirs
+}
+
+/// Every world, by name.
+pub fn list(shared: &Path) -> Vec<WorldFolder> {
+    let mut worlds: Vec<WorldFolder> = world_dirs(shared)
+        .iter()
+        .flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten())
         .map(|entry| entry.path())
         .filter(|path| path.join("level.dat").is_file())
         .map(|path| WorldFolder {
@@ -348,6 +369,19 @@ mod tests {
         assert_eq!(order, ["def=", "ghi="], "most recently played first");
         let missing = find(dir.path(), "Nope").unwrap_err().to_string();
         assert!(missing.contains("\"My World\" (abc=)"), "{missing}");
+    }
+
+    #[test]
+    fn worlds_in_a_users_own_folder_are_listed_beside_the_shared_ones() {
+        let dir = TestDir::new("worlds-users");
+        let users = dir.path().join("Users");
+        let shared = users.join("Shared/games/com.mojang");
+        world(&shared, "abc=", "Shared World");
+        world(&users.join("123/games/com.mojang"), "def=", "User World");
+        let found = find(&shared, "User World").unwrap();
+        assert_eq!(found.folder, "def=");
+        assert!(found.path.starts_with(users.join("123")));
+        assert_eq!(list(&shared).len(), 2);
     }
 
     #[test]
