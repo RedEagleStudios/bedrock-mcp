@@ -30,8 +30,8 @@ use crate::{capability, memory::Memory, vtable::Resolver};
 
 const NAME: &str = "perf";
 const CLASS: &str = "MinecraftGame";
-/// The slots up to `stop()`, which the string anchors use.
-const SLOTS: usize = 4;
+/// The slots up to `update()`, which the string anchors use.
+const SLOTS: usize = 3;
 const UPDATE: usize = 2;
 const CAPACITY: usize = 1024;
 /// A plausible game update, in seconds: anything outside fails the getter's check.

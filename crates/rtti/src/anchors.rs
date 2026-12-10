@@ -1,11 +1,11 @@
 //! Finds vtables without RTTI, through what their functions use.
 //!
 //! A build without RTTI keeps no class names, but its code still loads the
-//! same string literals, and the `std::function` lambdas it builds keep type
-//! names that spell out the function declaring them. A [`Source`] is one of
-//! those, and an [`Anchor`] ties a source to a vtable: one slot's function
-//! uses it (or calls a function that does), or a function that uses it
-//! stores the vtable into an object.
+//! same string literals, such as log messages and profiler scope names, and
+//! it still calls the functions it imports by name. A [`Source`] is one of those, and
+//! an [`Anchor`] ties a source to a vtable: one slot's function uses it (or
+//! calls a function that does), or a function that uses it stores the vtable
+//! into an object.
 //!
 //! Functions get their extent from the exception directory: every function
 //! that can unwind has a `RUNTIME_FUNCTION`, and its cold fragments chain back
@@ -33,9 +33,6 @@ pub use rules::RULES;
 pub enum Source {
     /// Loads the address of this NUL-terminated string literal.
     Literal(&'static str),
-    /// Builds a `std::function` from a lambda declared in this function,
-    /// written `Class::method` (with namespaces, if any).
-    Lambda(&'static str),
     /// Calls this function, imported by its decorated name, through its
     /// import address table slot (`call [rip+slot]`). A build without RTTI
     /// still imports the DLLs it links by name.
@@ -145,12 +142,8 @@ const RUNTIME_FUNCTION_SIZE: usize = 12;
 const MAX_CHAIN: usize = 32;
 /// Bytes read from a leaf function, which has no listed extent.
 const LEAF_SPAN: u32 = 256;
-/// `std::_Func_base::_Target_type`'s slot in a `std::function` target's vtable.
-const TARGET_TYPE_SLOT: u32 = 3;
 /// A sibling's store must be this close to the referent's.
 const SIBLING_SPAN: u32 = 128;
-/// A lambda's type name ends at most this far after the start of its prefix.
-const MAX_LAMBDA_PREFIX: usize = 64;
 /// A vtable longer than this is a run of several.
 const MAX_SLOTS: usize = 4096;
 /// An import name table longer than this is malformed.
@@ -302,45 +295,6 @@ pub fn find_strings<'s>(image: &Image<'_>, strings: &[&'s str]) -> HashMap<&'s s
             );
         }
         found.insert(string, places);
-    }
-    found
-}
-
-/// The decorated-name fragment of a function as it appears inside the type
-/// names of lambdas it declares: `SceneStack::update` → `??update@SceneStack@@`.
-fn lambda_scope(function: &str) -> String {
-    let mut parts: Vec<&str> = function.split("::").collect();
-    parts.reverse();
-    format!("??{}@@", parts.join("@"))
-}
-
-/// For each function, the type descriptors of the lambdas it declares (MSVC
-/// keeps them for `std::function::target_type`): each one's name is
-/// `.?AV<lambda_N>@?0??method@Class@@...`, 16 bytes into the descriptor.
-pub fn find_lambdas<'s>(image: &Image<'_>, functions: &[&'s str]) -> HashMap<&'s str, Vec<u32>> {
-    const PREFIX: &[u8] = b".?AV<lambda_";
-    let mut found = HashMap::new();
-    for &function in functions {
-        let scope = lambda_scope(function);
-        let finder = memchr::memmem::Finder::new(scope.as_bytes());
-        let mut descriptors = Vec::new();
-        for section in image.sections.iter().filter(|section| !section.executable) {
-            let bytes = section.bytes;
-            for at in finder.find_iter(bytes) {
-                let window = &bytes[at.saturating_sub(MAX_LAMBDA_PREFIX)..at];
-                let Some(start) = memchr::memmem::rfind(window, PREFIX) else {
-                    continue;
-                };
-                let name = at - window.len() + start;
-                if !bytes[name..at].contains(&0)
-                    && bytes[name..at].ends_with(b">@?0")
-                    && let Some(descriptor) = (section.rva + name as u32).checked_sub(16)
-                {
-                    descriptors.push(descriptor);
-                }
-            }
-        }
-        found.insert(function, descriptors);
     }
     found
 }
@@ -880,21 +834,8 @@ impl Resolver<'_, '_> {
                 _ => None,
             })
             .collect();
-        let lambdas: Vec<&str> = sources
-            .iter()
-            .filter_map(|source| match source {
-                Source::Lambda(function) => Some(*function),
-                _ => None,
-            })
-            .collect();
         let places = find_strings(image, &literals);
-        let descriptors = find_lambdas(image, &lambdas);
-        let targets: HashSet<u32> = places
-            .values()
-            .chain(descriptors.values())
-            .flatten()
-            .copied()
-            .collect();
+        let targets: HashSet<u32> = places.values().flatten().copied().collect();
         let loads = lea_references(image, &targets);
         let users_of = |targets: &[u32], loads: &HashMap<u32, Vec<u32>>| -> HashSet<u32> {
             targets
@@ -907,32 +848,6 @@ impl Resolver<'_, '_> {
             .iter()
             .map(|(&text, places)| (Source::Literal(text), users_of(places, &loads)))
             .collect();
-        // Lambda type descriptor → `_Target_type` → the `std::function`
-        // target's vtable → the functions that store it.
-        let target_types: HashMap<&str, HashSet<u32>> = descriptors
-            .iter()
-            .map(|(&function, descriptors)| (function, users_of(descriptors, &loads)))
-            .collect();
-        let all: HashSet<u32> = target_types.values().flatten().copied().collect();
-        let slots = pointers_to(image, &all);
-        let tables: HashMap<&str, Vec<u32>> = target_types
-            .iter()
-            .map(|(&function, target_types)| {
-                let tables = target_types
-                    .iter()
-                    .flat_map(|function| slots.get(function).into_iter().flatten())
-                    .filter_map(|slot| slot.checked_sub(TARGET_TYPE_SLOT * 8))
-                    .collect();
-                (function, tables)
-            })
-            .collect();
-        let all: HashSet<u32> = tables.values().flatten().copied().collect();
-        let loads = lea_references(image, &all);
-        users.extend(
-            tables
-                .iter()
-                .map(|(&function, tables)| (Source::Lambda(function), users_of(tables, &loads))),
-        );
         let imports: Vec<&str> = sources
             .iter()
             .filter_map(|source| match source {
@@ -1194,7 +1109,6 @@ pub fn resolve(image: &Image<'_>, rules: &[Rule]) -> Vec<Outcome> {
 fn describe(source: Source) -> String {
     match source {
         Source::Literal(text) => format!("\"{}\"", text.escape_debug()),
-        Source::Lambda(function) => format!("a lambda in {function}"),
         Source::Import(name) => format!("a call to the import {name}"),
     }
 }
@@ -1331,12 +1245,6 @@ pub fn sharing(image: &Image<'_>, function: u32, slot: usize, slots: usize) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn lambda_scopes_reverse_the_path() {
-        assert_eq!(lambda_scope("SceneStack::update"), "??update@SceneStack@@");
-        assert_eq!(lambda_scope("OreUI::View::render"), "??render@View@OreUI@@");
-    }
 
     /// A `lea r64, [rip+target]` at `at` in a section at `rva`.
     fn lea(code: &mut [u8], at: usize, rva: u32, register: u8, target: u32) {

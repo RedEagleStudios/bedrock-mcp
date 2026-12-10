@@ -57,8 +57,9 @@ const CAMERA_SIZE: usize = 512;
 const CAMERA_FRAMES: u64 = 2;
 
 const CLIENT_INSTANCE: &str = "ClientInstance";
-/// The virtuals LeviLamina's `IClientInstance.h` declares; the code accepts more.
-const CLIENT_INSTANCE_SLOTS: usize = 419;
+/// A lower bound on `IClientInstance`'s virtuals, which change between game versions (419
+/// in LeviLamina's 1.26.60 header, fewer in 1.26.70); the code finds the getters it reads.
+const CLIENT_INSTANCE_SLOTS: usize = 300;
 
 /// `mce::Camera`: `mRight`, then `mUp`, `mForward`, `mPosition`, `mAspectRatio`, `mFov`.
 const CAMERA_RIGHT: usize = 256;

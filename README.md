@@ -328,8 +328,8 @@ The server injects it the first time a tool needs it. Its capabilities:
   `dynamic_properties_get` always does.
 
 It uses no hard-coded addresses. On a build that ships RTTI, it finds each class by name. On a
-build without RTTI, it uses string anchors, rules that find a class by the strings, lambdas and
-imports its code uses. Every capability works through anchors, but `ui_tree` then knows only text,
+build without RTTI, it uses string anchors, rules that find a class by the strings and imports
+its code uses. Every capability works through anchors, but `ui_tree` then knows only text,
 toggle, button and scroll view controls and reports the rest as `unknown`. The `anchor-rules` skill
 in `.agents/skills/` explains the rules.
 

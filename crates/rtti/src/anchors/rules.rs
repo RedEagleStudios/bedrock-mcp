@@ -4,16 +4,16 @@
 //! capabilities check the same ones. Classes that may gain virtuals between
 //! game versions ask for at least the slots their anchors need, and their
 //! capabilities find what they use inside the vtable instead of at a fixed
-//! slot. The strings are literals the game shows or logs, and lambda scopes
-//! name methods that LeviLamina's headers list.
+//! slot. The strings are literals the public game shows or logs, profiler
+//! scope names and the names of the systems a module registers.
 
 use std::sync::LazyLock;
 
 use super::{
-    Anchor::{After, Beside, Sibling, Slot, Stored},
+    Anchor::{After, Beside, Calls, Holds, Sibling, Slot, Stored},
     Rule,
     Slots::{AtLeast, Exact},
-    Source::{Lambda, Literal},
+    Source::Literal,
 };
 
 mod oreui;
@@ -27,63 +27,60 @@ pub static RULES: LazyLock<Vec<Rule>> =
 /// The rules for the capabilities that predate the per-capability files.
 const CORE: &[Rule] = &[
     // `IMinecraftGame` may gain virtuals between game versions; the anchors
-    // need slots up to 3.
+    // need slots up to `update()` (2), which names its profiler scope.
+    // `initialize()` (1) sets up the performance logs.
     Rule {
         class: "MinecraftGame",
         offset: 0,
-        slots: AtLeast(4),
+        slots: AtLeast(3),
         shared: None,
         anchors: &[
             Slot {
-                slot: 3,
-                source: Lambda("MinecraftGame::stop"),
+                slot: 2,
+                source: Literal("Main app outer update"),
             },
-            Slot {
+            Calls {
                 slot: 1,
-                source: Lambda("MinecraftGame::initialize"),
+                source: Literal("ScreenLoad_Perf_Log.csv"),
+                depth: 1,
             },
         ],
     },
+    // `ISceneStack` declares 70 virtuals in LeviLamina's 1.26.60 header and
+    // may gain more. `ClientInstance`'s initialisation, the one user of the
+    // `/ServerContent` path, constructs the stacks; among what it stores,
+    // only `SceneStack` has that many slots.
     Rule {
         class: "SceneStack",
         offset: 0,
-        slots: Exact(70),
+        slots: AtLeast(70),
         shared: None,
-        anchors: &[
-            Slot {
-                slot: 17,
-                source: Lambda("SceneStack::forEachVisibleScreen"),
-            },
-            Slot {
-                slot: 2,
-                source: Lambda("SceneStack::setOptions"),
-            },
-        ],
+        anchors: &[Stored {
+            source: Literal("/ServerContent"),
+            depth: 1,
+        }],
     },
+    // `render()` (19) names its profiler scope.
     Rule {
         class: "UIScene",
         offset: 0,
         slots: Exact(93),
         shared: None,
-        anchors: &[
-            Slot {
-                slot: 19,
-                source: Literal("UIScene - render"),
-            },
-            Slot {
-                slot: 1,
-                source: Lambda("UIScene::init"),
-            },
-        ],
+        anchors: &[Slot {
+            slot: 19,
+            source: Literal("UIScene - render"),
+        }],
     },
+    // The screen controller that loads screens in the background builds
+    // their visual trees.
     Rule {
         class: "VisualTree",
         offset: 0,
         slots: Exact(15),
         shared: None,
-        anchors: &[Slot {
-            slot: 5,
-            source: Lambda("VisualTree::measureControls"),
+        anchors: &[Stored {
+            source: Literal("Background screen loading"),
+            depth: 1,
         }],
     },
     Rule {
@@ -172,47 +169,55 @@ const CORE: &[Rule] = &[
             source: Literal("recipeToast.newUnlock.tts"),
         }],
     },
+    // The client game module's setup registers its systems, the profanity
+    // filter's among them, and creates the camera APIs through a helper it
+    // calls. `CameraAPI` is the only 17-slot vtable that helper stores.
     Rule {
         class: "CameraAPI",
         offset: 0,
         slots: Exact(17),
         shared: None,
         anchors: &[Stored {
-            source: Literal("follow_orbit"),
-            depth: 2,
+            source: Literal("ProfanityFilterSystem"),
+            depth: 1,
         }],
     },
+    // Defined in the same source file, so its vtable follows `CameraAPI`'s;
+    // the same helper stores it.
     Rule {
         class: "VanillaCameraAPI",
         offset: 0,
         slots: Exact(8),
         shared: None,
         anchors: &[
-            Stored {
-                source: Literal("follow_orbit"),
-                depth: 2,
-            },
             After {
                 class: "CameraAPI",
                 offset: 0,
             },
+            Stored {
+                source: Literal("ProfanityFilterSystem"),
+                depth: 1,
+            },
         ],
     },
-    // `IClientInstance` may gain virtuals between game versions; LeviLamina's
-    // header declares 419.
+    // `IClientInstance` changes between game versions: LeviLamina's 1.26.60
+    // header declares 419 virtuals, and the public 1.26.70 build has fewer.
+    // `requestLeaveGameAsync()` and `requestLeaveGame()` name their profiler
+    // scopes; the slots move, so the anchors only ask that the vtable holds
+    // them.
     Rule {
         class: "ClientInstance",
         offset: 0,
-        slots: AtLeast(419),
+        slots: AtLeast(300),
         shared: None,
         anchors: &[
-            Slot {
-                slot: 3,
-                source: Lambda("ClientInstance::init"),
+            Holds {
+                source: Literal("virtual ClientInstance::requestLeaveGameAsync"),
             },
-            Slot {
-                slot: 27,
-                source: Lambda("ClientInstance::startSubClientLateJoin"),
+            Holds {
+                source: Literal(
+                    "virtual void __cdecl ClientInstance::requestLeaveGame(bool, bool)",
+                ),
             },
         ],
     },
@@ -242,30 +247,30 @@ const CORE: &[Rule] = &[
             offset: 0,
         }],
     },
-    Rule {
-        class: "ServerInstance",
-        offset: 0x18,
-        slots: Exact(21),
-        shared: None,
-        anchors: &[
-            Slot {
-                slot: 4,
-                source: Lambda("ServerInstance::onAppSuspended"),
-            },
-            Slot {
-                slot: 5,
-                source: Lambda("ServerInstance::onAppResumed"),
-            },
-        ],
-    },
+    // The `GameCallbacks` subobject: 10 slots in LeviLamina's header.
+    // `onLevelCorrupt()` (1) logs why it shuts the server down.
     Rule {
         class: "ServerInstance",
         offset: 0x38,
         slots: Exact(10),
         shared: None,
+        anchors: &[Slot {
+            slot: 1,
+            source: Literal(
+                "Level corruption detected, disconnecting clients and shutting down server\n",
+            ),
+        }],
+    },
+    // The `AppPlatformListener` subobject: 21 slots in LeviLamina's header,
+    // stored beside `GameCallbacks`.
+    Rule {
+        class: "ServerInstance",
+        offset: 0x18,
+        slots: Exact(21),
+        shared: None,
         anchors: &[Sibling {
             class: "ServerInstance",
-            offset: 0x18,
+            offset: 0x38,
         }],
     },
     // The `cohtml::IViewListener` subobject: 26 slots in LeviLamina's header.
