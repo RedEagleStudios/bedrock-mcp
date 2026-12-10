@@ -5,7 +5,7 @@
 		"description": "pack.description",
 		"uuid": "48c5b403-842b-48cf-afbb-0eb2e4dd73ad",
 		"version": [0, 1, 0],
-		"min_engine_version": [1, 26, 60]
+		"min_engine_version": [1, 26, 70]
 	},
 	"modules": [
 		{
@@ -24,7 +24,7 @@
 	"dependencies": [
 		{
 			"module_name": "@minecraft/server",
-			"version": "2.12.0-beta"
+			"version": "2.13.0-beta"
 		},
 		{
 			"module_name": "@minecraft/server-gametest",
