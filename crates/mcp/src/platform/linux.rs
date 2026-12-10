@@ -334,9 +334,13 @@ impl Install {
             .map_or(launcher_logs, |root| root.join("logs"))
     }
 
-    /// Whether this is mcbe-gdk-linux's install and its command is available.
+    /// Whether this is mcbe-gdk-linux's install and its command is available. With
+    /// `$BEDROCK_MCP_LAUNCH_COMMAND` set, another launcher owns the configured install, so
+    /// stopping the game signals it instead of running mcbe-gdk-linux.
     fn launcher_owned(&self) -> bool {
-        canonical(&self.prefix) == canonical(&Self::configured().prefix) && on_path(LAUNCHER)
+        var(LAUNCH_COMMAND).is_none()
+            && canonical(&self.prefix) == canonical(&Self::configured().prefix)
+            && on_path(LAUNCHER)
     }
 
     /// The Proton engine directory from mcbe-gdk-linux's `profile/settings.json`.

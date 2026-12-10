@@ -232,7 +232,7 @@ Use this to end a session or before a clean restart.
 
 It releases held input, stops the camera path, finishes any recording and stops the local server, then stops Minecraft.
 
-- Linux runs mcbe-gdk-linux stop for a game it launched, else sends the game SIGTERM.
+- Linux runs mcbe-gdk-linux stop for a game it launched, else sends the game SIGTERM, also when BEDROCK_MCP_LAUNCH_COMMAND names another launcher.
 - Windows closes the game window and terminates the game if it still runs 15 s later.
 
 Returns {input_released, camera, recording, local_server, game}. game is {stopping, output}, {stopping: false, note} when Minecraft was not running, or {error}.
