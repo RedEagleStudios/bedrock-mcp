@@ -95,8 +95,9 @@ pub fn tools() -> Vec<Tool> {
                     "It starts the game with minecraft://connect/?serverUrl=H&serverPort=P (the connect link on Microsoft Learn's Deep Link Handlers page), stopping a running game first, as game_launch does. ",
                     "Call wait_until in_world to know when the join finished.\n\n",
                     "- Refuses a non-loopback address unless allow_remote is set, since a remote join uses the signed-in account.\n",
+                    "- A BEDROCK_MCP_LAUNCH_COMMAND that never expands its arguments (\"$@\") drops the link: the game starts at the menu, link_passed is false and note says so.\n",
                     "- local_server starts before the game and must bind its UDP port within 60 s; it fails when the port is already in use or the server exits.\n\n",
-                    "Returns {address, link, restarted, note, local_server, launch}. local_server is {pid, port, log}; launch is game_launch's reply."
+                    "Returns {address, link, link_passed, restarted, note, local_server, launch}. local_server is {pid, port, log}; launch is game_launch's reply."
                 ),
                 "inputSchema": object(json!({
                     "address": { "type": "string", "description": "host:port" },

@@ -224,6 +224,22 @@ pub fn headless_game() -> Option<(u32, u32)> {
         .unwrap_or_else(|poison| poison.into_inner())
 }
 
+/// Whether `$BEDROCK_MCP_LAUNCH_COMMAND` is set and never expands its arguments, so a game it
+/// starts gets no link or other game argument. A launcher that takes none, such as Bedrock On
+/// Linux's `play`, has to be called this way.
+pub fn launch_drops_args() -> bool {
+    var(LAUNCH_COMMAND).is_some_and(|command| !expands_args(&command.to_string_lossy()))
+}
+
+/// Whether the shell `command` expands its positional arguments (`$@`, `$*`, `$1` and the
+/// like, braced or not).
+fn expands_args(command: &str) -> bool {
+    command.match_indices('$').any(|(at, _)| {
+        let rest = command[at + 1..].trim_start_matches('{');
+        rest.starts_with(['@', '*']) || rest.starts_with(|c: char| c.is_ascii_digit() && c != '0')
+    })
+}
+
 /// gamescope's arguments up to the `--` before the command it runs: its own output with no
 /// screen behind it, at `size` and [`HEADLESS_FPS`].
 fn headless_args((width, height): (u32, u32)) -> Vec<String> {
@@ -1096,6 +1112,25 @@ mod tests {
     use serde_json::json;
 
     use crate::recorder::video_args;
+
+    #[test]
+    fn a_launch_command_passes_the_link_only_when_it_expands_its_arguments() {
+        for forwards in [
+            "launcher \"$@\"",
+            "launcher $*",
+            "launcher --url \"$1\"",
+            "launcher \"${@}\"",
+        ] {
+            assert!(expands_args(forwards), "{forwards}");
+        }
+        for drops in [
+            "bedrock-on-linux play",
+            "launcher \"$0\"",
+            "HOME=$HOME launcher",
+        ] {
+            assert!(!expands_args(drops), "{drops}");
+        }
+    }
 
     #[test]
     fn headless_takes_on_off_or_a_size_and_refuses_anything_else() {

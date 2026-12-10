@@ -11,7 +11,8 @@ use crate::{
     frame_file::FrameFile,
 };
 
-const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a capture waits for the game to present a frame, unless its caller has less time.
+pub const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// An 8-bit RGBA frame.
 #[derive(Debug, PartialEq)]
@@ -21,30 +22,43 @@ pub struct Still {
     rgba: Vec<u8>,
 }
 
-/// Wait for the agent to publish a frame in the frame file at `frames` and copy the newest.
-pub fn grab(frames: &Path, clock: &dyn Clock) -> Result<Still> {
-    let file = poll(clock, FRAME_TIMEOUT, Duration::from_millis(20), || {
+/// Wait up to `timeout` in all for the agent to publish a frame in the frame file at `frames`
+/// and copy the newest.
+pub fn grab(frames: &Path, clock: &dyn Clock, timeout: Duration) -> Result<Still> {
+    let deadline = clock.now() + timeout;
+    let file = poll(clock, timeout, Duration::from_millis(20), || {
         FrameFile::open(frames)
     })?
-    .ok_or_else(|| Error::msg("The game presented no frame within 5 s; is it rendering?"))?;
-    from_file(&file, clock)
+    .ok_or_else(|| no_frame(timeout))?;
+    from_file(
+        &file,
+        clock,
+        deadline.saturating_duration_since(clock.now()),
+    )
 }
 
-/// The newest frame in `file`, waiting for the first one.
-pub fn from_file(file: &FrameFile, clock: &dyn Clock) -> Result<Still> {
+/// The newest frame in `file`, waiting up to `timeout` for the first one.
+pub fn from_file(file: &FrameFile, clock: &dyn Clock, timeout: Duration) -> Result<Still> {
     let mut pixels = Vec::new();
-    poll(clock, FRAME_TIMEOUT, Duration::from_millis(10), || {
+    poll(clock, timeout, Duration::from_millis(10), || {
         Ok(file
             .written()
             .checked_sub(1)
             .and_then(|newest| file.read(newest, &mut pixels)))
     })?
-    .ok_or_else(|| Error::msg("The game presented no frame within 5 s; is it rendering?"))?;
+    .ok_or_else(|| no_frame(timeout))?;
     Ok(Still {
         width: file.width,
         height: file.height,
         rgba: to_rgba(file.format, &pixels)?,
     })
+}
+
+fn no_frame(timeout: Duration) -> Error {
+    Error::msg(format!(
+        "The game presented no frame within {:.1} s; is it rendering?",
+        timeout.as_secs_f64()
+    ))
 }
 
 /// Opaque RGBA from the agent's pixel `format`. Backbuffer alpha is not coverage, so it is
@@ -141,10 +155,12 @@ mod tests {
         let path = dir.path().join("frames");
         let clock = FakeClock::new();
         let writer = Writer::create(&path, 2, 1);
-        assert!(grab(&path, &clock).is_err(), "no frame published yet");
+        let error = grab(&path, &clock, Duration::from_millis(300)).unwrap_err();
+        assert!(error.to_string().contains("within 0.3 s"), "{error}");
         writer.publish(0, 10, 1);
         writer.publish(1, 20, 2);
-        let still = grab(&path, &clock).unwrap();
+        // A spent budget still takes a frame that is already there.
+        let still = grab(&path, &clock, Duration::ZERO).unwrap();
         assert_eq!((still.width, still.height), (2, 1));
         assert_eq!(still.rgba, [20, 20, 20, 255].repeat(2));
         drop(writer);

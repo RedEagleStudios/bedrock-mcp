@@ -271,7 +271,7 @@ its options first. For [Bedrock On Linux](https://github.com/Wyze3306/BedrockOnL
 `BEDROCK_MCP_LAUNCH_COMMAND='bedrock-on-linux play'`, `MCBE_GDK_ROOT=~/.local/share/bedrock-on-linux`
 and `BOL_WINEPREFIX=~/.local/share/bedrock-on-linux/compatdata/pfx`. Its `play` command takes no
 game arguments and drops the connection link `server_join` passes, so the game starts at the
-main menu instead of joining the server.
+main menu instead of joining the server, and `server_join` says so (`link_passed: false`).
 
 It works on any desktop. On Hyprland it places, sizes and captures the window, and sets
 `render_unfocused` so a hidden game keeps rendering at `misc:render_unfocused_fps`, which is 15 by

@@ -382,11 +382,18 @@ impl Session {
         let link = connect_link(&host, port);
         let launched =
             self.launch_game(std::slice::from_ref(&link), &[], None, headless, timeout)?;
+        let link_passed = !platform::launch_drops_args();
+        let note = if link_passed {
+            "server_join started the game with the link, stopping a running game first; wait_until in_world to know when the join finished."
+        } else {
+            "BEDROCK_MCP_LAUNCH_COMMAND does not pass its arguments on (no \"$@\"), so the game started without the link and will not join the server: join it from the game's Servers tab, or use a launch command that forwards \"$@\"."
+        };
         Ok(json!({
             "address": args.address,
             "link": link,
+            "link_passed": link_passed,
             "restarted": restarted,
-            "note": "server_join starts the game with the link and stops a running game first; wait_until in_world to know when the join finished.",
+            "note": note,
             "local_server": server,
             "launch": launched,
         }))
