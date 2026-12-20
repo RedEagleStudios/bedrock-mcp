@@ -95,6 +95,42 @@ pub fn options_path(prefix: &Path) -> Result<PathBuf> {
     Ok(user_dir(prefix)?.join(OPTIONS))
 }
 
+/// External launchers must do this before Minecraft reads and caches its options.
+pub fn prepare_websocket(prefix: &Path, running: bool) -> Result<()> {
+    if running {
+        bail!(
+            "Quit Minecraft before running prepare-websocket. The game can overwrite options.txt on exit."
+        );
+    }
+    write_options(&options_path(prefix)?, &WEBSOCKET_OPTIONS)
+}
+
+/// Saved settings may differ from live settings, so use them only for diagnostics.
+pub fn websocket_hint(prefix: &Path) -> Option<String> {
+    let options = read_options(&options_path(prefix).ok()?).ok()?;
+    let mut fixes = Vec::new();
+    if options
+        .get("websockets_enabled")
+        .is_some_and(|value| value == "0")
+    {
+        fixes.push("turn on Enable WebSockets");
+    }
+    if options
+        .get("websocket_encryption")
+        .is_some_and(|value| value == "1")
+    {
+        fixes.push("turn off Require Encrypted WebSockets");
+    }
+    (!fixes.is_empty()).then(|| {
+        format!(
+            "For automation, options.txt suggests you need to {} in Settings → General. \
+         Or quit Minecraft and run bedrock-mcp prepare-websocket before starting your \
+         launcher, or let game_launch start Minecraft.",
+            fixes.join(" and ")
+        )
+    })
+}
+
 /// The shared `com.mojang` folder holding packs and worlds.
 pub fn shared_dir(prefix: &Path) -> Result<PathBuf> {
     data_roots(prefix)
@@ -345,6 +381,28 @@ mod tests {
         assert_eq!(filter["spec"], "all=warn");
         assert_eq!(filter["areas"], json!(["ALL"]));
         assert_eq!(log_filter(&BTreeMap::new())["spec"], Value::Null);
+    }
+
+    #[test]
+    fn external_launch_prepares_shared_options_only_while_stopped() {
+        let dir = TestDir::new("prefix");
+        let prefix = dir.path();
+        assert!(prepare_websocket(prefix, false).is_err());
+        let pe =
+            roaming(prefix).join("Minecraft Bedrock/Users/Shared/games/com.mojang/minecraftpe");
+        fs::create_dir_all(&pe).unwrap();
+        let path = pe.join(OPTIONS);
+        let original = "websockets_enabled:0\r\nwebsocket_encryption:1\r\ngfx_fov:70\r\n";
+        fs::write(&path, original).unwrap();
+        assert!(prepare_websocket(prefix, true).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        assert!(websocket_hint(prefix).is_some());
+        prepare_websocket(prefix, false).unwrap();
+        assert!(websocket_hint(prefix).is_none());
+        let options = read_options(&path).unwrap();
+        assert_eq!(options["gfx_fov"], "70");
+        assert_eq!(options["websockets_enabled"], "1");
+        assert_eq!(options["websocket_encryption"], "0");
     }
 
     #[test]

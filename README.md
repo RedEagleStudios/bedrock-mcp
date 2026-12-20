@@ -98,8 +98,11 @@ the agent these steps in its instructions:
    target.
 
 The game needs two settings, and `game_launch` sets both before it starts the game. In Settings,
-General, *Enable WebSockets* must be on and *Require Encrypted WebSockets* off. Set them yourself
-for a game another launcher started.
+General, *Enable WebSockets* must be on and *Require Encrypted WebSockets* off. For another launcher, run
+`bedrock-mcp prepare-websocket` with the same profile and environment before starting Minecraft.
+It updates those two settings in the newest existing `options.txt` and refuses while the game runs.
+If Minecraft is already running, change the settings in the game and retry `automation_connect`.
+Attaching with `game_launch` leaves the running game's settings alone.
 
 The world needs cheats because the WebSocket opens when the player runs `/connect`. Without
 cheats, commands, events and every tool that reads the world stop working. Input, screenshots, OCR
@@ -356,7 +359,7 @@ with their errors.
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `automation_connect` fails and chat says "Websocket server request rejected" | WebSockets are off. Turn them on in Settings, General, or let `game_launch` start the game. |
+| `automation_connect` fails and chat says "Websocket server request rejected" | In Settings, General, turn on *Enable WebSockets* and turn off *Require Encrypted WebSockets*. For external launches, run `bedrock-mcp prepare-websocket` before starting the game. |
 | Chat says "Cheats aren't enabled in this world." | The world has cheats off. Turn them on in the world's settings. |
 | `re_mcp:*` commands are unknown | The Bridge pack is missing from the game or the world. Run `packs_install`, restart the game, add the pack with `world_packs_set`, then open the world. |
 | A capability in `unstable_status` is `unavailable` or `failed` | Its `detail` gives the reason, and `bedrock-unstable.log` has more. After a game update, see the `update-game-version` skill in `.agents/skills/`. |

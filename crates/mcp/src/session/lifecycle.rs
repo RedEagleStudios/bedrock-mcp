@@ -194,6 +194,9 @@ impl Session {
         // Menu text OCR read while the game loaded, if it saw the menu first.
         let mut menu_text: Option<Vec<String>> = None;
         if already_running {
+            if let Some(hint) = game_files::websocket_hint(&self.install.prefix) {
+                notes.push(hint);
+            }
             if !args.is_empty() || !env.is_empty() {
                 notes.push("Minecraft was already running, so args and env were not used; quit first, or use connect to restart it with a server link.".to_owned());
             }

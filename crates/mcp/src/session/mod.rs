@@ -264,13 +264,14 @@ impl Session {
             } else {
                 String::new()
             };
+            let settings = game_files::websocket_hint(&self.install.prefix).unwrap_or_else(|| {
+                "Check Settings → General in the running game. Enable WebSockets must be on \
+                 and Require Encrypted WebSockets off."
+                    .to_owned()
+            });
             bail!(
-                "Minecraft did not connect to ws://{address}. In a world without cheats, \
-                 /connect gets the answer \"Cheats aren't enabled in this world.\" in chat (the \
-                 game's commands.generic.disabled text); turn cheats on in the world's settings. \
-                 Otherwise turn on Settings → General → WebSockets and turn off Require \
-                 Encrypted WebSockets (game_launch sets both while the game is stopped), or \
-                 run {command} in chat yourself.{unsure}"
+                "Minecraft did not connect to ws://{address}. {settings} Make sure the world \
+                 has cheats enabled. Retry {command} in chat and accept the trust prompt only for {address}.{unsure}"
             );
         }
         Ok(world)
