@@ -1410,7 +1410,7 @@ Records the game's own frames to MP4, copied out of the game (Direct3D 12) on th
 
 - Each video frame is the newest frame the game had presented, so stalls show as repeated frames.
 - game_fps equal to fps puts every rendered frame in the video once, for frame-by-frame animation checks; leave the game uncapped to check behaviour that depends on frame rate.
-- Linux encodes with VAAPI and PulseAudio; Windows with the first ffmpeg encoder that works (NVENC, AMF, Quick Sync, Media Foundation, x264, x265) and WASAPI loopback.
+- Linux uses PulseAudio and VAAPI, or x264/x265 when no render node is available. Windows uses the first ffmpeg encoder that works (NVENC, AMF, Quick Sync, Media Foundation, x264, x265) and WASAPI loopback.
 - On Hyprland it raises misc:render_unfocused_fps for the recording and restores it after.
 - Each tool call becomes a chapter titled with the tool, short arguments and game tick, e.g. "attack -326417514479 (tick 445260)".
 - pause_on_idle_ms cuts frames and audio between calls; a running call or background action_sequence never pauses it.

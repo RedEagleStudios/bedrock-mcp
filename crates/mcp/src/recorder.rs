@@ -622,6 +622,7 @@ fn record(
 pub struct Recording {
     pub path: PathBuf,
     pub log: PathBuf,
+    pub encoder_note: Option<String>,
     /// Where the video ffmpeg writes: `path`, or a temporary file when audio is muxed in.
     video: PathBuf,
     frames: PathBuf,
@@ -678,8 +679,12 @@ impl Recording {
         } else {
             path.clone()
         };
+        #[cfg(unix)]
+        let (encoder, encoder_note) = platform::video_encoder(codec)?;
+        #[cfg(windows)]
+        let (encoder, encoder_note) = (platform::video_encoder(codec)?, None);
         let args = video_args(
-            &platform::video_encoder(codec)?,
+            &encoder,
             (file.width, file.height, file.format),
             fps,
             &video,
@@ -715,6 +720,7 @@ impl Recording {
         Ok(Self {
             path,
             log,
+            encoder_note,
             video,
             frames,
             fps,
@@ -924,7 +930,12 @@ impl Recording {
             .filter_map(|(at, title)| Some((video_clock.at(*at)?, title.clone())))
             .collect();
         let chapters = chapters(&marks, duration);
-        let mut notes: Vec<String> = audio_note.into_iter().collect();
+        let mut notes: Vec<String> = self
+            .encoder_note
+            .take()
+            .into_iter()
+            .chain(audio_note)
+            .collect();
         let chapter_file = if chapters.is_empty() {
             None
         } else {

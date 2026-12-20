@@ -264,13 +264,14 @@ impl Session {
             } else {
                 String::new()
             };
+            let settings = game_files::websocket_hint(&self.install.prefix).unwrap_or_else(|| {
+                "Check Settings → General in the running game. Enable WebSockets must be on \
+                 and Require Encrypted WebSockets off."
+                    .to_owned()
+            });
             bail!(
-                "Minecraft did not connect to ws://{address}. In a world without cheats, \
-                 /connect gets the answer \"Cheats aren't enabled in this world.\" in chat (the \
-                 game's commands.generic.disabled text); turn cheats on in the world's settings. \
-                 Otherwise turn on Settings → General → WebSockets and turn off Require \
-                 Encrypted WebSockets (game_launch sets both while the game is stopped), or \
-                 run {command} in chat yourself.{unsure}"
+                "Minecraft did not connect to ws://{address}. {settings} Make sure the world \
+                 has cheats enabled. Retry {command} in chat and accept the trust prompt only for {address}.{unsure}"
             );
         }
         Ok(world)
@@ -375,23 +376,35 @@ impl Session {
         }
         let escape = keys::resolve("Escape", &self.bindings())?;
         let clock = Arc::clone(&self.clock);
-        self.with_input(|agent, controller| {
-            controller.press(agent, &*clock, std::slice::from_ref(&escape), 1)
-        })?;
-        let closed = poll(
-            &*clock,
-            SCREEN_CLOSE_TIMEOUT,
-            Duration::from_millis(100),
-            || Ok(self.covering_screen().is_none().then_some(())),
-        )?;
-        if closed.is_none() {
-            let still = self.covering_screen().unwrap_or(screen);
-            bail!(
-                "{still} stayed open after Escape, so the server did not type /connect. Close \
-                 it, then try again."
-            );
+        // In chat the first Escape can just unfocus the text box. Only press it
+        // again if the same chat screen is still covering gameplay.
+        let attempts = if screen == "chat_screen" { 2 } else { 1 };
+        let mut still = screen.clone();
+        for _ in 0..attempts {
+            self.with_input(|agent, controller| {
+                controller.press(agent, &*clock, std::slice::from_ref(&escape), 1)
+            })?;
+            let closed = poll(
+                &*clock,
+                SCREEN_CLOSE_TIMEOUT,
+                Duration::from_millis(100),
+                || Ok(self.covering_screen().is_none().then_some(())),
+            )?;
+            if closed.is_some() {
+                return Ok(());
+            }
+            let Some(current) = self.covering_screen() else {
+                return Ok(());
+            };
+            still = current;
+            if still != screen {
+                break;
+            }
         }
-        Ok(())
+        bail!(
+            "{still} stayed open after Escape, so the server did not type /connect. Close \
+             it, then try again."
+        )
     }
 }
 

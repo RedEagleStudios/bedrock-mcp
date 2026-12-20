@@ -249,9 +249,11 @@ fn stalled_frames_time_out_on_the_injected_clock() {
 #[test]
 fn chat_opens_clears_types_and_sends() {
     let (mut controller, mut agent) = (Controller::default(), FakeAgent::new());
+    let clock = FakeClock::new();
     controller
-        .send_chat(&mut agent, &FakeClock::new(), &test_bindings(), "/a")
+        .send_chat(&mut agent, &clock, &test_bindings(), "/a")
         .unwrap();
+    assert!(clock.elapsed() >= CHAT_OPEN_MIN);
     assert_eq!(
         agent.sent(),
         [

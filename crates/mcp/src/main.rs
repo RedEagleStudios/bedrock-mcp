@@ -57,6 +57,16 @@ fn main() {
             return;
         }
         Some("check") => std::process::exit(docs::check::cli(std::env::args_os().nth(2))),
+        Some("prepare-websocket") => {
+            let install = install::Install::from_env();
+            if let Err(error) =
+                game_files::prepare_websocket(&install.prefix, install.game_pid().is_some())
+            {
+                eprintln!("bedrock-mcp: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Some("--version") => {
             println!("bedrock-mcp {}", env!("CARGO_PKG_VERSION"));
             return;
