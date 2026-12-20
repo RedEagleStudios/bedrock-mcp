@@ -964,6 +964,7 @@ impl Session {
             }
         };
         recording.restore_unfocused_fps = restore_fps;
+        notes.extend(recording.encoder_note.iter().cloned());
         let report = json!({
             "recording": true,
             "path": recording.path,

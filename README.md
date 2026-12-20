@@ -380,7 +380,8 @@ The agent folder holds the DLLs' logs, `injector.log`, screenshots, recordings a
   messages, answers `GetForegroundWindow` and `GetFocus` with the game's window, and drops
   `ClipCursor` requests while another window is in front. It never moves the real focus or your
   cursor.
-- **Recording on Linux.** `ffmpeg` encodes with VAAPI and copies each frame through memory, about
+- **Recording on Linux.** `ffmpeg` encodes with VAAPI, or x264/x265 when no render node is available.
+  Copying each frame through memory takes about
   1.6 GB/s at 2522×1360 and 120 fps. `encoder_behind_frames` counts frames the encoder missed, and
   a game stall shows as repeated frames.
 - **Recording on Windows.** The server uses the first `ffmpeg` encoder that works, in the order

@@ -991,12 +991,37 @@ fn render_node() -> Result<PathBuf> {
     nodes
         .into_iter()
         .next()
-        .ok_or_else(|| Error::msg("No GPU render node in /dev/dri; recordings encode with VAAPI."))
+        .ok_or_else(|| Error::msg("No GPU render node in /dev/dri"))
 }
 
-/// VAAPI on the first render node.
-pub fn video_encoder(codec: &str) -> Result<VideoEncoder> {
-    vaapi(&render_node()?, codec)
+/// Containers can expose a GPU to the game without exposing VAAPI render nodes.
+pub fn video_encoder(codec: &str) -> Result<(VideoEncoder, Option<String>)> {
+    encoder_for(render_node(), codec)
+}
+
+fn encoder_for(node: Result<PathBuf>, codec: &str) -> Result<(VideoEncoder, Option<String>)> {
+    let error = match node {
+        Ok(device) => return Ok((vaapi(&device, codec)?, None)),
+        Err(error) => error,
+    };
+    let name = match codec {
+        "h264" => "libx264",
+        "hevc" => "libx265",
+        other => bail!("codec must be h264 or hevc, not {other}."),
+    };
+    let encoder = VideoEncoder {
+        global: Vec::new(),
+        upload: "format=yuv420p".into(),
+        codec: ["-c:v", name, "-preset", "veryfast", "-crf", "18"]
+            .map(str::to_owned)
+            .into(),
+    };
+    Ok((
+        encoder,
+        Some(format!(
+            "Using {name} on the CPU because VAAPI is unavailable ({error})."
+        )),
+    ))
 }
 
 fn vaapi(device: &Path, codec: &str) -> Result<VideoEncoder> {
@@ -1379,6 +1404,18 @@ mod tests {
                      \x20 12: 0100007F:4ABC 00000000:0000 07 00000000:00000000 00:00000000 00000000  1000        0 1 2 0 0\n\
                      \x20 13: 00000000000000000000000001000000:0035 00000000000000000000000000000000:0000 07 0 0 0 0 0\n";
         assert_eq!(udp_ports(table), [0x4ABC, 53]);
+    }
+
+    #[test]
+    fn recording_without_render_nodes_uses_software_and_reports_why() {
+        let missing = || Err(Error::msg("no render nodes"));
+        for (codec, name) in [("h264", "libx264"), ("hevc", "libx265")] {
+            let (encoder, note) = encoder_for(missing(), codec).unwrap();
+            assert_eq!(encoder.codec[1], name);
+            assert!(encoder.global.is_empty());
+            assert!(note.unwrap().contains("no render nodes"));
+        }
+        assert!(encoder_for(missing(), "av1").is_err());
     }
 
     #[test]
