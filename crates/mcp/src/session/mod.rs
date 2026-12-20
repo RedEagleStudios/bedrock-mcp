@@ -376,23 +376,35 @@ impl Session {
         }
         let escape = keys::resolve("Escape", &self.bindings())?;
         let clock = Arc::clone(&self.clock);
-        self.with_input(|agent, controller| {
-            controller.press(agent, &*clock, std::slice::from_ref(&escape), 1)
-        })?;
-        let closed = poll(
-            &*clock,
-            SCREEN_CLOSE_TIMEOUT,
-            Duration::from_millis(100),
-            || Ok(self.covering_screen().is_none().then_some(())),
-        )?;
-        if closed.is_none() {
-            let still = self.covering_screen().unwrap_or(screen);
-            bail!(
-                "{still} stayed open after Escape, so the server did not type /connect. Close \
-                 it, then try again."
-            );
+        // In chat the first Escape can just unfocus the text box. Only press it
+        // again if the same chat screen is still covering gameplay.
+        let attempts = if screen == "chat_screen" { 2 } else { 1 };
+        let mut still = screen.clone();
+        for _ in 0..attempts {
+            self.with_input(|agent, controller| {
+                controller.press(agent, &*clock, std::slice::from_ref(&escape), 1)
+            })?;
+            let closed = poll(
+                &*clock,
+                SCREEN_CLOSE_TIMEOUT,
+                Duration::from_millis(100),
+                || Ok(self.covering_screen().is_none().then_some(())),
+            )?;
+            if closed.is_some() {
+                return Ok(());
+            }
+            let Some(current) = self.covering_screen() else {
+                return Ok(());
+            };
+            still = current;
+            if still != screen {
+                break;
+            }
         }
-        Ok(())
+        bail!(
+            "{still} stayed open after Escape, so the server did not type /connect. Close \
+             it, then try again."
+        )
     }
 }
 

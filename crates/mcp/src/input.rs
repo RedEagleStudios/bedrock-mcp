@@ -17,6 +17,8 @@ use crate::{
 pub const WHEEL_NOTCH: i64 = 120;
 /// Frames to wait after opening chat before typing.
 const CHAT_OPEN_FRAMES: u64 = 10;
+/// At high frame rates the chat field can still be opening after ten frames.
+const CHAT_OPEN_MIN: Duration = Duration::from_millis(400);
 /// Frames between typing a chat line and pressing Enter, and how long Enter stays down.
 const CHAT_SUBMIT_DELAY_FRAMES: u64 = 3;
 const CHAT_ENTER_FRAMES: u64 = 5;
@@ -420,7 +422,9 @@ impl Controller {
     ) -> Result<()> {
         let chat = keys::resolve("key.chat", bindings)?;
         self.press(agent, clock, &[chat], 1)?;
+        let ready = clock.now() + CHAT_OPEN_MIN;
         wait_frames(agent, clock, CHAT_OPEN_FRAMES)?;
+        clock.sleep(ready.saturating_duration_since(clock.now()));
         let backspace = keys::resolve("Backspace", bindings)?;
         self.press(agent, clock, &[backspace], 1)?;
         type_text(agent, text)?;
