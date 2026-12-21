@@ -4,7 +4,7 @@
 //! rate and records every present's time. A worker thread turns them into a constant-rate
 //! video: each output tick shows the newest frame presented before it, so a stall appears as
 //! repeated frames, exactly as a player would have seen it. `ffmpeg` encodes on the GPU (the
-//! platform picks the encoder) while the platform records the default output's audio.
+//! platform picks the encoder) while the platform records audio.
 //! Stopping reports the game's frame pacing and writes every present time next to the video.
 //!
 //! The session tells a recording when tool calls start and end ([`Recording::call_started`]).
@@ -623,6 +623,7 @@ pub struct Recording {
     pub path: PathBuf,
     pub log: PathBuf,
     pub encoder_note: Option<String>,
+    pub audio_note: Option<String>,
     /// Where the video ffmpeg writes: `path`, or a temporary file when audio is muxed in.
     video: PathBuf,
     frames: PathBuf,
@@ -658,7 +659,7 @@ impl Recording {
         path: PathBuf,
         fps: u32,
         codec: &str,
-        audio: bool,
+        audio_pid: Option<u32>,
         pause_after: Option<Duration>,
         clock: &dyn Clock,
     ) -> Result<Self> {
@@ -674,7 +675,7 @@ impl Recording {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let video = if audio {
+        let video = if audio_pid.is_some() {
             path.with_extension("video.mp4")
         } else {
             path.clone()
@@ -690,19 +691,20 @@ impl Recording {
             &video,
         )?;
         let log = path.with_extension("log");
-        let (mut child, stdin) = platform::spawn_piped(&mut ffmpeg(&args, &log)?)
+        let (child, stdin) = platform::spawn_piped(&mut ffmpeg(&args, &log)?)
             .map_err(|error| Error::msg(format!("Cannot run ffmpeg: {error}")))?;
-        let audio = if audio {
-            match AudioCapture::start(&path) {
-                Ok(audio) => Some(audio),
-                Err(error) => {
-                    let _ = child.kill();
-                    return Err(error);
-                }
-            }
-        } else {
-            None
-        };
+        let mut audio_note = None;
+        let audio = audio_pid.and_then(|_pid| {
+            #[cfg(unix)]
+            let capture = AudioCapture::start(&path, _pid);
+            #[cfg(windows)]
+            let capture = AudioCapture::start(&path);
+            capture
+                .map_err(|error| {
+                    audio_note = Some(format!("The video has no audio: {error}"));
+                })
+                .ok()
+        });
         let stop = Arc::new(AtomicBool::new(false));
         let shape = (file.width, file.height);
         let period_ns = 1_000_000_000 / u64::from(fps);
@@ -721,6 +723,7 @@ impl Recording {
             path,
             log,
             encoder_note,
+            audio_note,
             video,
             frames,
             fps,
@@ -900,6 +903,9 @@ impl Recording {
             .video_started
             .map(|origin| video_clock.cuts(origin, Instant::now()))
             .unwrap_or_default();
+        if self.audio.is_none() && self.video != self.path {
+            fs::rename(&self.video, &self.path)?;
+        }
         let audio_note = self.add_audio(encoder.video_started, &audio_cuts, clock);
         let start = encoder.start_ns;
         let pacing = pacing(&reader.presents, |present| video_clock.at_present(present));
@@ -934,6 +940,7 @@ impl Recording {
             .encoder_note
             .take()
             .into_iter()
+            .chain(self.audio_note.take())
             .chain(audio_note)
             .collect();
         let chapter_file = if chapters.is_empty() {

@@ -948,7 +948,7 @@ impl Session {
                     path,
                     fps,
                     &codec,
-                    args.audio.unwrap_or(true),
+                    args.audio.unwrap_or(true).then_some(pid),
                     args.pause_on_idle_ms.map(Duration::from_millis),
                     &*self.clock,
                 )
@@ -965,6 +965,7 @@ impl Session {
         };
         recording.restore_unfocused_fps = restore_fps;
         notes.extend(recording.encoder_note.iter().cloned());
+        notes.extend(recording.audio_note.iter().cloned());
         let report = json!({
             "recording": true,
             "path": recording.path,

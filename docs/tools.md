@@ -1420,7 +1420,7 @@ Returns {recording, path, log, fps, game_fps, size, codec, pause_on_idle_ms, not
 
 | Argument | Type | Description |
 | --- | --- | --- |
-| `audio` | boolean | Also record the default audio output into the video (default true) |
+| `audio` | boolean | Record game audio on Linux or the default output on Windows (default true) |
 | `codec` | `"h264"` \\| `"hevc"` | Video codec (default h264) |
 | `fps` | integer, 1 to 240 | Video frame rate (default 60) |
 | `game_fps` | integer, 1 to 240 | Hold the game to this many frames a second while recording (default: uncapped) |

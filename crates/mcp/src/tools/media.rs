@@ -74,7 +74,7 @@ pub fn tools() -> Vec<Tool> {
                     "path": { "type": "string", "description": "Output .mp4 (default under the agent folder's recordings/)" },
                     "fps": { "type": "integer", "minimum": 1, "maximum": 240, "description": "Video frame rate (default 60)" },
                     "codec": { "enum": ["h264", "hevc"], "description": "Video codec (default h264)" },
-                    "audio": { "type": "boolean", "description": "Also record the default audio output into the video (default true)" },
+                    "audio": { "type": "boolean", "description": "Record game audio on Linux or the default output on Windows (default true)" },
                     "game_fps": { "type": "integer", "minimum": 1, "maximum": 240, "description": "Hold the game to this many frames a second while recording (default: uncapped)" },
                     "pause_on_idle_ms": { "type": "integer", "minimum": 1, "description": "Cut the video while no tool call has run for this many ms, until the next call (default: never cut)" }
                 }), &[])
