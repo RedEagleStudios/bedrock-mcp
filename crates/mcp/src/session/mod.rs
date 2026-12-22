@@ -242,6 +242,7 @@ impl Session {
                  has cheats enabled. Retry {command} in chat and accept the trust prompt only for {address}.{unsure}"
             );
         }
+        self.lock.chat_until = Some(self.clock.now() + Duration::from_secs(12));
         Ok(world)
     }
 

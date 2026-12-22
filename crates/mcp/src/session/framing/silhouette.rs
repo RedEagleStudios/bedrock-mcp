@@ -7,11 +7,12 @@ use std::path::Path;
 pub(super) struct Shape {
     pub fill: f64,
     pub shift: f64,
+    pub horizontal: f64,
     pub symmetry: f64,
     pub cut: bool,
 }
 
-pub(super) fn measure(path: &Path) -> Result<Option<Shape>> {
+pub(super) fn measure(path: &Path, block: bool) -> Result<Option<Shape>> {
     let image = ocr::Image::open(path).map_err(|e| Error::msg(e.to_string()))?;
     let width = image.width() as usize;
     let height = image.height() as usize;
@@ -46,7 +47,29 @@ pub(super) fn measure(path: &Path) -> Result<Option<Shape>> {
             mask[y * cols + x] = (0..3).any(|c| (color[c] - bg[c]).abs() > 42);
         }
     }
+    if block {
+        trim_horizon(&mut mask, cols, rows);
+    }
     Ok(component(mask, cols, rows))
+}
+
+// Sky and ground can mix in one patch row. Drop thin vertical runs
+// before finding connected components so the horizon cannot join two
+// unrelated shapes or pull a block's centre towards the edge.
+fn trim_horizon(mask: &mut [bool], cols: usize, rows: usize) {
+    for x in 0..cols {
+        let mut start = 0;
+        for y in 0..=rows {
+            if y == rows || !mask[y * cols + x] {
+                if y - start < 3 {
+                    for row in start..y {
+                        mask[row * cols + x] = false;
+                    }
+                }
+                start = y + 1;
+            }
+        }
+    }
 }
 
 fn component(mut mask: Vec<bool>, cols: usize, rows: usize) -> Option<Shape> {
@@ -92,6 +115,7 @@ fn component(mut mask: Vec<bool>, cols: usize, rows: usize) -> Option<Shape> {
                 .max((bottom - top + 1) as f64 / rows as f64);
             best = Some(Shape {
                 fill,
+                horizontal: (left + right + 1) as f64 / (2. * cols as f64) - 0.5,
                 shift: 0.5 - (top + bottom + 1) as f64 / (2. * rows as f64),
                 symmetry: reflected as f64 / (2 * count - reflected) as f64,
                 cut: top == 0 || bottom + 1 >= rows || left == 1 || right + 2 >= cols,
@@ -106,6 +130,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn horizon_does_not_make_a_door_touch_the_frame() {
+        let mut pixels = vec![false; 100 * 100];
+        for row in 15..85 {
+            pixels[row * 100 + 40..row * 100 + 60].fill(true);
+        }
+        pixels[2550..2599].fill(true);
+        for y in 20..28 {
+            pixels[y * 100 + 94] = true;
+        }
+        trim_horizon(&mut pixels, 100, 100);
+        let shape = component(pixels, 100, 100).unwrap();
+        assert!(!shape.cut);
+        assert_eq!(shape.horizontal, 0.);
+    }
+
+    #[test]
     fn ignores_background_noise_and_checks_reflected_shape() {
         let mut pixels = vec![false; 100 * 100];
         pixels[2] = true;
@@ -117,11 +157,13 @@ mod tests {
         assert!(!shape.cut);
         assert_eq!(shape.symmetry, 1.);
         assert_eq!(shape.shift, 0.);
+        assert_eq!(shape.horizontal, 0.);
         for y in 0..80 {
             pixels[y * 100 + 10..y * 100 + 36].fill(true);
         }
         let shape = component(pixels, 100, 100).unwrap();
         assert!(shape.symmetry < 0.62);
+        assert!(shape.horizontal < -0.1);
         assert!(shape.cut);
         assert!(component(vec![false; 100 * 100], 100, 100).is_none());
     }

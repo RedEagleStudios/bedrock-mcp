@@ -1,0 +1,17 @@
+{
+  "format_version": "1.21.80",
+  "minecraft:block": {
+    "description": {
+      "identifier": "sample:bench"
+    },
+    "components": {
+      "minecraft:geometry": "geometry.sample.bench",
+      "minecraft:material_instances": {
+        "*": {
+          "texture": "sample_bench",
+          "render_method": "opaque"
+        }
+      }
+    }
+  }
+}

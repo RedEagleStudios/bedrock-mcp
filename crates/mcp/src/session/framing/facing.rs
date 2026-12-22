@@ -5,6 +5,102 @@ use crate::{
 };
 use std::sync::mpsc;
 
+// Restrict the search to one complementary part. Never flood-fill a wall
+// of identical blocks. Display names are hints, each id/state is tested.
+pub(super) fn partner(w: &World, at: [i32; 3]) -> Result<Option<[i32; 3]>> {
+    let [x, y, z] = at;
+    let reply = w.raw(&format!("testforblock {x} {y} {z} air"))?;
+    let name = reply["statusMessage"]
+        .as_str()
+        .and_then(parse_testforblock)
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .replace(' ', "_");
+    let kind = match name.as_str() {
+        "oak_door" => "wooden_door",
+        n if n.ends_with("_bed") => "bed",
+        n => n
+            .strip_prefix("tile.")
+            .and_then(|n| n.strip_suffix(".name"))
+            .unwrap_or(n),
+    };
+    if kind.is_empty()
+        || !kind.bytes().all(|c| {
+            c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b':' | b'.' | b'-')
+        })
+    {
+        return Ok(None);
+    }
+    let matches = |[a, b, c]: [i32; 3], state: &str| {
+        w.test(&format!("testforblock {a} {b} {c} {kind} [{state}]"))
+    };
+    let adjacent = |dx: i32, dy: i32, dz: i32| {
+        [
+            x.saturating_add(dx),
+            y.saturating_add(dy),
+            z.saturating_add(dz),
+        ]
+    };
+    if kind == "bed" {
+        let head = matches(at, "\"head_piece_bit\"=true")?;
+        let sign = if head { -1 } else { 1 };
+        for (i, (dx, dz)) in [(0, 1), (-1, 0), (0, -1), (1, 0)].into_iter().enumerate() {
+            let direction = format!("\"direction\"={i}");
+            if matches(at, &direction)? {
+                let other = adjacent(sign * dx, 0, sign * dz);
+                return Ok(
+                    matches(other, &format!("{direction},\"head_piece_bit\"={}", !head))?
+                        .then_some(other),
+                );
+            }
+        }
+    } else if matches!(kind, "chest" | "trapped_chest") {
+        for (dir, dx, dz) in [
+            ("north", 1, 0),
+            ("south", 1, 0),
+            ("east", 0, 1),
+            ("west", 0, 1),
+        ] {
+            let state = format!("\"minecraft:cardinal_direction\"=\"{dir}\"");
+            if matches(at, &state)? {
+                let mut found = None;
+                for side in [-1, 1] {
+                    let other = adjacent(dx * side, 0, dz * side);
+                    if matches(other, &state)? {
+                        if found.is_some() {
+                            return Ok(None);
+                        }
+                        found = Some(other);
+                    }
+                }
+                return Ok(found);
+            }
+        }
+    } else if kind.ends_with("_door")
+        || matches!(
+            kind,
+            "large_fern"
+                | "tall_grass"
+                | "sunflower"
+                | "peony"
+                | "rose_bush"
+                | "lilac"
+                | "double_plant"
+        )
+        || kind.contains(':')
+    {
+        for upper in [false, true] {
+            if matches(at, &format!("\"upper_block_bit\"={upper}"))? {
+                let other = adjacent(0, if upper { -1 } else { 1 }, 0);
+                return Ok(
+                    matches(other, &format!("\"upper_block_bit\"={}", !upper))?.then_some(other)
+                );
+            }
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn block(world: &World, at: [i32; 3], center: Point) -> Result<(f64, &'static str)> {
     let [x, y, z] = at;
     let prefix = format!("testforblock {x} {y} {z}");
@@ -253,6 +349,51 @@ mod tests {
         assert_eq!(shots[0]["angle"], "front");
         assert_eq!(shots[2]["angle"], "90.0°");
         assert_eq!(shots[2]["facing"], "unverified");
+    }
+
+    #[test]
+    fn pairs_only_complementary_halves_and_rejects_ambiguous_chests() {
+        for (name, states, end) in [
+            (
+                "Oak Door",
+                vec![
+                    "0 1 2 wooden_door [\"upper_block_bit\"=false]",
+                    "0 2 2 wooden_door [\"upper_block_bit\"=true]",
+                ],
+                Some([0, 2, 2]),
+            ),
+            (
+                "Large Fern",
+                vec![
+                    "0 1 2 large_fern [\"upper_block_bit\"=true]",
+                    "0 0 2 large_fern [\"upper_block_bit\"=false]",
+                ],
+                Some([0, 0, 2]),
+            ),
+            (
+                "Red Bed",
+                vec![
+                    "0 1 2 bed [\"direction\"=0]",
+                    "0 1 3 bed [\"direction\"=0,\"head_piece_bit\"=true]",
+                ],
+                Some([0, 1, 3]),
+            ),
+            (
+                "Chest",
+                vec!["chest [\"minecraft:cardinal_direction\"=\"north\"]"],
+                None,
+            ),
+            (
+                "Oak Door",
+                vec!["0 1 2 wooden_door [\"upper_block_bit\"=false]"],
+                None,
+            ),
+        ] {
+            let (world, _) = game(
+                move |line| json!({"statusCode":i32::from(!states.iter().any(|state|line.ends_with(state))),"statusMessage":format!("The block at 0,1,2 is {name} (expected: Air).")}),
+            );
+            assert_eq!(partner(&world, [0, 1, 2]).unwrap(), end);
+        }
     }
 
     #[test]

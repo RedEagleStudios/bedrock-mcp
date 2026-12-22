@@ -646,7 +646,7 @@ impl Session {
                 Condition::Text { contains, region } => {
                     let pid = self.running_pid()?;
                     let window = self.game_window(pid)?;
-                    self.capture(&window, &text_capture, None)?;
+                    self.capture_within(&window, &text_capture, None, Some(started + timeout))?;
                     let image = ocr::Image::open(&text_capture)
                         .map_err(|error| Error::msg(error.to_string()))?;
                     let fonts = fonts.as_deref().expect("loaded above");
@@ -811,7 +811,7 @@ impl Session {
         });
         let max_width = args.max_width.unwrap_or(DEFAULT_INLINE_WIDTH);
         let inline = args.inline.unwrap_or(true).then_some(max_width);
-        let png = self.capture(&window, &path, inline)?;
+        let png = self.capture_screenshot(&window, &path, inline, args.ocr)?;
         let mut info = json!({
             "path": path,
             "size": window.physical(),
@@ -884,6 +884,7 @@ impl Session {
                 .join(format!("recording-{}.mp4", unix_millis(self.clock.wall())))
         });
         let frames = platform::frame_file(pid, unix_millis(self.clock.wall()));
+        self.quiet_capture();
         let mut notes = Vec::new();
         let restore_fps = platform::desktop()
             .raise_hidden_fps(hidden_fps)
@@ -916,6 +917,7 @@ impl Session {
                 if let Some(previous) = restore_fps {
                     platform::desktop().restore_hidden_fps(previous);
                 }
+                self.resume_banner();
                 return Err(error);
             }
         };
@@ -946,6 +948,7 @@ impl Session {
 
     pub(super) fn finish_recording(&mut self, recording: Recording) -> Result<Value> {
         let _ = self.with_agent(|agent, _| agent.send(protocol::Request::FramesStop));
+        self.resume_banner();
         if let Some(previous) = recording.restore_unfocused_fps {
             platform::desktop().restore_hidden_fps(previous);
         }
@@ -961,6 +964,19 @@ impl Session {
         Ok(Window::from_agent(&status, desktop.name()))
     }
 
+    pub(super) fn capture_screenshot(
+        &mut self,
+        window: &Window,
+        path: &Path,
+        inline: Option<u32>,
+        ocr: bool,
+    ) -> Result<Option<Vec<u8>>> {
+        if ocr && inline.is_none() {
+            return self.capture(window, path, None);
+        }
+        self.with_clean_capture(|session| session.capture(window, path, inline))
+    }
+
     pub(super) fn capture(
         &mut self,
         window: &Window,
@@ -970,7 +986,7 @@ impl Session {
         self.capture_within(window, path, max_width, None)
     }
 
-    fn capture_within(
+    pub(super) fn capture_within(
         &mut self,
         window: &Window,
         path: &Path,
@@ -1138,6 +1154,7 @@ impl Session {
         let clock = std::sync::Arc::clone(&self.clock);
         let mut last = Vec::new();
         let mut passed = 0;
+        let deadline = clock.now() + timeout;
         let found = poll(
             &*clock,
             timeout,
@@ -1145,7 +1162,7 @@ impl Session {
             || -> Result<Option<Vec<String>>> {
                 let pid = self.running_pid()?;
                 let window = self.game_window(pid)?;
-                self.capture(&window, &path, None)?;
+                self.capture_within(&window, &path, None, Some(deadline))?;
                 last = menu_lines(&path, &window, &fonts)?;
                 passed = if want(&last) { passed + 1 } else { 0 };
                 Ok((passed >= reads).then(|| last.clone()))
