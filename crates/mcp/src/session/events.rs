@@ -1,6 +1,3 @@
-//! The merged event stream (`crate::events`) as session operations, for tools and for other
-//! tools that confirm their actions by events.
-
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -30,24 +27,17 @@ pub struct EventsReadArgs {
     wait_ms: u64,
 }
 
-/// What [`Session::wait_event`] found.
 pub(crate) struct Waited {
     pub event: Option<HubEvent>,
     pub notes: Vec<String>,
 }
 
 impl Session {
-    /// The current end of the merged event stream. Take it before acting; events that the
-    /// action causes come after it. Connects the WebSocket first if needed.
     pub(crate) fn event_cursor(&mut self) -> Result<EventCursor> {
         let world = self.ensure_world()?;
         self.events.now(&world)
     }
 
-    /// The first event after `after` for which `matches` holds, from either source, waiting
-    /// up to `timeout`; `event` is `None` when none arrived in time, and `notes` say why a
-    /// source was skipped (no Bridge pack, scripts restarted). WebSocket events are seen at
-    /// once, bridge events within about 100 ms (the bridge poll interval).
     pub(crate) fn wait_event(
         &mut self,
         after: &EventCursor,
@@ -65,8 +55,6 @@ impl Session {
     }
 
     pub(crate) fn events_read(&mut self, args: EventsReadArgs) -> Result<Value> {
-        // "now" marks the current end of the stream: read nothing and return its cursor, to
-        // take before an action.
         if args.since.as_deref() == Some("now") {
             let cursor = self.event_cursor()?;
             return Ok(json!({

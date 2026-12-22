@@ -1,14 +1,3 @@
-//! The bedrock-mcp GameTest behavior pack (`mc/gametest/`) and the built-in `/gametest`
-//! command. The pack's `re_mcp:gametest_*` commands answer with JSON in the WebSocket
-//! `statusMessage`, like the Bridge. Custom command callbacks run in restricted execution,
-//! where simulated player methods throw, so spawn, remove and act answer with a ticket and
-//! the pack does the work on the next tick; `re_mcp:gametest_result <ticket>` then answers
-//! with the outcome. The functions here hide that: each returns once the work ran.
-//!
-//! Simulated players are found by name. Entities are addressed by their script entity id
-//! (`Entity.id`, as the Bridge's entity reads report it), blocks by location and an
-//! optional face.
-
 use std::{
     thread,
     time::{Duration, Instant},
@@ -24,7 +13,6 @@ use crate::{
     world::{World, number},
 };
 
-/// How to set the pack up; the only place that names its folder in the repository.
 macro_rules! setup {
     () => {
         "Ask the user before setting it up. Then turn on the Beta APIs experiment in the world's \
@@ -45,10 +33,8 @@ pub const INSTALL_HINT: &str = concat!(
 pub const EXPERIMENT_HINT: &str = "/gametest exists only in worlds with the Beta APIs \
      experiment turned on and cheats allowed.";
 
-/// How long the pack gets to run scheduled work: it runs on the next game tick.
 const RESULT_TIMEOUT: Duration = Duration::from_secs(5);
 const RESULT_POLL: Duration = Duration::from_millis(25);
-/// Chat messages `run` keeps.
 const MESSAGE_LIMIT: usize = 200;
 const NAME_LIMIT: usize = 64;
 
@@ -60,7 +46,6 @@ pub struct Vec3 {
     pub z: f64,
 }
 
-/// A block face, for block interactions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Face {
@@ -72,7 +57,6 @@ pub enum Face {
     West,
 }
 
-/// How long a simulated player keeps looking at a target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LookDuration {
@@ -101,7 +85,6 @@ impl GameMode {
     }
 }
 
-/// How far a player reaches an entity, in blocks, by game mode.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reach {
@@ -109,9 +92,6 @@ pub struct Reach {
     pub creative: f64,
 }
 
-/// One `SimulatedPlayer` method call (@minecraft/server-gametest 1.0.0-beta). It
-/// deserializes from `{"action": "<snake_case name>", ...fields}`; unset options take the
-/// method's defaults. Speeds are 0 to 1. `entity` is an entity id; `block` a block location.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
@@ -130,7 +110,6 @@ pub enum Action {
         #[serde(default)]
         duration: Option<LookDuration>,
     },
-    /// Walk in a straight line.
     MoveToLocation {
         location: Vec3,
         #[serde(default)]
@@ -145,7 +124,6 @@ pub enum Action {
         #[serde(default)]
         speed: Option<f64>,
     },
-    /// Path-find; the result is `{isFullPath, path}`.
     NavigateToLocation {
         location: Vec3,
         #[serde(default)]
@@ -161,14 +139,12 @@ pub enum Action {
         #[serde(default)]
         speed: Option<f64>,
     },
-    /// Walk in a world direction until stopped.
     Move {
         west_east: f64,
         north_south: f64,
         #[serde(default)]
         speed: Option<f64>,
     },
-    /// Walk relative to the player's facing until stopped.
     MoveRelative {
         left_right: f64,
         backward_forward: f64,
@@ -177,18 +153,12 @@ pub enum Action {
     },
     StopMoving,
     Jump,
-    /// Swing at whatever the player's view ray hits.
     Attack,
-    /// Attack an entity. SimulatedPlayer.attackEntity works at any distance (Microsoft Learn's
-    /// SimulatedPlayer reference), so with `reach` the pack measures from the eyes in the same
-    /// tick and refuses farther targets.
     AttackEntity {
         entity: String,
         #[serde(default)]
         reach: Option<Reach>,
     },
-    /// Use whatever the player's view ray hits, up to the 6 blocks Microsoft Learn's
-    /// SimulatedPlayer reference gives for `interact`.
     Interact,
     InteractWithBlock {
         block: Vec3,
@@ -208,26 +178,20 @@ pub enum Action {
         block: Vec3,
         #[serde(default)]
         face: Option<Face>,
-        /// Where on the face, relative to the block's bottom north-west corner.
         #[serde(default)]
         face_location: Option<Vec3>,
     },
-    /// The result is the item that was in use, or null.
     StopUsingItem,
-    /// Keep hitting the block until it breaks or `StopBreakingBlock`.
     BreakBlock {
         block: Vec3,
         #[serde(default)]
         face: Option<Face>,
     },
     StopBreakingBlock,
-    /// Drop the whole selected stack.
     DropSelectedItem,
-    /// Drop `amount` items from the selected stack (the pack splits the stack first).
     DropAmount {
         amount: u8,
     },
-    /// Set `selectedSlotIndex` (0 to 8).
     SelectSlot {
         slot: u8,
     },
@@ -252,8 +216,6 @@ pub enum Action {
     Respawn,
 }
 
-/// A simulated player to spawn. Without `location` it spawns at the player who runs the
-/// command (the one that ran /connect), in that player's dimension.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spawn {
@@ -264,27 +226,21 @@ pub struct Spawn {
     pub game_mode: Option<GameMode>,
 }
 
-/// A `/gametest` run: one test, the tests with a tag, or every registered test (`suite:all`).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Run {
-    /// `<class>:<name>` as registered.
     #[serde(default)]
     pub test: Option<String>,
     #[serde(default)]
     pub tag: Option<String>,
-    /// Quarter turns clockwise for the test structure.
     #[serde(default)]
     pub rotation: Option<u8>,
-    /// Runs of a single test.
     #[serde(default)]
     pub repeat: Option<u32>,
     #[serde(default)]
     pub stop_on_failure: Option<bool>,
-    /// For tags: stop the set at the first failure (`runsetuntilfail`).
     #[serde(default)]
     pub until_fail: bool,
-    /// How long to collect chat messages after the command.
     #[serde(default)]
     pub wait_ms: u64,
 }
@@ -321,8 +277,6 @@ fn remove_command(name: &str) -> Result<String> {
     Ok(format!("re_mcp:gametest_remove {}", quoted_name(name)?))
 }
 
-/// The action travels as base64url JSON, which needs no escaping inside a quoted argument.
-/// With `at` the pack runs it on that game tick instead of the next one.
 fn act_command(name: &str, action: &Action, at: Option<u64>) -> Result<String> {
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(action)?);
     let mut command = format!("re_mcp:gametest_act {} \"{payload}\"", quoted_name(name)?);
@@ -339,8 +293,6 @@ fn token(value: &str, what: &str) -> Result<()> {
     Ok(())
 }
 
-/// The `/gametest` command line for `run`, without the slash. With neither test nor tag it
-/// runs `suite:all`: a bare `runset` runs only `suite:default`, which skips tagged tests.
 pub fn run_command(run: &Run) -> Result<String> {
     let mut command = match (&run.test, &run.tag) {
         (Some(_), Some(_)) => bail!("Give a test or a tag, not both."),
@@ -388,14 +340,12 @@ pub fn run_command(run: &Run) -> Result<String> {
     Ok(command)
 }
 
-/// Whether a failed command's message says the command itself does not exist.
 fn unknown_command(message: &str, name: &str) -> bool {
     message.contains("Unknown command")
         || message.contains(&format!("Unexpected \"{name}"))
         || message.contains(&format!(">>{name}"))
 }
 
-/// The JSON a pack command answered with. A missing command is the install hint.
 fn parse_reply(command: &str, body: &Value) -> Result<Value> {
     let message = body["statusMessage"].as_str().unwrap_or_default();
     if body["statusCode"].as_i64().unwrap_or(0) != 0 {
@@ -415,7 +365,6 @@ fn call(world: &World, command: &str) -> Result<Value> {
     parse_reply(command, &world.raw(command)?)
 }
 
-/// The failure of scheduled work as a sentence; `what` names the work for the agent.
 fn work_failed(what: &str, error: &str) -> String {
     if error.contains("Unknown action") {
         return format!(
@@ -426,15 +375,12 @@ fn work_failed(what: &str, error: &str) -> String {
     friendly(what, error)
 }
 
-/// Scheduled work the pack has not answered yet.
 pub struct Ticket {
     id: u64,
     what: String,
     deadline: Instant,
 }
 
-/// Run a ticketed command; `what` names the work in errors instead of the command line, and
-/// `wait` is how long before the work is due to run.
 fn ticket(world: &World, command: &str, what: &str, wait: Duration) -> Result<Ticket> {
     let reply = call(world, command)?;
     let Some(id) = reply["ticket"].as_u64() else {
@@ -447,7 +393,6 @@ fn ticket(world: &World, command: &str, what: &str, wait: Duration) -> Result<Ti
     })
 }
 
-/// The work's value once the pack ran it; `None` while it has not.
 fn poll(world: &World, ticket: &Ticket) -> Result<Option<Value>> {
     let outcome = call(world, &format!("re_mcp:gametest_result {}", ticket.id))?;
     if outcome["done"] == true {
@@ -470,7 +415,6 @@ fn poll(world: &World, ticket: &Ticket) -> Result<Option<Value>> {
     Ok(None)
 }
 
-/// Run a ticketed command and wait for the pack to run its work.
 fn scheduled(world: &World, command: &str, what: &str) -> Result<Value> {
     let ticket = ticket(world, command, what, Duration::ZERO)?;
     loop {
@@ -481,13 +425,10 @@ fn scheduled(world: &World, command: &str, what: &str) -> Result<Value> {
     }
 }
 
-/// Spawn a simulated player; returns its state (as `list` describes players) once it settled
-/// for a few ticks.
 pub fn spawn(world: &World, spawn: &Spawn) -> Result<Value> {
     scheduled(world, &spawn_command(spawn)?, "gametest_spawn").map(with_alive)
 }
 
-/// A player as `list` reports it; packs without the `alive` field get one from the health.
 fn with_alive(mut player: Value) -> Value {
     if player.get("alive").is_none() && player.is_object() {
         player["alive"] = player["health"]["current"]
@@ -498,9 +439,6 @@ fn with_alive(mut player: Value) -> Value {
     player
 }
 
-/// Every simulated player in the world: name, id, dimension, location, eye, yaw, pitch,
-/// headYaw, headPitch, health {current, max}, alive, gameMode, selectedSlot, selectedItem
-/// {id, amount}, sprinting and onGround.
 pub fn list(world: &World) -> Result<Vec<Value>> {
     let reply = call(world, "re_mcp:gametest_list")?;
     match reply["players"].as_array() {
@@ -509,21 +447,10 @@ pub fn list(world: &World) -> Result<Vec<Value>> {
     }
 }
 
-/// Disconnect a simulated player.
 pub fn remove(world: &World, name: &str) -> Result<()> {
     scheduled(world, &remove_command(name)?, "gametest_remove").map(drop)
 }
 
-/// The gametest driver for player actions: call one `SimulatedPlayer` method on the
-/// simulated player `name` and return `{action, result, player, target, tick}`, where
-/// `result` is the method's return value (a boolean, `{isFullPath, path}` for navigation, the
-/// stopped item for `StopUsingItem`, null for void methods), `player` its state right after
-/// the call, `target` what the pack read of an attacked entity before the attack ({id, valid,
-/// health, hurtTicksAgo}), and `tick` the game tick it ran on. An attack or interaction with
-/// `reach` the pack refused adds `refused: "reach"`, `distance` and `reach`. Movement
-/// continues over later ticks; poll `list` to follow it. Fails with [`INSTALL_HINT`] when the
-/// pack is missing, and when the player is dead (except for respawn, chat, inventory and
-/// stop actions).
 pub fn act(world: &World, name: &str, action: &Action) -> Result<Value> {
     let ticket = send(world, name, action, None)?;
     loop {
@@ -534,8 +461,6 @@ pub fn act(world: &World, name: &str, action: &Action) -> Result<Value> {
     }
 }
 
-/// Send an action without waiting for it: the pack runs it on the next tick, or with `at` on
-/// game tick `at.0`, which is about `at.1` away. [`collect`] its reply, as [`act`] returns it.
 pub fn send(
     world: &World,
     name: &str,
@@ -555,7 +480,6 @@ pub fn send(
     )
 }
 
-/// The reply to a sent action once the pack ran it; `None` while it has not.
 pub fn collect(world: &World, ticket: &Ticket) -> Result<Option<Value>> {
     Ok(poll(world, ticket)?.map(|mut reply| {
         reply["player"] = with_alive(reply["player"].take());
@@ -563,8 +487,6 @@ pub fn collect(world: &World, ticket: &Ticket) -> Result<Option<Value>> {
     }))
 }
 
-/// Start registered GameTests with `/gametest` and report what the game answered, plus the
-/// chat messages (WebSocket PlayerMessage events) that arrived within `run.wait_ms`.
 pub fn run(world: &World, run: &Run) -> Result<Value> {
     let command = run_command(run)?;
     let socket = world.socket();
@@ -608,9 +530,6 @@ mod tests {
 
     use super::*;
 
-    /// A game on a real WebSocket: every command is answered with `answer(commandLine)`,
-    /// after the game sends the chat lines `chat(commandLine)` returns as PlayerMessage events.
-    /// Returns the command lines it saw.
     fn fake_game(
         answer: impl Fn(&str) -> Value + Send + 'static,
         chat: impl Fn(&str) -> Vec<&'static str> + Send + 'static,
@@ -667,7 +586,6 @@ mod tests {
         json!({"name": "Bot", "id": "-4294967295", "location": {"x": x, "y": 64.0, "z": 0.0}, "gameMode": "Survival"})
     }
 
-    /// A pack whose spawn is done on the second result poll.
     fn with_pack() -> impl Fn(&str) -> Value + Send + 'static {
         let polls = AtomicUsize::new(0);
         move |line: &str| {

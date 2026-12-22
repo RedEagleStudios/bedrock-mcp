@@ -1,14 +1,3 @@
-//! Content-log entries from the game or a dedicated server as diagnostics that point at a pack
-//! file, and at a line when the entry gives one or names a key or identifier the file holds.
-//!
-//! The message shapes handled here are what the public game and Bedrock Dedicated Server print:
-//! `recipes/a.json | demo:a | text` (a file, then an identifier), `JSON: recipes/a.json has an
-//! error: * Line 5, Column 5 ...` (a parse error), `Error Parsing Item 'demo:a':` followed by
-//! `Failed to parse field ' -> components -> key: text'`, `Function name failed to load ...`
-//! followed by `Error on line 2: ...`, and script stacks `at name (main.js:7)`. A line is
-//! reported only when the entry states it or the named key occurs once in the file; otherwise
-//! it stays null.
-
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -21,11 +10,8 @@ use serde_json::{Value, json};
 
 use crate::packs::Kind;
 
-/// Files a pack walk looks at, so a huge folder cannot stall a call.
 const MAX_FILES: usize = 20_000;
-/// Larger files are not searched for keys.
 const MAX_FILE_BYTES: u64 = 4 << 20;
-/// Longest message kept per diagnostic.
 const MAX_MESSAGE: usize = 400;
 const PATH_EXTENSIONS: [&str; 10] = [
     "json",
@@ -40,12 +26,10 @@ const PATH_EXTENSIONS: [&str; 10] = [
     "fsb",
 ];
 
-/// A pack folder diagnostics resolve file paths against.
 #[derive(Clone, Debug)]
 pub struct PackRoot {
     pub kind: Kind,
     pub path: PathBuf,
-    /// The manifest name, which script errors print as `[name]`.
     pub name: String,
 }
 
@@ -67,7 +51,6 @@ pub enum Severity {
 }
 
 impl Severity {
-    /// A level name or number as the content log, the live layer or a server console gives it.
     pub fn from_level(level: &str) -> Self {
         match level.to_ascii_lowercase().as_str() {
             "error" | "3" | "fatal" => Self::Error,
@@ -85,8 +68,6 @@ impl Severity {
     }
 }
 
-/// One problem: `file` is relative to its pack root with a `BP/` or `RP/` prefix, or the path
-/// as the entry wrote it when no given pack holds it, or null when the entry names no file.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
 pub struct Diagnostic {
     pub file: Option<String>,
@@ -96,19 +77,16 @@ pub struct Diagnostic {
     pub rule: String,
     pub message: String,
     pub source: &'static str,
-    /// Whether `file` is in one of the given packs.
     #[serde(skip)]
     pub in_pack: bool,
 }
 
-/// One content-log entry: its area (`Recipes`, `Scripting`, ... or empty), level and text.
 pub struct LogEntry<'a> {
     pub area: &'a str,
     pub level: &'a str,
     pub message: &'a str,
 }
 
-/// `{error, warning, info}` counts.
 pub fn counts(diagnostics: &[Diagnostic]) -> Value {
     let count = |severity| {
         diagnostics
@@ -123,7 +101,6 @@ pub fn counts(diagnostics: &[Diagnostic]) -> Value {
     })
 }
 
-/// Map entries to diagnostics, dropping repeats of the same problem at the same place.
 pub fn map(entries: &[LogEntry], roots: &[PackRoot], source: &'static str) -> Vec<Diagnostic> {
     let mut mapper = Mapper {
         roots,
@@ -143,23 +120,16 @@ pub fn map(entries: &[LogEntry], roots: &[PackRoot], source: &'static str) -> Ve
     found
 }
 
-/// A file an entry points at.
 #[derive(Clone, Debug)]
 struct Located {
-    /// `BP/...`, `RP/...`, or the path as written when no root holds it.
     label: String,
-    /// The file on disk, when a root holds it.
     path: Option<PathBuf>,
 }
 
-/// What one `map` call has read, so a flood of entries about the same files reads each once.
 struct Mapper<'a> {
     roots: &'a [PackRoot],
-    /// Each root's files, relative with `/` separators.
     walks: HashMap<usize, Vec<String>>,
-    /// The file defining each identifier looked up.
     definitions: HashMap<String, Option<Located>>,
-    /// File texts, None when unreadable or too large.
     texts: HashMap<PathBuf, Option<Rc<str>>>,
 }
 
@@ -215,7 +185,6 @@ impl Mapper<'_> {
         }
     }
 
-    /// The first stack frame `(file:line[:column])` that a root holds.
     fn script_frame(&mut self, text: &str) -> (Option<Located>, Option<(usize, Option<usize>)>) {
         let prefix = pack_prefix(text);
         for reference in path_references(text) {
@@ -230,8 +199,6 @@ impl Mapper<'_> {
         (None, None)
     }
 
-    /// A file named by what the entry says failed: `Error Parsing Item 'demo:a'` (the JSON
-    /// file defining that identifier) or `Function name failed to load` (its .mcfunction).
     fn subject(&mut self, entry: &LogEntry) -> Option<Located> {
         let text = entry.message.trim();
         if let Some(rest) = text.strip_prefix("Function ")
@@ -245,7 +212,6 @@ impl Mapper<'_> {
         self.defining_file(&id)
     }
 
-    /// The one JSON file whose `"identifier"` is `id`.
     fn defining_file(&mut self, id: &str) -> Option<Located> {
         if let Some(known) = self.definitions.get(id) {
             return known.clone();
@@ -294,9 +260,6 @@ impl Mapper<'_> {
         }
     }
 
-    /// Find `path` (as a log entry wrote it) in the roots: the longest suffix of it that
-    /// exists under exactly one root, directly or under `scripts/`, else the one file whose
-    /// path ends with it. `pack` (a script error's `[name]`) picks between roots.
     fn resolve(&mut self, path: &str, pack: Option<&str>) -> Located {
         let normalized = path.replace('\\', "/");
         let parts: Vec<&str> = normalized
@@ -358,8 +321,6 @@ impl Mapper<'_> {
     }
 }
 
-/// Relative paths of the files under `dir`, skipping hidden folders and `node_modules`,
-/// at most [`MAX_FILES`].
 fn walk(dir: &Path, prefix: &str, files: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -385,7 +346,6 @@ fn walk(dir: &Path, prefix: &str, files: &mut Vec<String>) {
     }
 }
 
-/// A file path in a message, with the line and column written after it (`main.js:7:3`).
 #[derive(Debug, PartialEq)]
 struct PathReference {
     path: String,
@@ -411,19 +371,16 @@ fn path_references(text: &str) -> Vec<PathReference> {
         .collect()
 }
 
-/// A script error's leading `[Pack name]`.
 fn pack_prefix(text: &str) -> Option<&str> {
     let rest = text.trim_start().strip_prefix('[')?;
     rest.split_once(']').map(|(name, _)| name)
 }
 
-/// Whether the entry introduces details that the next entries of its area give.
 fn is_header(text: &str) -> bool {
     let text = text.trim_end();
     text.contains("Error Parsing ") || text.contains(" failed to load ") || text.ends_with(':')
 }
 
-/// Text between matching single or double quotes.
 fn quoted(text: &str) -> Vec<String> {
     let mut found = Vec::new();
     let mut rest = text;
@@ -439,7 +396,6 @@ fn quoted(text: &str) -> Vec<String> {
     found
 }
 
-/// `Line 5, Column 3` (JSON parse errors) or `Error on line 2` (functions).
 fn stated_position(text: &str) -> Option<(usize, Option<usize>)> {
     let lower = text.to_ascii_lowercase();
     lower.match_indices("line ").find_map(|(at, _)| {
@@ -463,10 +419,6 @@ fn leading_number(text: &str) -> Option<usize> {
     digits.parse().ok()
 }
 
-/// Where the key path (` -> a -> b: ...`) or an identifier the message quotes sits in the
-/// file: the path's last key found key by key, else the first candidate that occurs exactly
-/// once as a JSON string. Candidates in the reason (after the last ` | `) come first, since
-/// the parts before it name the file and the definition as a whole.
 fn key_position(file: &str, text: &str) -> Option<(usize, Option<usize>)> {
     if let Some(keys) = key_path(text) {
         let mut from = 0;
@@ -492,7 +444,6 @@ fn key_position(file: &str, text: &str) -> Option<(usize, Option<usize>)> {
         })
 }
 
-/// `Failed to parse field ' -> components -> minecraft:x: invalid value'` → the keys.
 fn key_path(text: &str) -> Option<Vec<String>> {
     let start = text.find(" -> ")?;
     let mut keys: Vec<String> = text[start..]
@@ -502,14 +453,12 @@ fn key_path(text: &str) -> Option<Vec<String>> {
         .map(str::to_owned)
         .collect();
     let last = keys.pop()?;
-    // The last segment runs on into the reason: `key: reason'`.
     let last = last.split(": ").next().unwrap_or(&last);
     keys.push(last.trim_end_matches(['\'', '"']).to_owned());
     keys.retain(|key| !(key.starts_with('[') && key.ends_with(']')));
     (!keys.is_empty()).then_some(keys)
 }
 
-/// The byte offset of `"key"` used as an object key at or after `from`.
 fn find_key(file: &str, key: &str, from: usize) -> Option<usize> {
     let needle = format!("\"{key}\"");
     let mut start = from;
@@ -523,7 +472,6 @@ fn find_key(file: &str, key: &str, from: usize) -> Option<usize> {
     None
 }
 
-/// Quoted text and namespaced identifiers in the message, most specific first.
 fn candidates(text: &str) -> Vec<String> {
     let mut found: Vec<String> = quoted(text)
         .into_iter()
@@ -542,7 +490,6 @@ fn candidates(text: &str) -> Vec<String> {
     found
 }
 
-/// 1-based line and character column of a byte offset.
 fn line_column(text: &str, offset: usize) -> (usize, Option<usize>) {
     let before = &text[..offset];
     let line = before.matches('\n').count() + 1;
@@ -550,7 +497,6 @@ fn line_column(text: &str, offset: usize) -> (usize, Option<usize>) {
     (line, Some(before[line_start..].chars().count() + 1))
 }
 
-/// A short kebab-case code from the entry's area, `json-syntax` for parse errors.
 fn rule(area: &str, text: &str) -> String {
     if stated_position(text).is_some() && text.contains("JSON") {
         return "json-syntax".into();
@@ -581,8 +527,6 @@ fn kebab(name: &str) -> String {
     out.trim_matches('-').to_owned()
 }
 
-/// The message on one line; for script errors the error itself, without the stack or the
-/// `Plugin ... ran with error: [...]` wrapper, so both reports of one error read the same.
 fn message(text: &str, script: bool) -> String {
     let mut text = text.trim();
     if script && let Some(at) = error_start(text) {
@@ -600,7 +544,6 @@ fn message(text: &str, script: bool) -> String {
     }
 }
 
-/// Where `SomeError:` or `Error:` starts.
 fn error_start(text: &str) -> Option<usize> {
     let at = text.find("Error: ")?;
     let start = text[..at]

@@ -1,14 +1,8 @@
-//! MCP prompts: ready flows that name the exact tools and arguments for common jobs, offered
-//! through `prompts/list` and `prompts/get`. Each text is a template whose `{{name}}`
-//! placeholders take the prompt's arguments.
-
 use serde_json::{Map, Value, json};
 
-/// One argument a prompt takes.
 pub struct Argument {
     pub name: &'static str,
     pub description: &'static str,
-    /// Used when the client leaves the argument out; a required argument has none.
     pub default: Option<&'static str>,
 }
 
@@ -18,7 +12,6 @@ impl Argument {
     }
 }
 
-/// One prompt: its listing and its template.
 pub struct Prompt {
     pub name: &'static str,
     pub title: &'static str,
@@ -54,7 +47,6 @@ const SPOT: Argument = Argument {
     default: Some("arena"),
 };
 
-/// The setup both combat prompts share: launch, open, connect, reset (which warms up).
 macro_rules! combat_setup {
     ($perspective:literal) => {
         concat!(
@@ -81,7 +73,6 @@ hotbar_select {slot: 0}, then movement_set {forward: 1, duration_ms: 250}.
     };
 }
 
-/// The fight itself, as one action_sequence call.
 macro_rules! combat_sequence {
     () => {
         "\
@@ -217,7 +208,6 @@ Report each click with the screen it opened, and whether the result matched.",
     },
 ];
 
-/// The `prompts/list` entries.
 pub fn list() -> Vec<Value> {
     PROMPTS
         .iter()
@@ -236,8 +226,6 @@ pub fn list() -> Vec<Value> {
         .collect()
 }
 
-/// The `prompts/get` result for `name` with `arguments` (strings by argument name), or why
-/// it cannot be built.
 pub fn get(name: &str, arguments: &Map<String, Value>) -> Result<Value, String> {
     let prompt = PROMPTS
         .iter()

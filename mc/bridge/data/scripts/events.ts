@@ -1,10 +1,8 @@
 import { Entity, EntityComponentTypes, Player, system, world } from "@minecraft/server";
 import { attempt, block, item, vector } from "./describe.ts";
 
-/** Events kept for polling; older ones are dropped first. */
 const CAPACITY = 2048;
 
-/** Identifies this script instance: sequence numbers restart when scripts reload. */
 const EPOCH = `${Date.now().toString(36)}${Math.floor(Math.random() * 0xffffff).toString(36)}`;
 
 type Event = { seq: number; tick: number; type: string; [key: string]: unknown };
@@ -15,12 +13,10 @@ export let weather: string | null = null;
 
 function push(type: string, details: Record<string, unknown>): void {
 	sequence += 1;
-	// The event's own type goes last, so a detail field can never replace it.
 	events.push({ ...details, seq: sequence, tick: system.currentTick, type });
 	if (events.length > CAPACITY) events.shift();
 }
 
-/** An acting or affected entity: id, type, name (player name or name tag) and location. */
 function who(entity: Entity | undefined) {
 	if (!entity) return null;
 	return {
@@ -31,8 +27,6 @@ function who(entity: Entity | undefined) {
 	};
 }
 
-/** Events after `since`, at most `limit`, plus the cursor for the next call and the newest
- * sequence number (`latest`), so a caller can start from now. */
 export function poll(since: number, limit: number) {
 	const first = events.length ? events[0].seq : sequence + 1;
 	const newer = events.filter((event) => event.seq > since).slice(0, limit);
@@ -45,7 +39,6 @@ export function poll(since: number, limit: number) {
 	};
 }
 
-/** The item an item entity carries, for drop confirmation. */
 function carried(entity: Entity) {
 	if (attempt(() => entity.typeId) !== "minecraft:item") return null;
 	return item(

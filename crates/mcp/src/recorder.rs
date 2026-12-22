@@ -1,16 +1,3 @@
-//! Recording the frames the agent copies out of the game into an MP4.
-//!
-//! The agent copies presented frames into a shared-memory [`FrameFile`] at up to the requested
-//! rate and records every present's time. A worker thread turns them into a constant-rate
-//! video: each output tick shows the newest frame presented before it, so a stall appears as
-//! repeated frames, exactly as a player would have seen it. `ffmpeg` encodes on the GPU (the
-//! platform picks the encoder) while the platform records audio.
-//! Stopping reports the game's frame pacing and writes every present time next to the video.
-//!
-//! The session tells a recording when tool calls start and end ([`Recording::call_started`]).
-//! Each call becomes a chapter at its place in the video, and with a pause threshold the
-//! encoder leaves out the frames (and the stop leaves out the audio) of the time no call ran.
-
 use std::{
     fs::{self, File},
     io::Write,
@@ -37,14 +24,10 @@ use crate::{
 
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 const FINISH_TIMEOUT: Duration = Duration::from_secs(60);
-/// How long the worker keeps reading after a stop for the agent's last frames.
 const DRAIN: Duration = Duration::from_secs(2);
 const IDLE: Duration = Duration::from_millis(2);
-/// Hitches listed in a report.
 const MAX_HITCHES: usize = 50;
 
-/// The `ffmpeg` arguments that encode a `width` × `height` raw stream in agent `format`
-/// with `encoder`.
 pub fn video_args(
     encoder: &VideoEncoder,
     shape: (u32, u32, u32),
@@ -84,10 +67,6 @@ pub fn video_args(
     Ok(args)
 }
 
-/// The `ffmpeg` arguments that join `video` and `audio` into `path`, the audio through
-/// `audio_codec`. `audio_lead` is how long audio capture started before the first video
-/// frame; negative when it started after. `cuts` are spans in seconds from the first video
-/// frame the video left out; the audio leaves them out too, which needs a re-encode.
 pub fn mux_args(
     video: &Path,
     audio: &Path,
@@ -135,10 +114,6 @@ pub fn mux_args(
     args
 }
 
-/// Frame pacing over present times `presents` (nanoseconds, ascending); `video_seconds`
-/// places a present in the video.
-///
-/// A hitch is a frame shown more than twice as long as the median frame.
 pub fn pacing(presents: &[u64], video_seconds: impl Fn(u64) -> f64) -> Value {
     let intervals: Vec<(u64, f64)> = presents
         .windows(2)
@@ -175,32 +150,23 @@ pub fn pacing(presents: &[u64], video_seconds: impl Fn(u64) -> f64) -> Value {
     })
 }
 
-/// A stretch of the recording the encoder left out because no tool call ran.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pause {
-    /// Where the cut is in the video.
     pub video_seconds: f64,
     pub from: Instant,
-    /// None while the pause lasts.
     pub to: Option<Instant>,
-    /// The present time of the first frame left out, and of the first one shown again.
     pub present_from: u64,
     pub present_to: Option<u64>,
 }
 
-/// Where things land in a video with `pauses` cut out of it.
 #[derive(Clone, Debug, Default)]
 pub struct VideoClock {
-    /// When the first frame reached the encoder, for wall times.
     pub started: Option<Instant>,
-    /// The present time of video time 0, for present times.
     pub start_ns: u64,
     pub pauses: Vec<Pause>,
 }
 
 impl VideoClock {
-    /// Video seconds at wall time `at`; a time inside a pause lands on its cut. None before
-    /// the first frame.
     pub fn at(&self, at: Instant) -> Option<f64> {
         let mut anchor = (self.started?, 0.0);
         for pause in &self.pauses {
@@ -215,7 +181,6 @@ impl VideoClock {
         Some(anchor.1 + at.saturating_duration_since(anchor.0).as_secs_f64())
     }
 
-    /// Video seconds of the frame presented at `present_ns`.
     pub fn at_present(&self, present_ns: u64) -> f64 {
         let mut anchor = (self.start_ns, 0.0);
         for pause in &self.pauses {
@@ -230,7 +195,6 @@ impl VideoClock {
         anchor.1 + present_ns.saturating_sub(anchor.0) as f64 / 1e9
     }
 
-    /// The pauses in seconds from wall time `origin`, the open one ending at `end`.
     pub fn cuts(&self, origin: Instant, end: Instant) -> Vec<(f64, f64)> {
         let seconds = |at: Instant| at.saturating_duration_since(origin).as_secs_f64();
         self.pauses
@@ -240,14 +204,10 @@ impl VideoClock {
     }
 }
 
-/// Tool-call activity, shared between the session and the encoder.
 #[derive(Default)]
 struct Activity {
-    /// Leave frames out after this long without a tool call.
     pause_after: Option<Duration>,
-    /// Tool calls and background runs in progress.
     busy: u32,
-    /// When the last call ended (or the recording started).
     last_call: Option<Instant>,
     clock: VideoClock,
 }
@@ -263,7 +223,6 @@ impl Activity {
     }
 }
 
-/// A chapter of the finished video.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chapter {
     pub start: f64,
@@ -271,8 +230,6 @@ pub struct Chapter {
     pub title: String,
 }
 
-/// Chapters from `marks` (video seconds, title) in order, each lasting until the next; the
-/// last ends at `duration`. Marks at or past the end are dropped.
 pub fn chapters(marks: &[(f64, String)], duration: f64) -> Vec<Chapter> {
     let kept: Vec<&(f64, String)> = marks.iter().filter(|(at, _)| *at < duration).collect();
     kept.iter()
@@ -285,7 +242,6 @@ pub fn chapters(marks: &[(f64, String)], duration: f64) -> Vec<Chapter> {
         .collect()
 }
 
-/// An FFMETADATA file that gives a video `chapters`, in milliseconds.
 pub fn ffmetadata(chapters: &[Chapter]) -> String {
     let escape = |text: &str| {
         let mut escaped = String::with_capacity(text.len());
@@ -309,7 +265,6 @@ pub fn ffmetadata(chapters: &[Chapter]) -> String {
     text
 }
 
-/// The `ffmpeg` arguments that copy `video` into `path` with the chapters in `metadata`.
 fn chapter_args(video: &Path, metadata: &Path, path: &Path) -> Vec<String> {
     let mut args: Vec<String> = [
         "-hide_banner",
@@ -343,32 +298,24 @@ fn chapter_args(video: &Path, metadata: &Path, path: &Path) -> Vec<String> {
     args
 }
 
-/// Frames copied out of the file and waiting for the encoder.
 const QUEUE: usize = 4;
 
-/// What the reader saw.
 #[derive(Default)]
 struct ReaderTotals {
-    /// Frames overwritten in the file before the reader got to them.
     missed: u64,
-    /// Frames dropped because the encoder was behind.
     encoder_behind: u64,
-    /// Frames the agent skipped because no copy buffer was free.
     skipped: u64,
     presents: Vec<u64>,
 }
 
-/// What the encoder wrote.
 #[derive(Default)]
 struct EncoderTotals {
     captured: u64,
     ticks: u64,
     repeated_ticks: u64,
     start_ns: u64,
-    /// When the first video frame reached ffmpeg.
     video_started: Option<Instant>,
     captured_presents: Vec<u64>,
-    /// Frames left out while paused.
     paused_frames: u64,
 }
 
@@ -377,8 +324,6 @@ struct Frame {
     pixels: Vec<u8>,
 }
 
-/// Copies frames out of the file in order and never waits for the encoder: when it falls
-/// behind it jumps to the newest frame, and when the encoder is behind it drops frames.
 struct Reader {
     file: FrameFile,
     stop: Arc<AtomicBool>,
@@ -394,7 +339,6 @@ impl Reader {
         if let Some(buffer) = self.spare.pop().or_else(|| self.free.try_recv().ok()) {
             return Some(buffer);
         }
-        // The queue, the encoder's current frame and the one it is replacing.
         (self.allocated < QUEUE + 2).then(|| {
             self.allocated += 1;
             Vec::with_capacity(self.file.frame_bytes())
@@ -408,7 +352,6 @@ impl Reader {
         loop {
             let written = self.file.written();
             if written > next {
-                // The oldest slots are about to be overwritten; skip to the newest frame.
                 if written - next > self.file.slots() / 2 {
                     self.totals.missed += written - 1 - next;
                     next = written - 1;
@@ -451,8 +394,6 @@ impl Reader {
     }
 }
 
-/// Turns frames into a constant-rate stream: each tick shows the newest frame presented
-/// before it.
 struct Encoder {
     stdin: File,
     period_ns: u64,
@@ -487,8 +428,6 @@ impl Encoder {
         let Ok(first) = self.frames.recv() else {
             return Ok(self.totals);
         };
-        // ffmpeg reads nothing until it has started, so this write waits for it. The frames
-        // that queued meanwhile are stale: the timeline starts at the newest of them.
         self.take(&first);
         self.write(&first, false)?;
         self.totals.video_started = Some(Instant::now());
@@ -502,9 +441,6 @@ impl Encoder {
         if current.info.present != self.totals.captured_presents[0] {
             self.take(&current);
         }
-        // Ticks fall half a period after the frame they start from. A game presenting at the
-        // video rate then lands each frame mid-interval, where present-time jitter cannot make
-        // a tick show one frame twice and skip the next.
         let mut tick = current.info.present_ns + self.period_ns / 2;
         self.totals.start_ns = tick.saturating_sub(self.period_ns);
         lock(&self.activity).clock.start_ns = self.totals.start_ns;
@@ -514,9 +450,6 @@ impl Encoder {
             let now = Instant::now();
             let idle = {
                 let mut activity = lock(&self.activity);
-                // Frames queued while ffmpeg started were presented before video_started, so
-                // video time 0 lies earlier on the wall clock. Each frame was presented
-                // before the encoder got it, so the earliest estimate is the closest.
                 if activity.clock.pauses.is_empty() {
                     let into_video = frame.info.present_ns.saturating_sub(self.totals.start_ns);
                     if let Some(anchor) = now.checked_sub(Duration::from_nanos(into_video)) {
@@ -536,7 +469,6 @@ impl Encoder {
             }
             if idle {
                 if !paused {
-                    // Cut here: the video holds everything presented before this frame.
                     paused = true;
                     let video_seconds = self.totals.ticks as f64 * self.period_ns as f64 / 1e9;
                     lock(&self.activity).clock.pauses.push(Pause {
@@ -565,19 +497,16 @@ impl Encoder {
                 .send(std::mem::replace(&mut current, frame).pixels);
             shown = false;
         }
-        // Show the last frame for one tick.
         self.write(&current, shown)?;
         Ok(self.totals)
     }
 }
 
-/// Everything one recording saw.
 struct Totals {
     reader: ReaderTotals,
     encoder: EncoderTotals,
 }
 
-/// Read and encode until the reader stops, then close ffmpeg's input.
 fn record(
     file: FrameFile,
     stdin: File,
@@ -618,13 +547,11 @@ fn record(
     })
 }
 
-/// A running recording.
 pub struct Recording {
     pub path: PathBuf,
     pub log: PathBuf,
     pub encoder_note: Option<String>,
     pub audio_note: Option<String>,
-    /// Where the video ffmpeg writes: `path`, or a temporary file when audio is muxed in.
     video: PathBuf,
     frames: PathBuf,
     fps: u32,
@@ -634,14 +561,11 @@ pub struct Recording {
     worker: Option<JoinHandle<Result<Totals>>>,
     started: Instant,
     activity: Arc<Mutex<Activity>>,
-    /// Chapter starts (wall time) and titles, in order.
     marks: Vec<(Instant, String)>,
     pub shape: (u32, u32),
-    /// The hidden-window frame rate to restore when the recording ends (Hyprland only).
     pub restore_unfocused_fps: Option<i64>,
 }
 
-/// An `ffmpeg` command with `args` that logs to `log`.
 pub fn ffmpeg(args: &[String], log: &Path) -> Result<Command> {
     let mut command = Command::new("ffmpeg");
     command
@@ -652,8 +576,6 @@ pub fn ffmpeg(args: &[String], log: &Path) -> Result<Command> {
 }
 
 impl Recording {
-    /// Record the frames the agent writes to `frames` into `path`, once the first one arrives.
-    /// With `pause_after`, frames are left out while no tool call ran for that long.
     pub fn start(
         frames: PathBuf,
         path: PathBuf,
@@ -743,7 +665,6 @@ impl Recording {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    /// The frame file the agent copies into while this records.
     pub fn frames(&self) -> &Path {
         &self.frames
     }
@@ -758,34 +679,26 @@ impl Recording {
         })
     }
 
-    /// A tool call (or background run) started: the recording stops pausing until it ends.
     pub fn call_started(&self) {
         let mut activity = lock(&self.activity);
         activity.busy += 1;
         activity.last_call = Some(Instant::now());
     }
 
-    /// A tool call ended; the idle time before a pause counts from now. A call that started
-    /// before the recording did may end here too, so the count never goes below zero.
     pub fn call_finished(&self) {
         let mut activity = lock(&self.activity);
         activity.busy = activity.busy.saturating_sub(1);
         activity.last_call = Some(Instant::now());
     }
 
-    /// Where now falls in the video, in seconds; None before the first frame.
     pub fn video_seconds(&self) -> Option<f64> {
         lock(&self.activity).clock.at(Instant::now())
     }
 
-    /// Start a chapter titled `title` at real time `at` (an [`Instant::now`] reading). Calls
-    /// may be marked when they end, so marks need not arrive in order.
     pub fn mark_at(&mut self, at: Instant, title: String) {
         self.marks.push((at, title));
     }
 
-    /// Stop the audio capture and join it to the video at `self.path`, leaving out `cuts`;
-    /// on failure keep the video alone and say why.
     fn add_audio(
         &mut self,
         video_started: Option<Instant>,
@@ -835,8 +748,6 @@ impl Recording {
         }
     }
 
-    /// Give the finished video `chapters` (copying its streams into a new file under the
-    /// same name) and write them to `<video>.chapters.json`.
     fn add_chapters(&self, chapters: &[Chapter]) -> Result<PathBuf> {
         let listing = self.path.with_extension("chapters.json");
         fs::write(
@@ -873,7 +784,6 @@ impl Recording {
         Ok(listing)
     }
 
-    /// Finish the video once the agent has stopped copying frames, and report its pacing.
     pub fn stop(mut self, clock: &dyn Clock) -> Result<Value> {
         let elapsed = clock.now().duration_since(self.started).as_secs_f64();
         self.stop.store(true, Ordering::Release);
@@ -883,7 +793,6 @@ impl Recording {
             .expect("joined only here")
             .join()
             .map_err(|_| Error::msg("The recorder thread panicked."))?;
-        // The encoder dropped ffmpeg's stdin, which ends the video.
         let finished = poll(clock, FINISH_TIMEOUT, Duration::from_millis(100), || {
             Ok(self.child.try_wait()?)
         })?;
@@ -898,7 +807,6 @@ impl Recording {
         let Totals { reader, encoder } = totals;
         let video_clock = lock(&self.activity).clock.clone();
         let cuts = video_clock.cuts(video_clock.started.unwrap_or(self.started), Instant::now());
-        // The audio is placed against the moment the first frame reached ffmpeg.
         let audio_cuts = encoder
             .video_started
             .map(|origin| video_clock.cuts(origin, Instant::now()))
@@ -1028,7 +936,6 @@ fn log_tail(log: &Path) -> String {
     text[start..].trim().to_owned()
 }
 
-/// Video frame count and duration from ffprobe.
 fn probe(path: &Path) -> Result<(u64, f64)> {
     let output = Command::new("ffprobe")
         .args([
@@ -1074,7 +981,6 @@ mod tests {
     #[test]
     fn pacing_flags_frames_longer_than_twice_the_median() {
         let ms = 1_000_000u64;
-        // 16 ms frames with one 40 ms stall ending at 80 ms and one 32 ms frame (exactly 2x).
         let presents = [0, 16, 32, 72, 88, 120, 136].map(|t| 1_000 * ms + t * ms);
         let report = pacing(&presents, |present| (present - 1_000 * ms) as f64 / 1e9);
         assert_eq!(report["frame_ms"]["median"], 16.0);
@@ -1125,7 +1031,6 @@ mod tests {
             )
             .join(" ")
         };
-        // Audio that started first is trimmed; audio that started later is delayed.
         assert!(mux(0.25).contains("-ss 0.250 -i /a.m4a"));
         assert!(mux(-0.1).contains("-itsoffset 0.100 -i /a.m4a"));
         assert!(mux(0.0).contains("-map 1:a -c copy -shortest"));
@@ -1155,7 +1060,6 @@ mod tests {
         let clock = VideoClock {
             started: Some(started),
             start_ns: ns(0.0),
-            // The video ran 3 s, then nothing was recorded from 3 s to 10 s.
             pauses: vec![Pause {
                 video_seconds: 3.0,
                 from: s(3.0),

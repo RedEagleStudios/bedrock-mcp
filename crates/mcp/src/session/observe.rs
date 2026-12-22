@@ -1,5 +1,3 @@
-//! Observing: state, waits, the content log, screenshots and recordings.
-
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
@@ -24,24 +22,17 @@ use crate::{
     unstable::live::{self, LogCursor},
 };
 
-/// Highest recording rate; the game rarely presents faster.
 const MAX_RECORD_FPS: u32 = 240;
 
 const DEFAULT_WAIT: Duration = Duration::from_secs(60);
 const WAIT_POLL: Duration = Duration::from_millis(250);
 const DEFAULT_INLINE_WIDTH: u32 = 1280;
-/// The code ignores text in this top share of the window, where the logo sits, and expects
-/// menu buttons below it.
 const MENU_TOP_SHARE: f64 = 0.4;
-/// Lines of text below the top share that the code takes as the menu being up.
 const MENU_LINES: usize = 2;
-/// Wheel notches per scroll while `ui_click` searches a list, and the wait for it to settle.
 const CLICK_SCROLL_NOTCHES: f64 = 2.0;
 const CLICK_SCROLL_SETTLE: Duration = Duration::from_millis(500);
 const DEFAULT_CLICK_SCROLLS: u32 = 10;
 
-/// Replace a content log reply's `entries` with `groups` of entries whose messages differ only
-/// in their variable parts, and `total`, the number of entries.
 fn summarize_reply(reply: &mut Value, fields: impl Fn(&Value) -> (&Value, &Value)) {
     let entries = reply["entries"].take();
     let entries = entries.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -61,11 +52,6 @@ fn summarize_reply(reply: &mut Value, fields: impl Fn(&Value) -> (&Value, &Value
     object.insert("groups".into(), json!(groups));
 }
 
-/// A screen that stops play until someone acts on it: the death screen or a disconnect
-/// screen (by name in the live stacks). `live_death` is the unstable
-/// layer's word on death (the camera's damage parameters or a JSON UI death screen):
-/// Some(None) when it tells the player is alive, which then wins over the Bridge pack's
-/// health 0 (a script read that lags the game). None leaves it to the Bridge pack.
 fn attention(world: Option<&Value>, unstable: &Value, live_death: Option<Option<Death>>) -> Value {
     match live_death {
         Some(Some(death)) => {
@@ -110,12 +96,8 @@ fn attention(world: Option<&Value>, unstable: &Value, live_death: Option<Option<
     Value::Null
 }
 
-/// Set in the game's environment, the unstable layer ignores RTTI and finds classes by string
-/// anchors only.
 const ANCHORS_ONLY: &str = "BEDROCK_MCP_UNSTABLE_ANCHORS_ONLY";
 
-/// Whether the game process was started with `name=1`. Only Linux shows another process's
-/// environment (`/proc/<pid>/environ`); elsewhere this is false.
 fn game_env_set(pid: u32, name: &str) -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -132,25 +114,18 @@ fn game_env_set(pid: u32, name: &str) -> bool {
     }
 }
 
-/// What `game_status` reads to warn about unusual modes.
 struct WarningFacts<'a> {
     anchors_only: bool,
     unstable_disabled: bool,
-    /// Why the unstable layer failed to load for this process.
     unstable_failed: Option<String>,
-    /// `state.unstable`.
     unstable: &'a Value,
     attention: &'a Value,
-    /// Whether the player is in a world; None when nothing tells.
     in_world: Option<bool>,
     connected: bool,
-    /// The screen over gameplay while in a world.
     covering: Option<String>,
-    /// DLLs in the game from neither the game, Wine or Windows, nor this server.
     other_mods: Vec<String>,
 }
 
-/// Unusual modes and states that change how tools behave, each `{kind, detail}`.
 fn warnings(facts: &WarningFacts) -> Vec<Value> {
     let mut warnings = Vec::new();
     let mut warn =
@@ -246,11 +221,9 @@ pub struct WaitArgs {
     timeout_ms: Option<u64>,
 }
 
-/// Where `content_log_read` reads entries.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum LogSource {
-    /// Live when the unstable layer's `content_log` capability is active, else the file.
     #[default]
     Auto,
     Live,
@@ -307,7 +280,6 @@ pub struct RecordArgs {
     pause_on_idle_ms: Option<u64>,
 }
 
-/// A `wait_until` condition.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Condition {
     InWorld,
@@ -322,12 +294,10 @@ pub enum Condition {
         level: Option<String>,
         contains: Option<String>,
     },
-    /// A line of on-screen text containing `contains` (ignoring case), read by OCR.
     Text {
         contains: String,
         region: Option<Region>,
     },
-    /// An event from the merged event stream that arrives after the wait starts.
     Event {
         name: Option<String>,
         contains: Option<String>,
@@ -510,7 +480,6 @@ impl Session {
         })
     }
 
-    /// Errors in the current session's content log, counted incrementally.
     fn count_content_errors(&mut self) -> u64 {
         let logs = game_files::content_logs(&self.install.prefix);
         let Ok((entries, cursor)) = content_log::read(&logs, self.content_cursor.as_ref()) else {
@@ -527,7 +496,6 @@ impl Session {
         self.content_errors
     }
 
-    /// The cursor after every complete entry written so far.
     pub(super) fn content_log_end(&self) -> Result<Option<Cursor>> {
         let logs = game_files::content_logs(&self.install.prefix);
         let mut cursor = None;
@@ -722,9 +690,6 @@ impl Session {
         }
     }
 
-    /// `wait_until` with an event condition: the first event after the call from the merged
-    /// stream whose name equals `name` (ignoring case) and whose body's JSON text contains
-    /// `contains`.
     fn wait_for_event(
         &mut self,
         name: Option<&str>,
@@ -854,7 +819,6 @@ impl Session {
             "inline_scale": inline.map(|width| platform::inline_scale(&window, width) / window.scale),
         });
         if args.ocr {
-            // The capture stands without OCR; a failure to read it is reported beside it.
             info["ocr"] = self
                 .game_dir()
                 .and_then(|dir| screen_text::fonts(&dir))
@@ -866,7 +830,6 @@ impl Session {
         Ok(content)
     }
 
-    /// The game installation directory: where the running executable lives.
     fn game_dir(&self) -> Result<PathBuf> {
         let pid = self.running_pid()?;
         self.install
@@ -875,9 +838,6 @@ impl Session {
             .ok_or_else(|| Error::msg(format!("Cannot find the game directory of process {pid}.")))
     }
 
-    /// The lines of text OCR reads on the game window now. When the agent's frame copy takes
-    /// the capture, the wait for a frame ends at `deadline`, or after
-    /// [`still::FRAME_TIMEOUT`] without one.
     pub(super) fn screen_lines(&mut self, deadline: Option<Instant>) -> Result<Vec<String>> {
         let fonts = screen_text::fonts(&self.game_dir()?)?;
         let path = self
@@ -910,15 +870,11 @@ impl Session {
         if game_fps > MAX_RECORD_FPS {
             bail!("game_fps must be between 1 and {MAX_RECORD_FPS}.");
         }
-        // A game capped at or below the video rate has every frame copied.
         let copy_fps = if game_fps != 0 && game_fps <= fps {
             0
         } else {
             fps
         };
-        // On Hyprland a hidden window renders at the unfocused rate. Raise it to the video rate,
-        // and well above a game cap so the compositor's frame callbacks do not shift capped
-        // presents.
         let hidden_fps = i64::from(fps.max((game_fps * 4).min(MAX_RECORD_FPS)));
         let pid = self.running_pid()?;
         let path = args.path.unwrap_or_else(|| {
@@ -988,9 +944,7 @@ impl Session {
         self.finish_recording(recording)
     }
 
-    /// Stop the agent's frame copy, restore the hidden-window rate and finish the file.
     pub(super) fn finish_recording(&mut self, recording: Recording) -> Result<Value> {
-        // Without an agent connection the agent has already stopped copying.
         let _ = self.with_agent(|agent, _| agent.send(protocol::Request::FramesStop));
         if let Some(previous) = recording.restore_unfocused_fps {
             platform::desktop().restore_hidden_fps(previous);
@@ -998,8 +952,6 @@ impl Session {
         recording.stop(&*self.clock)
     }
 
-    /// The game window from the desktop, or from the agent's client size when the desktop
-    /// exposes no windows.
     pub(super) fn game_window(&mut self, pid: u32) -> Result<Window> {
         let desktop = platform::desktop();
         if let Some(window) = desktop.window(pid)? {
@@ -1009,10 +961,6 @@ impl Session {
         Ok(Window::from_agent(&status, desktop.name()))
     }
 
-    /// Capture the game window to `path` at full size; return an inline PNG at most
-    /// `max_width` physical pixels wide when asked. The desktop captures it when it can;
-    /// otherwise this takes the newest frame of the agent's frame copy: the recording's when
-    /// one runs, else a one-frame copy.
     fn capture(
         &mut self,
         window: &Window,
@@ -1022,8 +970,6 @@ impl Session {
         self.capture_within(window, path, max_width, None)
     }
 
-    /// [`Self::capture`], whose wait for a frame from the agent ends at `deadline`, or after
-    /// [`still::FRAME_TIMEOUT`] without one. The time left is taken just before the wait.
     fn capture_within(
         &mut self,
         window: &Window,
@@ -1061,9 +1007,6 @@ impl Session {
         grabbed?.save(path, max_width)
     }
 
-    /// Click the button labelled `text`: through the live UI tree when the unstable layer
-    /// reads it, scrolling its list into view; otherwise find the text with OCR, scrolling
-    /// the list under the region (or the window centre) when asked and it is not visible yet.
     pub(crate) fn click_text(&mut self, args: ClickTextArgs) -> Result<Value> {
         let region = args.region.as_ref().map(Region::parse).transpose()?;
         let button = if args.right {
@@ -1103,7 +1046,6 @@ impl Session {
             self.capture(&window, &path, None)?;
             let image = ocr::Image::open(&path).map_err(|error| Error::msg(error.to_string()))?;
             let lines = screen_text::read(&image, window.width as f64, region, &fonts)?;
-            // An exact line wins, so "Villager" does not pick "Zombie Villager".
             let hit = screen_text::locate(&lines, &args.text, args.exact);
             previous =
                 std::mem::replace(&mut read, lines.into_iter().map(|line| line.text).collect());
@@ -1161,9 +1103,6 @@ impl Session {
         }))
     }
 
-    /// Wait up to `timeout` for menu text on screen: OCR lines below the top
-    /// [`MENU_TOP_SHARE`] of the window. Returns the lines read there, or why the check could
-    /// not run.
     pub(super) fn wait_for_menu_text(
         &mut self,
         timeout: Duration,
@@ -1172,9 +1111,6 @@ impl Session {
             .map_err(|last| format!("OCR read no menu text; {last}"))
     }
 
-    /// Wait up to `timeout` for gameplay on screen as OCR sees it: two reads in a row with no
-    /// text below the top [`MENU_TOP_SHARE`] of the window, where menus and the loading
-    /// screen's job and tips show. The last resort when nothing else tells.
     pub(super) fn wait_for_gameplay_text(
         &mut self,
         timeout: Duration,
@@ -1184,7 +1120,6 @@ impl Session {
             .map_err(|last| format!("OCR still read menu or loading text; {last}"))
     }
 
-    /// Poll captures until `reads` reads in a row pass `want` with their [`menu_lines`].
     fn wait_for_lines(
         &mut self,
         timeout: Duration,
@@ -1228,9 +1163,6 @@ impl Session {
     }
 }
 
-/// Text lines below the top [`MENU_TOP_SHARE`] of the capture at `path`. The code takes
-/// [`MENU_LINES`] of them as the menu being up, since it expects the loading screen to show
-/// no text there.
 pub fn menu_lines(path: &Path, window: &Window, fonts: &ocr::Fonts) -> Result<Vec<String>> {
     let image = ocr::Image::open(path).map_err(|error| Error::msg(error.to_string()))?;
     let top = window.height as f64 * MENU_TOP_SHARE;
@@ -1249,7 +1181,6 @@ pub fn menu_lines(path: &Path, window: &Window, fonts: &ocr::Fonts) -> Result<Ve
     )
 }
 
-/// Whether `lines` from [`menu_lines`] show the menu.
 pub fn shows_menu(lines: &[String]) -> bool {
     lines.len() >= MENU_LINES
 }

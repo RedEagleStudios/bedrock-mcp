@@ -1,6 +1,3 @@
-//! Little-endian NBT, the format of Bedrock's `level.dat`: a `u32` storage version, the
-//! `u32` length of the rest, then a root compound.
-
 use crate::error::{Error, Result, bail};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -13,14 +10,12 @@ pub enum Tag {
     Double(f64),
     ByteArray(Vec<i8>),
     String(String),
-    /// The element type (kept for empty lists) and the elements.
     List(u8, Vec<Tag>),
     Compound(Compound),
     IntArray(Vec<i32>),
     LongArray(Vec<i64>),
 }
 
-/// Named tags in file order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Compound(pub Vec<(String, Tag)>);
 
@@ -32,7 +27,6 @@ impl Compound {
             .map(|(_, tag)| tag)
     }
 
-    /// Replace the tag named `name`, or append it.
     pub fn set(&mut self, name: &str, tag: Tag) {
         match self.0.iter_mut().find(|(key, _)| key == name) {
             Some((_, slot)) => *slot = tag,
@@ -40,7 +34,6 @@ impl Compound {
         }
     }
 
-    /// The compound named `name`, made (or replacing a tag of another type) when missing.
     pub fn compound_mut(&mut self, name: &str) -> &mut Compound {
         if !matches!(self.get(name), Some(Tag::Compound(_))) {
             self.set(name, Tag::Compound(Compound::default()));
@@ -71,7 +64,6 @@ impl Tag {
     }
 }
 
-/// A bare root compound with no header, as in a `.mcstructure` file.
 pub fn parse_compound(data: &[u8]) -> Result<Compound> {
     let mut reader = Reader { data, at: 0 };
     let [id] = reader.take()?;
@@ -82,7 +74,6 @@ pub fn parse_compound(data: &[u8]) -> Result<Compound> {
     reader.compound(0)
 }
 
-/// A parsed `level.dat`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LevelDat {
     pub storage_version: u32,
@@ -90,7 +81,6 @@ pub struct LevelDat {
     pub root: Compound,
 }
 
-/// Nesting deeper than this is treated as a broken file.
 const MAX_DEPTH: usize = 512;
 
 struct Reader<'a> {

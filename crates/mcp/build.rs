@@ -1,8 +1,3 @@
-//! Embeds the Bridge and GameTest behavior packs when they are built (`rgl run build` in
-//! `mc/bridge` and `mc/gametest` writes `build/<name>_bp`), so `packs_install` can write the
-//! packs that match this server. Without a build the server embeds nothing and says how to
-//! export the packs.
-
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -25,7 +20,6 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The exported behavior pack folder of `mc/<pack>`, if it was built.
 fn built(repo: &Path, pack: &str) -> Option<PathBuf> {
     let build = repo.join("mc").join(pack).join("build");
     let mut folders: Vec<PathBuf> = fs::read_dir(&build)
@@ -53,7 +47,6 @@ fn main() {
         let build = repo.join("mc").join(pack).join("build");
         println!("cargo:rerun-if-changed={}", build.display());
         let Some(folder) = built(&repo, pack) else {
-            // Release builds set this so a binary never ships without its packs.
             if env::var_os("BEDROCK_MCP_REQUIRE_PACKS").is_some_and(|value| value == "1") {
                 panic!("mc/{pack}/build has no exported pack; run `rgl run build` in mc/{pack}.");
             }
@@ -83,7 +76,6 @@ fn main() {
     }
     code.push_str("];\n");
     let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("embedded_packs.rs");
-    // Rewriting identical code would rebuild the crate for nothing.
     if fs::read_to_string(&target).ok().as_deref() != Some(code.as_str()) {
         fs::write(&target, code).unwrap();
     }

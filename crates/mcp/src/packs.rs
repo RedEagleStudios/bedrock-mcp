@@ -1,5 +1,3 @@
-//! Resource packs, the global resource pack list, and skin pack imports.
-
 use std::{
     fs,
     io::{self, Read},
@@ -18,7 +16,6 @@ pub const GLOBAL_PACKS: &str = "global_resource_packs.json";
 const RESOURCE_DIRS: [&str; 2] = ["development_resource_packs", "resource_packs"];
 const BEHAVIOR_DIRS: [&str; 2] = ["development_behavior_packs", "behavior_packs"];
 
-/// Behavior or resource packs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Behavior,
@@ -26,7 +23,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// Whether a manifest with these module types is this kind of pack.
     fn accepts(self, types: &[String]) -> bool {
         types.iter().any(|kind| match self {
             Self::Behavior => kind == "data" || kind == "script",
@@ -34,7 +30,6 @@ impl Kind {
         })
     }
 
-    /// The folder a world keeps its own packs of this kind in.
     pub fn world_dir(self) -> &'static str {
         match self {
             Self::Behavior => "behavior_packs",
@@ -42,7 +37,6 @@ impl Kind {
         }
     }
 
-    /// The world's list of applied packs of this kind.
     pub fn world_list(self) -> &'static str {
         match self {
             Self::Behavior => "world_behavior_packs.json",
@@ -51,7 +45,6 @@ impl Kind {
     }
 }
 
-/// An installed pack's manifest header.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Pack {
     pub name: String,
@@ -61,7 +54,6 @@ pub struct Pack {
     pub location: String,
 }
 
-/// One entry of `global_resource_packs.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GlobalPack {
     pub pack_id: String,
@@ -103,14 +95,12 @@ fn strip_bom(data: &[u8]) -> &[u8] {
 fn folder_manifest(folder: &Path) -> Option<Manifest> {
     let name = folder.file_name()?.to_string_lossy();
     let mut manifest = manifest(&fs::read(folder.join("manifest.json")).ok()?, &name)?;
-    // Packs often name themselves with a language key ("pack.name") defined in texts/.
     if let Some(text) = localized(folder, &manifest.name) {
         manifest.name = text;
     }
     Some(manifest)
 }
 
-/// The English text of a language key in the pack's `texts/en_US.lang`.
 fn localized(folder: &Path, key: &str) -> Option<String> {
     if key.contains(char::is_whitespace) || !key.contains('.') {
         return None;
@@ -120,7 +110,6 @@ fn localized(folder: &Path, key: &str) -> Option<String> {
         .lines()
         .find_map(|line| {
             let (name, text) = line.split_once('=')?;
-            // A `##` starts a comment, also after the text.
             let text = text
                 .split("\t#")
                 .next()
@@ -132,14 +121,10 @@ fn localized(folder: &Path, key: &str) -> Option<String> {
         })
 }
 
-/// Installed resource packs under the shared `com.mojang` folder: development packs first,
-/// each location sorted by folder name.
 pub fn resource_packs(shared: &Path) -> Vec<Pack> {
     installed_packs(shared, Kind::Resource)
 }
 
-/// Installed packs of `kind` under the shared `com.mojang` folder: development packs first,
-/// each location sorted by folder name.
 pub fn installed_packs(shared: &Path, kind: Kind) -> Vec<Pack> {
     let dirs = match kind {
         Kind::Behavior => BEHAVIOR_DIRS,
@@ -150,7 +135,6 @@ pub fn installed_packs(shared: &Path, kind: Kind) -> Vec<Pack> {
         .collect()
 }
 
-/// The packs of `kind` in one folder, sorted by folder name; `location` labels them.
 pub fn packs_in(dir: &Path, location: &str, kind: Kind) -> Vec<Pack> {
     let mut folders: Vec<PathBuf> = fs::read_dir(dir)
         .into_iter()
@@ -179,7 +163,6 @@ pub fn packs_in(dir: &Path, location: &str, kind: Kind) -> Vec<Pack> {
         .collect()
 }
 
-/// The active global packs, top priority first; a missing file means none.
 pub fn read_global_packs(user_dir: &Path) -> Result<Vec<GlobalPack>> {
     read_pack_list(&user_dir.join(GLOBAL_PACKS))
 }
@@ -188,8 +171,6 @@ pub fn write_global_packs(user_dir: &Path, packs: &[GlobalPack]) -> Result<()> {
     write_pack_list(&user_dir.join(GLOBAL_PACKS), packs)
 }
 
-/// A `[{pack_id, version}]` list: global resource packs or a world's packs. A missing file
-/// means none.
 pub fn read_pack_list(path: &Path) -> Result<Vec<GlobalPack>> {
     match fs::read(path) {
         Ok(data) => serde_json::from_slice(strip_bom(&data))
@@ -205,8 +186,6 @@ pub fn write_pack_list(path: &Path, packs: &[GlobalPack]) -> Result<()> {
     replace_file(path, text.as_bytes())
 }
 
-/// Install a skin pack folder, `.mcpack` or `.zip` into `development_skin_packs`.
-/// Returns the installed folder and the pack's name.
 pub fn import_skin_pack(source: &Path, shared: &Path) -> Result<(PathBuf, String)> {
     let target_root = shared.join("development_skin_packs");
     fs::create_dir_all(&target_root)?;
@@ -284,7 +263,6 @@ fn copy_dir(source: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Relative path inside the archive with only normal components, or None when unsafe.
 fn safe_relative(name: &str) -> Option<PathBuf> {
     let path = Path::new(name);
     path.components()
@@ -292,8 +270,6 @@ fn safe_relative(name: &str) -> Option<PathBuf> {
         .then(|| path.to_path_buf())
 }
 
-/// Extract the pack rooted at the archive's top-level (or single-folder) manifest.json.
-/// `None` when the archive holds no skin pack.
 fn extract_skin_zip(source: &Path, target_root: &Path) -> Result<Option<PathBuf>> {
     let file = fs::File::open(source)?;
     let zip_error =

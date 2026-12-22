@@ -1,5 +1,3 @@
-//! The agent's requests, served through the shared [`endpoint`].
-
 use std::sync::atomic::Ordering;
 
 use endpoint::{Service, log};
@@ -53,7 +51,6 @@ fn crash(kind: CrashKind) -> ! {
     }
 }
 
-/// Post a mouse message where the game currently sees the pointer.
 fn mouse_activity() {
     let synthetic = &gameinput::SYNTHETIC;
     let (x, y) = if synthetic.pointer_active.load(Ordering::Acquire) {
@@ -128,7 +125,6 @@ fn run(request: Request) -> Reply {
             Reply::Ok
         }
         Request::Reset => {
-            // Releases input only; a running recording and the focus hold stay as they are.
             keyboard::release_all();
             gameinput::release();
             Reply::Ok
@@ -185,7 +181,6 @@ impl Service for Agent {
     }
 
     fn release(&self) {
-        // The player gets their input back whenever the client goes away.
         lock::set(false);
         frames::stop();
         keyboard::release_all();

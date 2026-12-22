@@ -1,5 +1,3 @@
-//! Windows: the game runs natively; Win32 finds, launches, sizes and stops it.
-
 use std::{
     collections::BTreeMap,
     env,
@@ -72,26 +70,19 @@ use crate::{
     install::{GAME_EXE, Install},
 };
 
-/// What [`Install::crash_handler_running`] looks for, for messages.
 pub const CRASH_HANDLER: &str = "Windows Error Reporting";
-/// How to build the Windows artifacts the server injects.
 pub const BUILD_HINT: &str = "build it with `cargo build --release -p bedrock-agent -p bedrock-unstable` (or scripts/build-windows.ps1)";
-/// A native build puts the DLLs next to this executable; nothing else is searched.
 pub const ARTIFACT_DIRS: &[&str] = &[];
 
-/// The game's application user model ID: package family name and app ID.
 const APP: &str = r"shell:AppsFolder\Microsoft.MinecraftUWP_8wekyb3d8bbwe!Game";
 const CRASH_REPORTER: &str = "werfault.exe";
-/// How long the game gets to close its window before it is terminated.
 const CLOSE_GRACE_MS: u32 = 15_000;
-/// ffmpeg's input pipe size: 1 MiB, so a frame is not split into hundreds of writes.
 const PIPE_BYTES: u32 = 1 << 20;
 
 fn wide(text: impl AsRef<OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain(Some(0)).collect()
 }
 
-/// Closes a handle when dropped.
 struct Handle(HANDLE);
 
 impl Handle {
@@ -112,11 +103,9 @@ impl Drop for Handle {
 // SAFETY: kernel handles may be used from any thread.
 unsafe impl Send for Handle {}
 
-/// A running process from a Toolhelp snapshot.
 struct Process {
     pid: u32,
     parent: u32,
-    /// Lower-cased executable name.
     name: String,
 }
 
@@ -150,7 +139,6 @@ fn processes() -> Vec<Process> {
     found
 }
 
-/// The paths of the modules loaded in process `pid`.
 fn modules(pid: u32) -> Vec<PathBuf> {
     // SAFETY: a module snapshot has no preconditions; it fails for processes we cannot read.
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid) };
@@ -185,9 +173,7 @@ fn game_pids(all: &[Process]) -> impl Iterator<Item = u32> + '_ {
         .map(|process| process.pid)
 }
 
-/// `profile` is `%LOCALAPPDATA%\bedrock-mcp`; `prefix` is the roaming AppData folder.
 impl Install {
-    /// `$BEDROCK_MCP_HOME`, else `%LOCALAPPDATA%\bedrock-mcp`; the game data under `%APPDATA%`.
     pub fn from_env() -> Self {
         let var = |name: &str| env::var_os(name).filter(|value| !value.is_empty());
         let profile = var("BEDROCK_MCP_HOME")
@@ -202,18 +188,14 @@ impl Install {
         Self { profile, prefix }
     }
 
-    /// Where a failed start leaves details: the game's own log folder.
     pub fn logs_dir(&self) -> PathBuf {
         self.prefix.join("Minecraft Bedrock").join("logs")
     }
 
-    /// The running `Minecraft.Windows.exe`.
     pub fn game_pid(&self) -> Option<u32> {
         game_pids(&processes()).next()
     }
 
-    /// The install game_launch drives: this one, since Windows has one game install. A
-    /// `pid` must name the running game.
     pub fn select(&self, pid: Option<u32>) -> Result<Self> {
         if let Some(pid) = pid
             && !game_pids(&processes()).any(|game| game == pid)
@@ -223,8 +205,6 @@ impl Install {
         Ok(self.clone())
     }
 
-    /// Whether Windows Error Reporting is handling a crash of the game: a `WerFault.exe`
-    /// started by the game process.
     pub fn crash_handler_running(&self) -> bool {
         let all = processes();
         let games: Vec<u32> = game_pids(&all).collect();
@@ -232,7 +212,6 @@ impl Install {
             .any(|process| process.name == CRASH_REPORTER && games.contains(&process.parent))
     }
 
-    /// The executable image of `pid`.
     pub fn game_exe(&self, pid: u32) -> Option<PathBuf> {
         let process = Handle::open(PROCESS_QUERY_LIMITED_INFORMATION, pid)?;
         let mut buffer = vec![0u16; 32_768];
@@ -249,9 +228,6 @@ impl Install {
         (ok != 0).then(|| PathBuf::from(OsString::from_wide(&buffer[..length as usize])))
     }
 
-    /// File names of DLLs loaded in game `pid` that come from neither the game, Windows, the
-    /// program folders, nor this server: other mods, which may hook the same functions as
-    /// the agent.
     pub fn other_mods(&self, pid: u32) -> Vec<String> {
         let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
         let mut known: Vec<PathBuf> = [
@@ -287,9 +263,6 @@ impl Install {
         names
     }
 
-    /// Start the game through the shell: its app ID, or a `minecraft://` link when one is
-    /// the only argument. The shell starts the game, so no environment can be passed.
-    /// Returns the install to drive: this one.
     pub fn launch(
         &self,
         args: &[String],
@@ -312,7 +285,6 @@ impl Install {
         Ok(self.clone())
     }
 
-    /// Ask the game to close its windows; terminate it when it is still running 15 s later.
     pub fn stop(&self) -> Result<String> {
         let Some(pid) = self.game_pid() else {
             return Ok("Minecraft is not running.".into());
@@ -340,7 +312,6 @@ impl Install {
     }
 }
 
-/// Headless runs use gamescope, which exists only on Linux: refuse a request for one.
 pub fn resolve_headless(argument: Option<&serde_json::Value>) -> Result<Option<(u32, u32)>> {
     let asked = match argument {
         Some(serde_json::Value::Bool(on)) => *on,
@@ -357,7 +328,6 @@ pub fn resolve_headless(argument: Option<&serde_json::Value>) -> Result<Option<(
     Ok(None)
 }
 
-/// Windows has no gamescope.
 pub fn runs_in_gamescope(_pid: u32) -> bool {
     false
 }
@@ -368,12 +338,10 @@ pub fn headless_game() -> Option<(u32, u32)> {
     None
 }
 
-/// Windows starts the game through its link handler, which always gets the link.
 pub fn launch_drops_args() -> bool {
     false
 }
 
-/// Open `target` with the shell on a thread of its own, which COM needs initialised.
 fn shell_open(target: &str) -> Result<()> {
     let target = wide(target);
     let opened = std::thread::spawn(move || {
@@ -394,7 +362,6 @@ fn shell_open(target: &str) -> Result<()> {
             if initialised {
                 CoUninitialize();
             }
-            // ShellExecuteW returns a value above 32 on success.
             result as isize > 32
         }
     })
@@ -409,7 +376,6 @@ fn shell_open(target: &str) -> Result<()> {
     Ok(())
 }
 
-/// The folders that may hold `Minecraft Bedrock` data folders: the roaming AppData folder.
 pub fn roaming_dirs(prefix: &Path) -> Vec<PathBuf> {
     vec![prefix.to_path_buf()]
 }
@@ -423,7 +389,6 @@ pub fn alive(pid: u32) -> bool {
     unsafe { GetExitCodeProcess(process.0, &mut code) != 0 && code == STILL_ACTIVE as u32 }
 }
 
-/// When process `pid` started.
 pub fn started_at(pid: u32) -> Option<SystemTime> {
     let process = Handle::open(PROCESS_QUERY_LIMITED_INFORMATION, pid)?;
     let zero = FILETIME {
@@ -437,13 +402,11 @@ pub fn started_at(pid: u32) -> Option<SystemTime> {
     if ok == 0 {
         return None;
     }
-    // 100 ns ticks since 1601-01-01.
     let ticks = u64::from(created.dwHighDateTime) << 32 | u64::from(created.dwLowDateTime);
     let unix_ticks = ticks.checked_sub(116_444_736_000_000_000)?;
     Some(SystemTime::UNIX_EPOCH + Duration::from_nanos(unix_ticks * 100))
 }
 
-/// Load the staged `dll` into the game from this process.
 pub fn inject(_install: &Install, pid: u32, dll: &Path, _clock: &dyn Clock) -> Result<()> {
     bedrock_inject::inject(&dll.to_string_lossy(), pid).map_err(|(_, message)| {
         let name = dll.file_name().unwrap_or_default().to_string_lossy();
@@ -451,12 +414,10 @@ pub fn inject(_install: &Install, pid: u32, dll: &Path, _clock: &dyn Clock) -> R
     })
 }
 
-/// The path the agent in the game opens for `path`: the same path.
 pub fn agent_path(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// Run `body` with this thread aware of per-monitor DPI, so window sizes are physical pixels.
 fn dpi_aware<T>(body: impl FnOnce() -> T) -> T {
     // SAFETY: the previous context is restored before returning.
     let previous =
@@ -469,7 +430,6 @@ fn dpi_aware<T>(body: impl FnOnce() -> T) -> T {
     result
 }
 
-/// Top-level, unowned windows of process `pid`.
 fn windows_of(pid: u32) -> Vec<HWND> {
     struct Search {
         pid: u32,
@@ -496,7 +456,6 @@ fn windows_of(pid: u32) -> Vec<HWND> {
     search.found
 }
 
-/// The game's main window: its largest visible top-level window.
 fn main_window(pid: u32) -> Result<HWND> {
     windows_of(pid)
         .into_iter()
@@ -563,8 +522,6 @@ fn game_window(pid: u32) -> Result<Window> {
     dpi_aware(|| main_window(pid).map(describe))
 }
 
-/// Restore the window from minimized or maximized without activating it and give its client
-/// area this logical size.
 fn resize(pid: u32, width: u32, height: u32) -> Result<Window> {
     dpi_aware(|| {
         let window = main_window(pid)?;
@@ -603,8 +560,6 @@ fn resize(pid: u32, width: u32, height: u32) -> Result<Window> {
     })
 }
 
-/// A minimized game stops presenting frames, so restore it without activating it. Windows
-/// keeps rendering a covered or unfocused window at full rate.
 fn keep_rendering(pid: u32) -> Result<()> {
     let window = dpi_aware(|| main_window(pid))?;
     // SAFETY: the window comes from EnumWindows.
@@ -616,13 +571,10 @@ fn keep_rendering(pid: u32) -> Result<()> {
     Ok(())
 }
 
-/// The Win32 window manager.
 pub struct Win32;
 
-/// [`Desktop::name`] of [`Win32`].
 const DESKTOP: &str = "windows";
 
-/// The desktop backend: Win32.
 pub fn desktop() -> &'static dyn Desktop {
     &Win32
 }
@@ -644,7 +596,6 @@ impl Desktop for Win32 {
         keep_rendering(pid)
     }
 
-    /// Windows has no workspaces the server places windows on.
     fn open_on_workspace(&self, _workspace: &str) -> Result<()> {
         Err(Error::msg(
             "workspaces exist only on Hyprland, so the window opens where Windows puts it",
@@ -655,7 +606,6 @@ impl Desktop for Win32 {
         self.open_on_workspace(workspace)
     }
 
-    /// The agent's frame copy captures the window, covered or not.
     fn screenshot(
         &self,
         _window: &Window,
@@ -665,7 +615,6 @@ impl Desktop for Win32 {
         None
     }
 
-    /// Windows does not slow down hidden windows, so there is no rate to raise.
     fn raise_hidden_fps(&self, _fps: i64) -> std::result::Result<Option<i64>, String> {
         Ok(None)
     }
@@ -673,12 +622,10 @@ impl Desktop for Win32 {
     fn restore_hidden_fps(&self, _previous: i64) {}
 }
 
-/// The file the agent copies frames of game `pid` into, in the temporary folder.
 pub fn frame_file(pid: u32, stamp_ms: u128) -> PathBuf {
     env::temp_dir().join(format!("bedrock-frames-{pid}-{stamp_ms}"))
 }
 
-/// The local ports of the UDP table of address family `family`.
 fn udp_ports(family: u16) -> Vec<u16> {
     let mut size = 0u32;
     // SAFETY: a null table asks for the needed size.
@@ -692,7 +639,6 @@ fn udp_ports(family: u16) -> Vec<u16> {
             0,
         )
     };
-    // u32 elements keep the table's fields aligned.
     let mut table = vec![0u32; (size as usize).div_ceil(4) + 16];
     size = (table.len() * 4) as u32;
     // SAFETY: `table` holds `size` bytes.
@@ -736,14 +682,12 @@ fn udp_ports(family: u16) -> Vec<u16> {
         .collect()
 }
 
-/// Whether any socket has UDP port `port` bound.
 pub fn udp_port_bound(port: u16) -> bool {
     [AF_INET, AF_INET6]
         .into_iter()
         .any(|family| udp_ports(family).contains(&port))
 }
 
-/// A child process in a Job Object, so stopping it stops everything it started.
 pub struct ProcessGroup {
     child: Child,
     job: Handle,
@@ -751,8 +695,6 @@ pub struct ProcessGroup {
 }
 
 impl ProcessGroup {
-    /// Spawn `command` in a new process group without a console window, with its stdin
-    /// piped so [`ProcessGroup::stop`] can ask a Bedrock server to stop.
     pub fn spawn(command: &mut Command) -> std::io::Result<Self> {
         let mut child = command
             .stdin(Stdio::piped())
@@ -795,8 +737,6 @@ impl ProcessGroup {
         self.child.try_wait()
     }
 
-    /// Write `stop` to the process (a Bedrock server's console command) and close its input,
-    /// then terminate the whole job when it has not exited after `grace`.
     pub fn stop(mut self, clock: &dyn Clock, grace: Duration) {
         if let Some(mut stdin) = self.stdin.take() {
             let _ = stdin.write_all(b"stop\n");
@@ -812,11 +752,8 @@ impl ProcessGroup {
     }
 }
 
-/// Encoders chosen per codec, so each is probed once.
 static CHOSEN: Mutex<BTreeMap<String, VideoEncoder>> = Mutex::new(BTreeMap::new());
 
-/// The first encoder for `codec` that encodes a test frame: NVENC, AMF, Quick Sync, Media
-/// Foundation, then x264 or x265 on the CPU.
 pub fn video_encoder(codec: &str) -> Result<VideoEncoder> {
     let mut chosen = CHOSEN.lock().unwrap_or_else(|poison| poison.into_inner());
     if let Some(encoder) = chosen.get(codec) {
@@ -837,7 +774,6 @@ pub fn video_encoder(codec: &str) -> Result<VideoEncoder> {
     Ok(encoder)
 }
 
-/// Every encoder for `codec`, best first, with constant-quality rate control.
 fn candidates(codec: &str) -> Result<Vec<VideoEncoder>> {
     let (prefix, software) = match codec {
         "h264" => ("h264", ["libx264", "-preset", "veryfast", "-crf", "18"]),
@@ -877,7 +813,6 @@ fn candidates(codec: &str) -> Result<Vec<VideoEncoder>> {
     ])
 }
 
-/// Whether ffmpeg encodes one generated frame with `encoder`.
 fn probe(encoder: &VideoEncoder) -> bool {
     Command::new("ffmpeg")
         .args([
@@ -904,11 +839,9 @@ fn probe(encoder: &VideoEncoder) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Spawn `command` reading its stdin from a 1 MiB pipe; returns the pipe's write end.
 pub fn spawn_piped(command: &mut Command) -> std::io::Result<(Child, File)> {
     let (mut read, mut write): (HANDLE, HANDLE) = (std::ptr::null_mut(), std::ptr::null_mut());
-    // SAFETY: both handles are written by the call; neither end is inheritable, and the
-    // child receives its own duplicate of the read end.
+    // SAFETY: both handles are written by the call; neither end is inheritable, and the child receives its own duplicate of the read end.
     if unsafe { CreatePipe(&mut read, &mut write, std::ptr::null(), PIPE_BYTES) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
@@ -926,8 +859,6 @@ pub fn spawn_piped(command: &mut Command) -> std::io::Result<(Child, File)> {
     Ok((child, File::from(write)))
 }
 
-/// The default output's audio, recorded through WASAPI loopback into a WAV file by a thread
-/// of its own.
 pub struct AudioCapture {
     path: PathBuf,
     started: Instant,
@@ -936,10 +867,8 @@ pub struct AudioCapture {
 }
 
 impl AudioCapture {
-    /// How the mux puts this audio into the MP4: the WAV is encoded to AAC.
     pub const MUX_CODEC: &[&str] = &["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"];
 
-    /// Record next to `recording`, as `<stem>.audio.wav`.
     pub fn start(recording: &Path) -> Result<Self> {
         let path = recording.with_extension("audio.wav");
         let stop = Arc::new(AtomicBool::new(false));
@@ -974,13 +903,10 @@ impl AudioCapture {
         &self.path
     }
 
-    /// When capture started.
     pub fn started(&self) -> Instant {
         self.started
     }
 
-    /// Stop the capture and finish the file; false when it failed. The capture thread
-    /// checks for a stop every 10 ms, so this needs no timeout.
     pub fn finish(&mut self, _clock: &dyn Clock, _timeout: Duration) -> bool {
         self.stop.store(true, Ordering::Release);
         self.worker
@@ -993,7 +919,6 @@ impl AudioCapture {
     }
 }
 
-/// WASAPI loopback capture of the default render endpoint.
 mod loopback {
     use std::{
         fs::File,
@@ -1018,12 +943,9 @@ mod loopback {
         },
     };
 
-    /// The shared-mode buffer WASAPI keeps: 200 ms, in 100 ns units.
     const BUFFER: i64 = 2_000_000;
     const TICK: Duration = Duration::from_millis(10);
 
-    /// Record into `path` until `stop`; reports the start time (or why it could not start)
-    /// through `ready`.
     pub fn record(
         path: &Path,
         stop: &AtomicBool,
@@ -1049,8 +971,7 @@ mod loopback {
     ) -> std::result::Result<(), String> {
         let failed =
             |what: &'static str| move |error: windows::core::Error| format!("{what}: {error}");
-        // SAFETY: WASAPI calls on COM interfaces this function owns; the mix format is
-        // read before it is freed, and capture buffers are read before they are released.
+        // SAFETY: WASAPI calls on COM interfaces this function owns; the mix format is read before it is freed, and capture buffers are read before they are released.
         unsafe {
             let devices: IMMDeviceEnumerator =
                 CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
@@ -1123,8 +1044,6 @@ mod loopback {
                 if let Err(error) = step {
                     break Err(error);
                 }
-                // Loopback delivers nothing while nothing plays; fill the gap with silence
-                // so the audio stays in time with the video.
                 let due = (started.elapsed().as_secs_f64() * f64::from(rate)) as u64;
                 let slack = u64::from(rate / 10);
                 if !got && due > written + slack {
@@ -1141,7 +1060,6 @@ mod loopback {
         }
     }
 
-    /// A WAV file in the device's own format; sizes are filled in by [`Wav::finish`].
     struct Wav {
         file: BufWriter<File>,
         block: usize,

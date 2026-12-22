@@ -1,6 +1,3 @@
-//! Minecraft Creator Tools (`mct`, npm `@minecraft/creator-tools`): pack validation, project
-//! information and version fixes, run as a subprocess.
-
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env,
@@ -17,28 +14,19 @@ use super::{Ran, Scratch, copy_dir, json_files, node_version, run, which};
 use crate::error::{Error, Result, bail};
 
 pub const PACKAGE: &str = "@minecraft/creator-tools";
-/// The release `npx` runs when no `mct` is installed.
 pub const PINNED: &str = "0.21.0";
-/// Path to an `mct` executable to use instead of the one on PATH.
 pub const SETTING: &str = "BEDROCK_MCP_MCT";
-/// Creator Tools declares no engine, but its CLI is tested on Node.js 22 and newer.
 const NODE_MAJOR: u32 = 22;
-/// The first `npx` run downloads about 180 MB.
 const TIMEOUT: Duration = Duration::from_secs(300);
 
-/// How `mct` is started.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Launcher {
-    /// The executable named by [`SETTING`].
     Configured(PathBuf),
-    /// `mct` on PATH.
     Installed(PathBuf),
-    /// `npx -y @minecraft/creator-tools@PINNED`.
     Npx(PathBuf),
 }
 
 impl Launcher {
-    /// [`SETTING`], else `mct` on PATH, else `npx`; the last two need Node.js 22 or newer.
     pub fn locate() -> Result<Self> {
         if let Some(path) = env::var_os(SETTING).filter(|value| !value.is_empty()) {
             return Ok(Self::Configured(path.into()));
@@ -54,7 +42,6 @@ impl Launcher {
         Ok(launcher)
     }
 
-    /// The program and arguments that run `mct args`.
     pub fn command(&self, args: Vec<OsString>) -> (PathBuf, Vec<OsString>) {
         match self {
             Self::Configured(mct) | Self::Installed(mct) => (mct.clone(), args),
@@ -69,7 +56,6 @@ impl Launcher {
         }
     }
 
-    /// The Creator Tools release this launcher runs, asked once per executable.
     pub fn version(&self) -> Option<String> {
         static SEEN: LazyLock<Mutex<HashMap<PathBuf, String>>> = LazyLock::new(Mutex::default);
         let mct = match self {
@@ -101,7 +87,6 @@ impl Launcher {
     }
 }
 
-/// Fail unless `node` on PATH is Node.js 22 or newer.
 fn check_node() -> Result<()> {
     let node = which("node").ok_or_else(|| {
         Error::msg(format!(
@@ -121,16 +106,12 @@ fn node_gate(major: u32, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Which validators `pack_validate` runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Suite {
-    /// The common checks.
     #[default]
     Main,
-    /// Add-on packaging and structure checks.
     Addon,
-    /// Every validator.
     All,
 }
 
@@ -165,9 +146,7 @@ pub struct Info {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fix {
-    /// `header.min_engine_version` in manifests.
     MinEngineVersion,
-    /// `format_version` in definition files.
     FormatVersions,
 }
 
@@ -193,7 +172,6 @@ fn yes() -> bool {
     true
 }
 
-/// `-i folder` for a pack folder, `--if file` for a .mcpack/.mcaddon/.mcworld/.zip.
 fn input_args(path: &Path, is_file: bool) -> Vec<OsString> {
     let flag = if is_file { "--if" } else { "-i" };
     vec![flag.into(), path.into()]
@@ -231,7 +209,6 @@ pub fn fix_args(path: &Path, fix: Fix) -> Vec<OsString> {
     args
 }
 
-/// The pack path as a checked absolute path, and whether it is a file.
 fn pack_path(path: &Path) -> Result<(PathBuf, bool)> {
     let absolute = std::path::absolute(path)?;
     if absolute.is_dir() {
@@ -243,7 +220,6 @@ fn pack_path(path: &Path) -> Result<(PathBuf, bool)> {
     }
 }
 
-/// The JSON document in `stdout`: all of it, else from the first line that opens an object.
 fn json_document(stdout: &str) -> Option<Value> {
     serde_json::from_str(stdout.trim()).ok().or_else(|| {
         let start = stdout
@@ -269,8 +245,6 @@ fn severity(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// The problems in one MCT project report. A failed check (`testFail`) only summarises the
-/// errors its rule already listed, so it is kept only for rules that listed none.
 fn project_findings(project: &Value) -> Vec<Value> {
     let items = project["items"]
         .as_array()
@@ -313,9 +287,6 @@ fn project_findings(project: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// A `mct validate --json` run as the `pack_validate` result fields (without source and
-/// version). Exit codes: 0 passed, 2 warnings, 3 errors, 4 failed checks, 5 internal error;
-/// each still prints a report. Exit 1 means MCT could not start.
 pub fn parse_validation(ran: &Ran) -> Result<Map<String, Value>> {
     let Some(code) = ran.code else {
         bail!(
@@ -385,7 +356,6 @@ fn excerpt(text: &str) -> String {
     }
 }
 
-/// A finished non-validate command: its JSON output, or an error explaining the failure.
 fn parse_command(command: &str, ran: &Ran) -> Result<Value> {
     match (ran.code, json_document(&ran.stdout)) {
         (Some(0), Some(document)) => Ok(document),
@@ -406,7 +376,6 @@ fn parse_command(command: &str, ran: &Ran) -> Result<Value> {
 pub fn validate(request: &Validate) -> Result<Value> {
     let (path, is_file) = pack_path(&request.path)?;
     let launcher = Launcher::locate()?;
-    // A fresh output folder each run: MCT reuses reports it finds in the output folder.
     let scratch = Scratch::new("mct-validate")?;
     let output = scratch.path().join("out");
     let request = Validate {
@@ -439,7 +408,6 @@ pub fn info(request: &Info) -> Result<Value> {
     Ok(result)
 }
 
-/// The fields a version fix changes: `format_version` and `header.min_engine_version`.
 fn version_fields(bytes: &[u8]) -> [(&'static str, Value); 2] {
     let document: Value = serde_json::from_slice(bytes).unwrap_or_default();
     [
@@ -451,7 +419,6 @@ fn version_fields(bytes: &[u8]) -> [(&'static str, Value); 2] {
     ]
 }
 
-/// The files that differ between two snapshots, with the version fields that changed.
 pub fn changed_files(
     before: &BTreeMap<String, Vec<u8>>,
     after: &BTreeMap<String, Vec<u8>>,
@@ -484,7 +451,6 @@ pub fn fix_versions(request: &FixVersions) -> Result<Value> {
     }
     let launcher = Launcher::locate()?;
     let scratch = Scratch::new("mct-fix")?;
-    // A dry run fixes a copy: MCT's own --dry-run reports nothing about what would change.
     let target = if request.dry_run {
         let copy = scratch.path().join("pack");
         copy_dir(&path, &copy)?;
@@ -537,8 +503,6 @@ mod tests {
         }
     }
 
-    /// Trimmed from a real `mct validate main --json` run (0.21.0) on a pack with a bad
-    /// entity file and no pack icon; MCT exited 4.
     const REPORT: &str = r#"{"schemaVersion":"1.0.0","command":"validate","projects":[{"name":"broken","path":"/","items":[
         {"type":"unknown","message":"No applicable items found for test Base Game Version (BASEGAMEVER)","generatorId":"BASEGAMEVER"},
         {"type":"testPass","message":"Beta Features completed successfully","generatorId":"CBFG"},
@@ -589,7 +553,6 @@ mod tests {
                 .unwrap()
                 .contains("internal error")
         );
-        // Log lines before the report do not hide it.
         let noisy = format!("Validating...\n{report}");
         assert_eq!(
             parse_validation(&ran(Some(3), &noisy, "")).unwrap()["exit_code"],

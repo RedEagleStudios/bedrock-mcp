@@ -1,6 +1,3 @@
-//! Real-capture fixtures (not in the repository) and their scoring, shared by the fixture
-//! test and the `fixtures` example.
-
 #![allow(dead_code)]
 
 use std::{
@@ -11,7 +8,6 @@ use std::{
 
 use ocr::{Fonts, Image, Line, Options};
 
-/// `$OCR_FIXTURES`, else `~/.cache/bedrock-mcp/ocr-fixtures`.
 pub fn fixture_dir() -> PathBuf {
     env::var_os("OCR_FIXTURES")
         .filter(|v| !v.is_empty())
@@ -23,8 +19,6 @@ fn home() -> PathBuf {
     PathBuf::from(env::var_os("HOME").unwrap_or_else(|| "/".into()))
 }
 
-/// The game directory of the mcbe-gdk-linux installation: `$MCBE_GDK_ROOT` (else
-/// `${XDG_DATA_HOME:-~/.local/share}/mcbe-gdk-linux`), then its `game-dir` pointer or `game`.
 pub fn game_dir() -> PathBuf {
     let var = |name: &str| env::var_os(name).filter(|v| !v.is_empty());
     let root = var("MCBE_GDK_ROOT").map(PathBuf::from).unwrap_or_else(|| {
@@ -46,8 +40,6 @@ pub struct Fixture {
     pub expected: Vec<String>,
 }
 
-/// Strings listed under `_occluded` in `expected.json`: shown only partly in the captures,
-/// overdrawn by the debug overlay or a desktop notification. Empty without the manifest.
 pub fn occluded() -> Vec<String> {
     std::fs::read_to_string(fixture_dir().join("expected.json"))
         .ok()
@@ -57,7 +49,6 @@ pub fn occluded() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The game fonts and every fixture listed in `expected.json`, or why they are missing.
 pub fn load() -> Result<(Fonts, Vec<Fixture>), String> {
     let game = game_dir();
     let fonts = Fonts::load(&game).map_err(|e| format!("missing game fonts: {e}"))?;
@@ -91,11 +82,9 @@ pub fn load() -> Result<(Fonts, Vec<Fixture>), String> {
     Ok((fonts, fixtures))
 }
 
-/// Edit distance from `needle` to its best-matching substring of `hay`.
 pub fn substring_distance(needle: &str, hay: &str) -> usize {
     let needle: Vec<char> = needle.chars().collect();
     let hay: Vec<char> = hay.chars().collect();
-    // Row j: distance of needle[..j] ending at each hay position; free start in hay.
     let mut prev = vec![0usize; hay.len() + 1];
     for j in 1..=needle.len() {
         let mut row = vec![j; hay.len() + 1];
@@ -125,8 +114,6 @@ impl Score {
     }
 }
 
-/// Recognize a fixture and score it: which expected strings appear exactly in one line,
-/// and the character error rate of each expected string against its closest line.
 pub fn score(fixture: &Fixture, fonts: &Fonts, options: &Options) -> Score {
     let started = Instant::now();
     let lines = ocr::recognize(&fixture.image, fonts, options);

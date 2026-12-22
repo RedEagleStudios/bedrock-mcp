@@ -1,5 +1,3 @@
-//! Time source for polling loops, so tests can run them without sleeping.
-
 use std::time::{Duration, Instant, SystemTime};
 
 pub trait Clock: Send + Sync {
@@ -24,7 +22,6 @@ impl Clock for SystemClock {
     }
 }
 
-/// Poll `ready` every `interval` until it returns `Some` or `timeout` passes.
 pub fn poll<T>(
     clock: &dyn Clock,
     timeout: Duration,
@@ -52,7 +49,6 @@ pub mod fake {
         time::{Duration, Instant, SystemTime},
     };
 
-    /// A clock whose `sleep` only advances its own time.
     pub struct FakeClock {
         start: Instant,
         elapsed: Mutex<Duration>,

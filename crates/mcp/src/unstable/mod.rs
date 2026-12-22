@@ -1,9 +1,3 @@
-//! The optional unstable layer: `bedrock_unstable.dll`, which reaches game internals through
-//! vtables it finds by RTTI or, without RTTI, by string anchors. It loads on any build once the
-//! stable agent is attached; each capability checks itself on that build and reports its own
-//! state. Every failure is remembered per game process and turns into a note: callers fall back
-//! to the stable behaviour.
-
 mod client;
 pub mod live;
 
@@ -24,23 +18,16 @@ use crate::{
 };
 pub use client::Link;
 
-/// `BEDROCK_MCP_UNSTABLE=0` keeps the layer from loading.
 pub const SETTING: &str = "BEDROCK_MCP_UNSTABLE";
 
-/// The DLL may need a moment after injection before it listens.
 const ENDPOINT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// What loading needs from the machine; tests replace it.
 pub trait Host {
     fn game_pid(&self) -> Option<u32>;
-    /// `BEDROCK_MCP_UNSTABLE`.
     fn setting(&self) -> Option<String>;
-    /// Connect to a running unstable endpoint, or inject the DLL and connect.
     fn attach(&self, pid: u32) -> Result<Box<dyn Link>>;
 }
 
-/// The real machine: the running game's installation and the injector. It follows the game
-/// that runs, which game_launch may have found after this host was made.
 pub struct InstallHost {
     pub install: Install,
     pub clock: Arc<dyn Clock>,
@@ -75,22 +62,15 @@ impl Host for InstallHost {
 }
 
 enum Load {
-    /// Not tried for this process yet.
     Idle,
-    Loaded {
-        link: Box<dyn Link>,
-        status: Status,
-    },
-    /// Failed for this process; retried after the game restarts.
+    Loaded { link: Box<dyn Link>, status: Status },
     Failed(String),
 }
 
-/// The unstable layer's state for the current game process.
 pub struct Unstable {
     host: Box<dyn Host>,
     pid: Option<u32>,
     load: Load,
-    /// Why the last [`Unstable::ensure`] did not load it.
     note: Option<String>,
 }
 
@@ -108,17 +88,13 @@ impl Unstable {
         self.host.setting().as_deref().map(str::trim) == Some("0")
     }
 
-    /// Load the layer if it is not disabled and the stable agent is attached; true when it
-    /// is loaded. Never fails: the reason lands in [`Unstable::note`].
     pub fn ensure(&mut self, agent_attached: bool) -> bool {
-        // Disabled costs nothing: no process scan.
         if self.disabled() {
             self.note = Some(format!("unstable layer not loaded: {SETTING}=0"));
             return false;
         }
         let pid = self.host.game_pid();
         if pid != self.pid {
-            // A different (or no) game process: forget everything about the old one.
             self.pid = pid;
             self.load = Load::Idle;
         }
@@ -160,7 +136,6 @@ impl Unstable {
         self.note.as_deref()
     }
 
-    /// Send a request; a broken connection marks the layer failed for this process.
     fn request(&mut self, request: &Request) -> Result<Reply> {
         let Load::Loaded { link, .. } = &mut self.load else {
             return Err(Error::msg("the unstable layer is not loaded"));
@@ -177,9 +152,6 @@ impl Unstable {
         }
     }
 
-    /// Whether capability `name` is Active, refreshing the status while it is not: a
-    /// pending capability may have confirmed, a failed one recovered. Otherwise the note
-    /// names its state and the DLL's reason.
     pub fn active(&mut self, name: &str) -> bool {
         fn find<'a>(load: &'a Load, name: &str) -> Option<&'a Capability> {
             match load {
@@ -216,10 +188,6 @@ impl Unstable {
         false
     }
 
-    /// Whether a request to capability `name` may run: it is active, or pending. A pending
-    /// capability that confirms itself on its first request (ui_tree, oreui) would otherwise
-    /// wait forever; the DLL checks the layout on that request and answers with an error
-    /// rather than a guess.
     pub fn requestable(&mut self, name: &str) -> bool {
         if self.active(name) {
             return true;
@@ -252,7 +220,6 @@ impl Unstable {
         }
     }
 
-    /// The control trees of the screens on top of the scene stacks (or of `stack` only).
     pub fn ui_tree(
         &mut self,
         stack: Option<u64>,
@@ -277,7 +244,6 @@ impl Unstable {
         }
     }
 
-    /// Toasts and HUD text, with at most `chat_limit` chat lines.
     pub fn hud(&mut self, chat_limit: Option<u32>) -> Result<HudState> {
         match self.request(&Request::Hud { chat_limit })? {
             Reply::Hud(hud) => Ok(hud),
@@ -285,7 +251,6 @@ impl Unstable {
         }
     }
 
-    /// The pages of the live Ore UI views (whose URL contains `url`, when given).
     pub fn oreui(&mut self, url: Option<String>) -> Result<Vec<OreUiView>> {
         match self.request(&Request::OreUi { url })? {
             Reply::OreUi { views } => Ok(views),
@@ -293,7 +258,6 @@ impl Unstable {
         }
     }
 
-    /// Capability names and states of the loaded layer.
     pub fn capabilities(&self) -> Option<Value> {
         let Load::Loaded { status, .. } = &self.load else {
             return None;
@@ -308,7 +272,6 @@ impl Unstable {
         )
     }
 
-    /// The `unstable_status` report; refreshes the DLL's status when loaded.
     pub fn report(&mut self) -> Value {
         if matches!(self.load, Load::Loaded { .. })
             && let Ok(Reply::Status(fresh)) = self.request(&Request::Status)
@@ -334,7 +297,6 @@ impl Unstable {
         })
     }
 
-    /// Entities on the game's local server, read on its thread at the next tick.
     pub fn world_entities(&mut self, request: Request) -> Result<EntitySnapshot> {
         match self.request(&request)? {
             Reply::WorldEntities(snapshot) => Ok(snapshot),
@@ -342,8 +304,6 @@ impl Unstable {
         }
     }
 
-    /// One player on the game's local server (the named one, else the only one), read on its
-    /// thread at the next tick.
     pub fn world_player(&mut self, name: Option<String>) -> Result<NativePlayer> {
         match self.request(&Request::WorldPlayer { name })? {
             Reply::WorldPlayer(player) => Ok(player),
@@ -351,7 +311,6 @@ impl Unstable {
         }
     }
 
-    /// Dynamic properties of the world or an entity on the game's local server.
     pub fn dynamic_properties(
         &mut self,
         target: PropertyTarget,
@@ -365,8 +324,6 @@ impl Unstable {
         }
     }
 
-    /// The local player's animation components (`actor` is its unique id when known), read
-    /// when next evaluated.
     pub fn player_render(
         &mut self,
         wait_ms: Option<u32>,
@@ -380,7 +337,6 @@ impl Unstable {
         }
     }
 
-    /// The frame and update timing samples the DLL keeps.
     pub fn perf(&mut self) -> Result<Perf> {
         match self.request(&Request::Perf)? {
             Reply::Perf(perf) => Ok(perf),

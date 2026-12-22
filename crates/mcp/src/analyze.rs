@@ -1,11 +1,3 @@
-//! Finding sudden jumps in a recording: one-frame pops, teleports and snaps in animations.
-//!
-//! The video is decoded small and grey, cropped to a region, and each frame is compared with
-//! the next. A transition whose change is far above the typical change of the surrounding
-//! frames is flagged; neighbouring flags form one event. Every sudden change is flagged, not
-//! only bugs: an attack swing is sudden too. The events are ranked and each is drawn as a sheet
-//! of full-resolution frames around it, so a person can judge which one is wrong.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -20,20 +12,14 @@ use crate::{
     rpc::Content,
 };
 
-/// Width the frames are compared at; small enough to ignore texture noise.
 const ANALYSIS_WIDTH: u32 = 256;
-/// Frames on each side whose median change counts as typical.
 const WINDOW: usize = 15;
-/// A flagged change is at least this many grey levels on average.
 const MIN_CHANGE: f32 = 6.0;
-/// The typical change is never taken below this, so a still scene is not over-sensitive.
 const TYPICAL_FLOOR: f32 = 0.5;
 const DEFAULT_THRESHOLD: f32 = 4.0;
-/// Flags this close together are one event.
 const EVENT_GAP: usize = 2;
 const DEFAULT_EVENTS: usize = 8;
 const DEFAULT_INLINE: usize = 3;
-/// Frames shown before and after an event's flagged transitions.
 const CONTEXT: usize = 2;
 const SHEET_COLUMNS: usize = 4;
 const SHEET_MAX_FRAMES: usize = 12;
@@ -59,8 +45,6 @@ pub struct AnalyzeArgs {
     inline: Option<usize>,
 }
 
-/// The default region: where a first-person held item is drawn, right of centre and above the
-/// hotbar.
 fn held_item(width: u32, height: u32) -> Rect {
     let top = height * 35 / 100;
     Rect {
@@ -71,12 +55,10 @@ fn held_item(width: u32, height: u32) -> Rect {
     }
 }
 
-/// A run of flagged transitions. Transition `i` goes from frame `i` to frame `i + 1`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub first: usize,
     pub last: usize,
-    /// The transition with the largest change.
     pub peak: usize,
     pub change: f32,
     pub typical: f32,
@@ -88,7 +70,6 @@ fn median(values: &[f32]) -> f32 {
     sorted[sorted.len() / 2]
 }
 
-/// The typical change around each transition: the median of its neighbourhood.
 pub fn typical_changes(changes: &[f32]) -> Vec<f32> {
     (0..changes.len())
         .map(|i| {
@@ -99,8 +80,6 @@ pub fn typical_changes(changes: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// Group transitions whose change exceeds `threshold` times the typical change into events,
-/// largest change first.
 pub fn find_events(changes: &[f32], threshold: f32) -> Vec<Event> {
     let typical = typical_changes(changes);
     let mut events: Vec<Event> = Vec::new();
@@ -130,13 +109,11 @@ pub fn find_events(changes: &[f32], threshold: f32) -> Vec<Event> {
     events
 }
 
-/// Frames to draw for `event` in a video of `frames` frames: a whole number of sheet rows.
 pub fn sheet_frames(event: &Event, frames: usize) -> (usize, usize) {
     let mut start = event.first.saturating_sub(CONTEXT);
     let mut end = (event.last + 1 + CONTEXT).min(frames - 1);
     let mut count = (end - start + 1).min(SHEET_MAX_FRAMES);
     if count < end - start + 1 {
-        // A long event: centre the sheet on its peak.
         start = (event.peak + 1).saturating_sub(count / 2);
         end = (start + count - 1).min(frames - 1);
     }
@@ -195,7 +172,6 @@ fn probe(path: &Path) -> Result<VideoInfo> {
     }
 }
 
-/// Decode `region` of every frame as small grey images; returns the frames and their size.
 fn decode(path: &Path, region: Rect) -> Result<(Vec<u8>, usize)> {
     let width = ANALYSIS_WIDTH.min(region.width);
     let height =
@@ -229,7 +205,6 @@ fn decode(path: &Path, region: Rect) -> Result<(Vec<u8>, usize)> {
     Ok((output.stdout, (width * height) as usize))
 }
 
-/// Mean absolute difference between each frame and the next, in grey levels.
 pub fn changes(pixels: &[u8], frame_bytes: usize) -> Vec<f32> {
     let frames: Vec<&[u8]> = pixels.chunks_exact(frame_bytes).collect();
     frames
@@ -245,7 +220,6 @@ pub fn changes(pixels: &[u8], frame_bytes: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Draw frames `start..=end` of `region` with their numbers into a PNG sheet at `out`.
 fn draw_sheet(video: &Path, region: Rect, (start, end): (usize, usize), out: &Path) -> Result<()> {
     let rows = (end - start + 1).div_ceil(SHEET_COLUMNS);
     let filter = format!(
@@ -271,9 +245,7 @@ fn draw_sheet(video: &Path, region: Rect, (start, end): (usize, usize), out: &Pa
     Ok(())
 }
 
-/// A bar per transition: flagged ones red, the rest blue, with the flag line in grey.
 pub fn graph(changes: &[f32], threshold: f32, events: &[Event]) -> Result<Vec<u8>> {
-    // Up to three columns a transition, so short clips stay readable.
     let width = (changes.len() * 3).clamp(1, 1600) as u32;
     let height = GRAPH_HEIGHT;
     let typical = typical_changes(changes);
@@ -315,7 +287,6 @@ fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-/// Analyse the recording at `args.path`.
 pub fn run(args: AnalyzeArgs) -> Result<Vec<Content>> {
     let info = probe(&args.path)?;
     let region = args
@@ -405,7 +376,6 @@ fn region_json(region: Rect) -> Value {
 mod tests {
     use super::*;
 
-    /// Quiet motion with small noise.
     fn quiet(frames: usize) -> Vec<f32> {
         (0..frames).map(|i| 1.0 + (i % 3) as f32 * 0.3).collect()
     }
@@ -463,7 +433,6 @@ mod tests {
             change: 1.0,
             typical: 1.0,
         };
-        // Transition 113 -> 114: frames 111..=116, padded to two rows.
         assert_eq!(sheet_frames(&event(113, 113, 113), 300), (111, 118));
         assert_eq!(sheet_frames(&event(0, 0, 0), 300), (0, 3));
         assert_eq!(sheet_frames(&event(298, 298, 298), 300), (296, 299));

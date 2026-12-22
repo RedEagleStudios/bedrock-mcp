@@ -1,7 +1,3 @@
-//! In-world queries and actions over the WebSocket: a player's position and rotation,
-//! nearby actors, time, chunk loading, and turning a player. Commands run as the player who
-//! ran /connect, so the world must allow cheats.
-
 pub mod vanilla;
 
 use std::{
@@ -21,11 +17,8 @@ use crate::{
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 pub const NEARBY_RADIUS: u32 = 32;
 pub const NEARBY_LIMIT: usize = 16;
-/// Pitch is read by bisecting `testfor <selector>[rxm=..,rx=..]` to this precision.
 pub const PITCH_PRECISION: f64 = 0.25;
-/// Entity lists kept for paging without the bridge; older cursors expire.
 const KEPT_ENTITY_LISTS: usize = 8;
-/// Game modes as the Script API names them, with their `m=` selector values.
 const GAME_MODES: [(&str, &str); 4] = [
     ("Survival", "survival"),
     ("Creative", "creative"),
@@ -33,7 +26,6 @@ const GAME_MODES: [(&str, &str); 4] = [
     ("Spectator", "spectator"),
 ];
 
-/// A command argument: at most four decimals, no trailing zeros.
 pub fn number(value: f64) -> String {
     let text = format!("{value:.4}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
@@ -44,7 +36,6 @@ pub fn number(value: f64) -> String {
     }
 }
 
-/// Find the pitch in [-90, 90] by bisection; `within(lo, hi)` says whether lo <= pitch <= hi.
 pub fn bisect_pitch(mut within: impl FnMut(f64, f64) -> Result<bool>) -> Result<f64> {
     let (mut low, mut high) = (-90.0_f64, 90.0_f64);
     while high - low > PITCH_PRECISION {
@@ -58,13 +49,10 @@ pub fn bisect_pitch(mut within: impl FnMut(f64, f64) -> Result<bool>) -> Result<
     Ok(((low + high) / 2.0 * 100.0).round() / 100.0)
 }
 
-/// Wrap a yaw difference into [-180, 180).
 pub fn shortest_turn(from: f64, to: f64) -> f64 {
     (to - from + 180.0).rem_euclid(360.0) - 180.0
 }
 
-/// The yaw and pitch that look from `from` at `to`, in Bedrock degrees: yaw 0 faces +Z and
-/// 90 faces -X; positive pitch looks down.
 pub fn facing(from: [f64; 3], to: [f64; 3]) -> (f64, f64) {
     let [dx, dy, dz] = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
     let yaw = (-dx).atan2(dz).to_degrees();
@@ -72,7 +60,6 @@ pub fn facing(from: [f64; 3], to: [f64; 3]) -> (f64, f64) {
     (yaw, pitch)
 }
 
-/// The unit view direction of a Bedrock yaw and pitch.
 pub fn direction(yaw: f64, pitch: f64) -> [f64; 3] {
     let (yaw, pitch) = (yaw.to_radians(), pitch.to_radians());
     [
@@ -82,9 +69,6 @@ pub fn direction(yaw: f64, pitch: f64) -> [f64; 3] {
     ]
 }
 
-/// `tp` commands for each step of a turn. Relative turns split the delta; absolute turns
-/// interpolate from `start` along the shortest way. Another player is turned through
-/// `execute as .. at @s`, so `~` stays relative to them.
 pub fn look_steps(
     actor: &Actor,
     yaw: f64,
@@ -114,7 +98,6 @@ pub fn look_steps(
         .collect()
 }
 
-/// The Script API name of a `querytarget` dimension number.
 pub fn dimension_id(dimension: &Value) -> Value {
     match dimension.as_i64() {
         Some(0) => "minecraft:overworld".into(),
@@ -124,11 +107,9 @@ pub fn dimension_id(dimension: &Value) -> Value {
     }
 }
 
-/// One `querytarget` result. `position` is the eye position for players.
 #[derive(Clone, Debug)]
 pub struct Target {
     pub id: Value,
-    /// The id as the Script API spells it (`Entity.id`).
     pub unique_id: String,
     pub dimension: Value,
     pub position: [f64; 3],
@@ -172,7 +153,6 @@ fn rounded(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-/// Entity lists answered by commands, kept so cursors page one fixed list.
 #[derive(Default)]
 struct EntityLists {
     last: u64,
@@ -182,7 +162,6 @@ struct EntityLists {
 #[derive(Clone)]
 pub struct World {
     ws: Arc<GameSocket>,
-    /// Whether the bridge answered, for the connection with this number.
     bridge: Arc<Mutex<Option<(u64, bool)>>>,
     entity_lists: Arc<Mutex<EntityLists>>,
 }
@@ -213,8 +192,6 @@ impl World {
             .unwrap_or_else(|poison| poison.into_inner()) = Some((connection, present));
     }
 
-    /// Drop the cached answer: the WebSocket outlives a world change, so another world on
-    /// the same connection may have the pack or not.
     pub fn forget_bridge(&self) {
         *self
             .bridge
@@ -222,7 +199,6 @@ impl World {
             .unwrap_or_else(|poison| poison.into_inner()) = None;
     }
 
-    /// Keep an entity list for paging; returns its number.
     pub fn keep_entity_list(&self, entities: Vec<Value>) -> u64 {
         let mut lists = self
             .entity_lists
@@ -237,7 +213,6 @@ impl World {
         number
     }
 
-    /// A kept entity list, unless it expired.
     pub fn entity_list(&self, number: u64) -> Option<Arc<Vec<Value>>> {
         let lists = self
             .entity_lists
@@ -258,7 +233,6 @@ impl World {
         &self.ws
     }
 
-    /// Run a command and return the response body, whatever its status.
     pub fn raw(&self, command: &str) -> Result<Value> {
         if !self.ws.connected() {
             bail!("Minecraft's WebSocket is not connected; join a world first.");
@@ -266,7 +240,6 @@ impl World {
         self.ws.command(command, COMMAND_TIMEOUT)
     }
 
-    /// Run a command; a nonzero status is an error carrying the game's message.
     pub fn command(&self, command: &str) -> Result<Value> {
         let body = self.raw(command)?;
         if body["statusCode"].as_i64().unwrap_or(0) != 0 {
@@ -279,12 +252,10 @@ impl World {
         Ok(body)
     }
 
-    /// Whether a test command (testfor, testforblock) succeeds.
     pub fn test(&self, command: &str) -> Result<bool> {
         Ok(self.raw(command)?["statusCode"].as_i64().unwrap_or(0) == 0)
     }
 
-    /// `querytarget` results; empty when nothing matched.
     pub fn targets(&self, selector: &str) -> Result<Vec<Target>> {
         let body = self.raw(&format!("querytarget {selector}"))?;
         if body["statusCode"].as_i64().unwrap_or(0) != 0 {
@@ -297,7 +268,6 @@ impl World {
         parse_targets(body["details"].as_str().unwrap_or("[]"))
     }
 
-    /// The actor's `querytarget` result.
     pub fn actor_target(&self, actor: &Actor) -> Result<Target> {
         self.targets(&actor.selector())?
             .into_iter()
@@ -310,7 +280,6 @@ impl World {
             })
     }
 
-    /// The actor's pitch by bisecting `testfor` rotation ranges.
     pub fn pitch_of(&self, actor: &Actor) -> Result<f64> {
         let selector = actor.selector();
         let open = match selector.strip_suffix(']') {
@@ -326,7 +295,6 @@ impl World {
         })
     }
 
-    /// The actor's game mode by testing `m=` for each, as the Script API names it.
     pub fn game_mode_of(&self, actor: &Actor) -> Result<Option<&'static str>> {
         let selector = actor.selector();
         let open = match selector.strip_suffix(']') {
@@ -341,8 +309,6 @@ impl World {
         Ok(None)
     }
 
-    /// Entities within `radius` of `centre` (excluding it) from querytarget, nearest first, with
-    /// display names from `testfor` (which lists the same matches in the same order).
     pub fn entities_around(
         &self,
         centre: &Target,
@@ -380,8 +346,6 @@ impl World {
         Ok(found.into_iter().map(|(_, entity)| entity).collect())
     }
 
-    /// Position, rotation, dimension, time and nearby actors: the bridge's `re_mcp:state`,
-    /// `re_mcp:world` and `re_mcp:entities` when it is active, else querytarget and bisection.
     pub fn snapshot(&self) -> Result<Value> {
         if self.bridge(true)? {
             return self.bridge_snapshot();
@@ -405,7 +369,6 @@ impl World {
         }))
     }
 
-    /// Turn the player who ran /connect; see [`World::look_as`].
     pub fn look(
         &self,
         yaw: f64,
@@ -417,8 +380,6 @@ impl World {
         self.look_as(&Actor::Me, yaw, pitch, relative, frames, wait_frame)
     }
 
-    /// Turn a player: exactly with the bridge's `re_mcp:look` when it is active, else with
-    /// /tp (cheats); snapping or over `frames` steps with `wait_frame` between them.
     pub fn look_as(
         &self,
         actor: &Actor,
@@ -447,7 +408,6 @@ impl World {
         Ok(())
     }
 
-    /// Whether every chunk column within `radius` chunks of the player is loaded.
     pub fn chunks_loaded(&self, radius: u32) -> Result<bool> {
         let me = self.actor_target(&Actor::Me)?;
         let [x, y, z] = me.position.map(|value| value.floor() as i64);
@@ -470,7 +430,6 @@ impl World {
         Ok(true)
     }
 
-    /// Whether an entity of type `matches` is within `radius` blocks.
     pub fn entity_near(&self, matches: &str, radius: f64) -> Result<bool> {
         self.test(&format!("testfor @e[type={matches},r={}]", number(radius)))
     }

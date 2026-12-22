@@ -1,5 +1,3 @@
-//! The `media` toolset: screenshots, recordings and scripted cameras.
-
 use serde_json::json;
 
 use super::{

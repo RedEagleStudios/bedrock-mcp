@@ -1,8 +1,3 @@
-//! Where the pathfinder's block cells come from, best first: the Bridge pack's
-//! `re_mcp:blocks`, which classifies a whole box in one command, else one `testforblock` per
-//! cell (single player with cheats), sent many at a time. Without either, walking goes
-//! straight at the goal.
-
 use std::thread;
 
 use serde_json::Value;
@@ -15,15 +10,10 @@ use crate::{
     ws::MAX_IN_FLIGHT,
 };
 
-/// The Bridge pack's box: 2048 cells, one command.
 const BRIDGE_CHUNK: [i64; 3] = [16, 8, 16];
-/// The test commands' box: 64 cells, sent at once.
 const COMMAND_CHUNK: [i64; 3] = [4, 4, 4];
-/// How many test commands go out at the same time: as many as the socket lets out, since a
-/// box costs about one round trip per batch.
 const COMMAND_WORKERS: usize = MAX_IN_FLIGHT;
 
-/// Cells from the Bridge pack's `re_mcp:blocks`.
 pub struct BridgeBlocks {
     pub world: World,
 }
@@ -45,14 +35,10 @@ impl Blocks for BridgeBlocks {
     }
 }
 
-/// Cells from `testforblock <cell> air`: air passes, and a failed test names the block. A
-/// cell whose reply names no block (unloaded, outside the world) is unknown.
 pub struct CommandBlocks {
     pub world: World,
 }
 
-/// What one `testforblock` reply says about its cell; `None` when it names no block and the
-/// cell is not outside the loaded world either, such as a refused command.
 fn classify_reply(body: &Value) -> Option<Cell> {
     if body["statusCode"].as_i64().unwrap_or(0) == 0 {
         return Some(Cell::Open);
@@ -65,9 +51,6 @@ fn classify_reply(body: &Value) -> Option<Cell> {
     (lower.contains("outside") || lower.contains("unloaded")).then_some(Cell::Unknown)
 }
 
-/// A block's display name as a cell. Names of blocks without collision (plants, torches,
-/// rails, carpets) are open; fences and walls are tall; any other block is solid, so an
-/// unknown name keeps the path away rather than through it.
 pub fn classify_name(name: &str) -> Cell {
     let name = name.to_ascii_lowercase();
     if name.contains("lava") {
@@ -83,7 +66,6 @@ pub fn classify_name(name: &str) -> Cell {
     if SOLID_LOOKALIKES.iter().any(|solid| name.contains(solid)) {
         return Cell::Solid;
     }
-    // Air passes the test itself, so it never gets here; "air" would also match "stairs".
     const OPEN: [&str; 23] = [
         "grass",
         "fern",

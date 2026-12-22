@@ -396,6 +396,9 @@ The agent folder holds the DLLs' logs, `injector.log`, screenshots, recordings a
 
 ## Contributing
 
+Use the [verification map](.agents/skills/verify-bedrock-mcp/references/features/README.md)
+to plan a playtest. The Rust test suite checks that the map covers every tool exactly once.
+
 [AGENTS.md](AGENTS.md) is the contributor guide for people and coding agents. It covers the layout,
 the checks to run, how to write tools, the rules for the unstable layer, releases, and what must
 never go into the repository. Report security problems privately, as [SECURITY.md](SECURITY.md)

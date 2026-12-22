@@ -1,9 +1,3 @@
-//! Finding a class's vtable and replacing its slots.
-//!
-//! A class is found by its RTTI name first. A build without RTTI for the
-//! class falls back to the string anchors in `rtti::anchors`, which resolve
-//! once, before any capability replaces a slot.
-
 use std::{
     collections::HashMap,
     fmt,
@@ -17,7 +11,6 @@ use rtti::{
 };
 use windows_sys::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
 
-/// How a vtable was found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {
     Rtti,
@@ -35,25 +28,17 @@ impl fmt::Display for Found {
 
 pub struct Resolver<'a> {
     pub image: &'a Image<'a>,
-    /// Classes with RTTI; empty on a build without it.
     pub classes: &'a HashMap<String, Vec<Vtable>>,
-    /// What each rule in [`anchors::RULES`] found, when RTTI lacks one of
-    /// their classes.
     anchors: Option<Vec<Outcome>>,
 }
 
-/// A located vtable in memory.
 pub struct Table {
-    /// Address of slot 0.
     pub address: usize,
     pub slots: usize,
     pub found: Found,
 }
 
 impl<'a> Resolver<'a> {
-    /// Resolves the anchor rules now if RTTI lacks any of their classes:
-    /// they read the vtables as the build shipped them, so they must run
-    /// before a capability replaces a slot.
     pub fn new(image: &'a Image<'a>, classes: &'a HashMap<String, Vec<Vtable>>) -> Self {
         let lacking = anchors::RULES
             .iter()
@@ -80,14 +65,10 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// The vtable of class `name` for the subobject at `offset`, checked to
-    /// have exactly `slots` slots. The error says why it was rejected.
     pub fn table(&self, name: &str, offset: u32, slots: usize) -> Result<Table, String> {
         self.find(name, offset, Slots::Exact(slots))
     }
 
-    /// Like [`Resolver::table`], for a class that may gain virtuals between game
-    /// versions: the vtable must have at least `slots` slots.
     pub fn table_at_least(&self, name: &str, offset: u32, slots: usize) -> Result<Table, String> {
         self.find(name, offset, Slots::AtLeast(slots))
     }
@@ -143,10 +124,6 @@ impl<'a> Resolver<'a> {
         })
     }
 
-    /// Every primary vtable with `table`'s slot count whose `slot` holds the
-    /// same function as `table`'s. Wrapper templates such as
-    /// `SelfRegisteringContentLogEndPoint<T>` get their own vtables that
-    /// reuse `T`'s functions; live objects may use either.
     pub fn sharing(&self, table: &Table, slot: usize) -> Vec<Table> {
         let function = table.get(slot) as u64;
         let Some(rva) = self.image.rva_of(function) else {
@@ -181,7 +158,6 @@ impl<'a> Resolver<'a> {
     }
 }
 
-/// The RTTI vtable of `name` for the subobject at `offset`.
 fn rtti_table<'c>(
     classes: &'c HashMap<String, Vec<Vtable>>,
     name: &str,
@@ -194,15 +170,12 @@ fn rtti_table<'c>(
 }
 
 impl Table {
-    /// The function currently in `slot`.
     pub fn get(&self, slot: usize) -> usize {
         assert!(slot < self.slots);
         // SAFETY: the vtable is mapped read-only data inside the game image.
         unsafe { *(self.address as *const usize).add(slot) }
     }
 
-    /// Replace `slot` with `function`, storing the previous one in
-    /// `original` first so the hook can call through as soon as it runs.
     pub fn hook(&self, slot: usize, function: usize, original: &AtomicUsize) -> Result<(), String> {
         assert!(slot < self.slots);
         let entry = (self.address + slot * size_of::<usize>()) as *mut usize;

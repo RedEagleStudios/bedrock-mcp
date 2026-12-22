@@ -1,7 +1,4 @@
-//! Checked reads of game memory: every range is found committed and readable before it is
-//! read, so a pointer from a layout that moved yields None instead of a fault. Callers read
-//! only objects the game does not change during the read (on the thread that owns them, or
-//! arguments of the call being hooked).
+// https://github.com/microsoft/STL/tree/main/stl/inc
 
 use std::ffi::c_void;
 
@@ -11,8 +8,6 @@ use windows_sys::Win32::System::Memory::{
     PAGE_WRITECOPY, VirtualQuery,
 };
 
-/// Committed, readable address ranges seen during one read, so most checks skip
-/// `VirtualQuery`.
 #[derive(Default)]
 pub struct Memory {
     readable: Vec<(usize, usize)>,
@@ -66,21 +61,17 @@ impl Memory {
     }
 
     pub fn read<T: Copy>(&mut self, address: usize) -> Option<T> {
-        // SAFETY: the range was just found committed and readable, and the caller reads
-        // only objects the game does not change during the read.
+        // SAFETY: the range was just found committed and readable, and the caller reads only objects the game does not change during the read.
         self.readable(address, size_of::<T>())
             .then(|| unsafe { std::ptr::read_unaligned(address as *const T) })
     }
 
-    /// An 8-byte-aligned pointer to at least `length` readable bytes.
     pub fn object(&mut self, address: usize, length: usize) -> bool {
         address.is_multiple_of(8) && self.readable(address, length)
     }
 
-    /// An MSVC `std::string`, cut to `max` bytes.
     pub fn string(&mut self, address: usize, max: usize) -> Option<String> {
         let (buffer, size, capacity) = self.read::<([u8; 16], usize, usize)>(address)?;
-        // An MSVC string always has room for at least its 15-byte inline buffer.
         if capacity < size || !(15..=1 << 30).contains(&capacity) {
             return None;
         }
@@ -103,7 +94,6 @@ impl Memory {
         )
     }
 
-    /// An MSVC `std::vector` of `element`-byte items: (first, count).
     pub fn vector(&mut self, address: usize, element: usize, max: usize) -> Option<(usize, usize)> {
         let [first, last, end] = self.read::<[usize; 3]>(address)?;
         if first == 0 && last == 0 {

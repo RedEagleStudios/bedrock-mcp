@@ -1,12 +1,3 @@
-//! A human camera for walking and fighting: the view turns toward where the player goes in
-//! eased steps with a capped turn rate, sent as raw mouse motion, so the view never snaps and
-//! a walking player keeps its speed (a look command is a teleport, which stops a walk for a
-//! moment). Aiming that must be exact keeps using the exact look.
-//!
-//! How many mouse counts make a degree depends on the player's sensitivity, so the first turn
-//! sends a small fixed motion and measures the result; later cameras reuse the measure. When
-//! the view does not move, the camera falls back to exact looks and says so.
-
 use std::{
     collections::VecDeque,
     sync::Mutex,
@@ -23,8 +14,6 @@ use crate::{
     world::{World, number, shortest_turn},
 };
 
-/// How fast a camera turns: the share of the turn left that one step takes, and the largest
-/// turn per step in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pace {
     ease: f64,
@@ -32,44 +21,25 @@ pub struct Pace {
 }
 
 impl Pace {
-    /// Walking: about 85% of a turn is done after four steps, at most 15 degrees a step (300
-    /// degrees a second with a step each tick), and the motion slows as it lands.
     pub const WALK: Self = Self {
         ease: 0.4,
         cap: 15.0,
     };
 }
 
-/// How long a read may not show a mouse turn yet, until a fight measures it: the game turns on
-/// its next frame, sends the view to its server on a tick, and the read answers on a later
-/// one.
 const DEFAULT_READ_LAG: Duration = Duration::from_millis(150);
 const BRIDGE_READ_LAG: Duration = Duration::from_millis(50);
-/// Turns smaller than this are left alone, in degrees, so the view does not jitter.
 const DEAD_ZONE: f64 = 0.5;
-/// The motion the first turn sends to measure the sensitivity, in counts.
 const PROBE_COUNTS: f64 = 60.0;
-/// A probe that turned the view less than this, in degrees, shows the mouse does not turn it.
 const PROBE_MIN_TURN: f64 = 0.3;
-/// A probe that turned the view more than this, in degrees, measured something else (a look
-/// command, a hit), so it goes out again.
 const PROBE_MAX_TURN: f64 = 45.0;
-/// How many reads after the probe may still show the old view: the game applies motion on its
-/// next frame, and a read can come before that.
 const PROBE_READS: u8 = 3;
-/// How many probes may measure something else before the camera gives up on the mouse.
 const PROBE_TRIES: u8 = 3;
-/// How far off the camera without mouse turning lets the view get before an exact look.
 const LOOK_TOLERANCE: f64 = 15.0;
 
-/// The counts per degree the last probe measured: a player's sensitivity rarely changes, so
-/// later cameras start turning at once instead of probing.
 static MEASURED: Mutex<Option<f64>> = Mutex::new(None);
-/// The read lag the last measure found; the same game answers alike, so later cameras use it.
 static MEASURED_LAG: Mutex<Option<Duration>> = Mutex::new(None);
 
-/// The next eased turn from `current` toward `target` (yaw and pitch in degrees) at `pace`:
-/// a share of what is left, at most the pace's cap on each axis, along the short way round.
 pub fn eased(current: (f64, f64), target: (f64, f64), pace: Pace) -> (f64, f64) {
     let step = |left: f64| {
         if left.abs() < DEAD_ZONE {
@@ -84,19 +54,13 @@ pub fn eased(current: (f64, f64), target: (f64, f64), pace: Pace) -> (f64, f64) 
     )
 }
 
-/// How an exact turn went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exact {
-    /// One mouse motion for the whole turn went out.
     Sent,
-    /// The sensitivity is not measured yet: wait for the eased turns to measure it.
     NotYet,
-    /// Mouse motion does not turn the view, so only a look command can.
     NoMouse,
 }
 
-/// Turn the connected player exactly: the Bridge pack's `re_mcp:look`, else one /tp in place
-/// (a snap, which needs cheats and shows in chat).
 pub fn exact(world: &World, bridge: bool, yaw: f64, pitch: f64) -> Result<()> {
     if bridge {
         return world.look_as(&Actor::Me, yaw, pitch, false, 0, &mut || Ok(()));
@@ -106,34 +70,27 @@ pub fn exact(world: &World, bridge: bool, yaw: f64, pitch: f64) -> Result<()> {
         .map(drop)
 }
 
-/// How the camera turns the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mode {
-    /// Not measured yet; `tries` probes measured something else.
-    Unknown { tries: u8 },
-    /// The probe went out when the view was at this yaw; `reads` came back since.
+    Unknown {
+        tries: u8,
+    },
     Probing {
         yaw: f64,
         sign: f64,
         reads: u8,
         tries: u8,
     },
-    /// Mouse motion, at this many counts per degree.
     Mouse(f64),
-    /// Exact looks (a teleport each), because mouse motion does not turn the view.
     Look,
 }
 
-/// Turns the connected player's view in eased steps.
 pub struct Camera {
     mode: Mode,
     bridge: bool,
     pace: Pace,
-    /// Mouse turns sent within the last read lag (when, yaw, pitch): the reads may not show
-    /// them yet, so the view now is the read plus these.
     in_flight: VecDeque<(Instant, f64, f64)>,
     read_lag: Duration,
-    /// The pitch the camera last set, for when the read gives none (querytarget).
     pitch: Option<f64>,
     pub notes: Vec<String>,
 }
@@ -146,7 +103,6 @@ impl Camera {
             bridge,
             pace: Pace::WALK,
             in_flight: VecDeque::new(),
-            // The pack's reads come from a command on the next tick: about one tick behind.
             read_lag: if bridge {
                 BRIDGE_READ_LAG
             } else {
@@ -160,8 +116,6 @@ impl Camera {
         }
     }
 
-    /// A camera whose mouse turns `per_degree` counts a degree, as if a probe measured it,
-    /// with the default read lag.
     #[cfg(test)]
     pub fn measured(per_degree: f64) -> Self {
         Self {
@@ -171,9 +125,6 @@ impl Camera {
         }
     }
 
-    /// One step toward `target` from the view the player has now (`pitch` `None` when the
-    /// read gives none). Returns the yaw left to turn after this step, so callers can wait
-    /// to walk until the view roughly faces the way.
     pub fn step(
         &mut self,
         game: &mut dyn Game,
@@ -183,7 +134,6 @@ impl Camera {
         target: (f64, f64),
     ) -> Result<f64> {
         if yaw.is_nan() {
-            // Without the player's yaw nothing tells which way to turn.
             return Ok(f64::NAN);
         }
         let pitch = pitch.or(self.pitch).unwrap_or(target.1);
@@ -259,8 +209,6 @@ impl Camera {
         }
     }
 
-    /// Something else turned the view exactly to `pitch` (an aim before a click): a probe in
-    /// flight would measure that turn, so it starts over.
     pub fn snapped(&mut self, pitch: f64) {
         self.pitch = Some(pitch);
         if let Mode::Probing { tries, .. } = self.mode {
@@ -268,10 +216,6 @@ impl Camera {
         }
     }
 
-    /// Turn the whole way from the view read as `now` (yaw, pitch) to `target` with one
-    /// mouse motion at the measured sensitivity: the exact aim of a player who flicks onto a
-    /// mob, without a look command. Turns still in flight count, so a correction right after
-    /// it turns only what is left.
     pub fn exact_turn(
         &mut self,
         game: &mut dyn Game,
@@ -290,12 +234,10 @@ impl Camera {
         Ok(Exact::Sent)
     }
 
-    /// How long a read may not show a mouse turn yet.
     pub fn read_lag(&self) -> Duration {
         self.read_lag
     }
 
-    /// Whether the read lag was measured in this session.
     pub fn lag_measured() -> bool {
         MEASURED_LAG
             .lock()
@@ -303,7 +245,6 @@ impl Camera {
             .is_some()
     }
 
-    /// Use `lag`, as measured, from now on, here and in later cameras.
     pub fn set_read_lag(&mut self, lag: Duration) {
         self.read_lag = lag;
         *MEASURED_LAG
@@ -311,8 +252,6 @@ impl Camera {
             .unwrap_or_else(|poison| poison.into_inner()) = Some(lag);
     }
 
-    /// The view now, from a read of `yaw` and `pitch`: the read plus the turns sent since
-    /// that the read may not show yet.
     pub fn predicted(&mut self, yaw: f64, pitch: f64) -> (f64, f64) {
         let now = Instant::now();
         let lag = self.read_lag;
@@ -325,7 +264,6 @@ impl Camera {
             })
     }
 
-    /// Send a turn of `yaw` and `pitch` degrees and remember it until reads show it.
     fn turn(&mut self, game: &mut dyn Game, per_degree: f64, yaw: f64, pitch: f64) -> Result<()> {
         self.mouse(game, yaw * per_degree, pitch * per_degree)?;
         self.in_flight.push_back((Instant::now(), yaw, pitch));
@@ -339,7 +277,6 @@ impl Camera {
         })
     }
 
-    /// How the camera turned, for the reply.
     pub fn to_json(&self) -> Value {
         match self.mode {
             Mode::Mouse(per_degree) => {
@@ -366,7 +303,6 @@ mod tests {
                 break;
             }
             assert!(yaw.abs() <= Pace::WALK.cap && pitch.abs() <= Pace::WALK.cap);
-            // The short way from 170 to -150 is +40, across 180.
             assert!(yaw >= 0.0);
             steps.push(yaw);
             view = (view.0 + yaw, view.1 + pitch);
@@ -376,7 +312,6 @@ mod tests {
         assert!(shortest_turn(view.0, target.0).abs() < 1.0);
         assert!((view.1 - target.1).abs() < 1.0);
 
-        // A big turn is capped, then slows as it lands.
         let (first, _) = eased((0.0, 0.0), (120.0, 0.0), Pace::WALK);
         assert_eq!(first, Pace::WALK.cap);
         assert_eq!(eased((10.0, 5.0), (10.2, 5.1), Pace::WALK), (0.0, 0.0));

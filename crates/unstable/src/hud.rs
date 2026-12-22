@@ -1,27 +1,7 @@
-//! HUD text: toasts as the game queues them, and the title, subtitle, action bar, popup,
-//! tip and chat lines the HUD draws from `GuiData`.
-//!
-//! Toasts: `ToastManager` (primary vtable of 5 slots: its own destructor in slot 0, since
-//! `IToastManager` declares none, then `IToastManager`'s `pushToast`, `pushPersistentToast`,
-//! `removePersistentToast`, `isEditorModeEnabled`) gets its slots 1 and 2 hooked. Each hook
-//! copies the `ToastMessage&&` it is given before the game moves from it: `mType` at +16,
-//! then `mTitle`, `mSubtitle` and `mMessageId` strings at +24, +56 and +88. Layout
-//! reference: LeviLamina's `src-client/mc/client/social/{IToastManager,ToastManager,ToastMessage}.h`
-//! and `.../social/ToastMessageType.h`.
-//!
-//! `GuiData` (`src-client/mc/client/gui/GuiData.h`, with `GuiMessage.h` and
-//! `TitleMessage.h` beside it) has no per-frame virtual, so the capability finds it from
-//! the `ClientInstance` the camera capability names: it scans that object for a pointer
-//! whose target carries both `GuiData` vtables (the primary one and the
-//! `AppPlatformListener` subobject's at +8) and whose `mClient` points back at the client.
-//! `mLastPopupText` sits at `mClient` +40. The members between it and `mTitleMessage` change
-//! between game versions, so the capability finds the title message by its shape (three
-//! strings, each followed by an optional string, and plausible fade times; title +0,
-//! subtitle +72, fade in, stay, fade out +144, action bar +160) at exactly one place, then
-//! takes `mGuiMessages` (272-byte `GuiMessage`s) and `mTickCount` before it where they check
-//! out, and `mTipMessage` after it, by the header's member sizes. Reads run on the game
-//! thread from the `screens` hook: the texts every few frames, to see when they change, and
-//! the chat lines on request.
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/social/ToastMessageType.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/GuiData.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/GuiMessage.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/TitleMessage.h
 
 use std::{
     collections::VecDeque,
@@ -48,7 +28,6 @@ const TOAST_TYPE: usize = 16;
 const TOAST_TITLE: usize = 24;
 const TOAST_SUBTITLE: usize = 56;
 const TOAST_MESSAGE_ID: usize = 88;
-/// `ToastMessageType` has 23 values; leave room for a few more.
 const MAX_TOAST_TYPE: u32 = 64;
 const MAX_TOASTS: usize = 32;
 
@@ -57,72 +36,46 @@ const GUI_PRIMARY_SLOTS: usize = 2;
 const GUI_LISTENER_OFFSET: u32 = 8;
 const GUI_LISTENER_SLOTS: usize = 21;
 
-/// Where to look for `GuiData::mClient`, and for the `GuiData` pointer in the client.
 const GUI_CLIENT_SCAN: std::ops::Range<usize> = 64..512;
 const CLIENT_SCAN: usize = 0x4000;
-/// Offsets from `GuiData::mClient`. The popup text follows the two toolbar rectangles.
 const POPUP: usize = 40;
-/// Where `mTitleMessage` may start: the members between `mClient` and it change between game
-/// versions, so the code finds it by its own shape (see [`title_at`]).
 const TITLE_SCAN: std::ops::Range<usize> = 200..1200;
-/// Offsets from `mTitleMessage`, from `GuiData.h`'s member order. Before it: `mTickCount`,
-/// two floats and two flags, then `mGuiMessages`, `mSubtitleMessages` and
-/// `mDevConsoleMessages`, `mMaxDevConsoleMessages`, two more vectors and a `uint64`, and in
-/// LeviLamina's 1.26.60 header a 376-byte `std::optional<ModalScreenData>`, which 1.26.70
-/// no longer has there. The code takes whichever distance leaves valid message vectors.
-/// After it: the HUD visibility array, the server settings, then `mTipMessage`.
 const MESSAGES_BEFORE_TITLE: [usize; 2] = [136, 136 + 376];
 const TICK_COUNT_BEFORE_MESSAGES: usize = 16;
-/// `mMaxDevConsoleMessages`, after the three vectors.
 const MAX_DEV_CONSOLE_AFTER_MESSAGES: usize = 72;
 const TIP_AFTER_TITLE: usize = 352;
-/// Within `TitleMessage`: the title, subtitle and action bar strings, each followed by an
-/// `std::optional<std::string>` (its engaged flag 32 bytes in), and the three fade times.
 const SUBTITLE: usize = 72;
 const TITLE_TICKS: usize = 144;
 const ACTIONBAR: usize = 160;
 const OPTIONAL_ENGAGED: usize = 64;
-/// `std::vector<std::string>`'s element size, for `mDevConsoleMessages`.
 const STRING_SIZE: usize = 32;
-/// `GuiMessage`: its size (272 bytes in LeviLamina's 1.26.60 header; 1.26.70 adds 8 bytes
-/// after the fields read here, so the code takes whichever size the chat vector holds), and
-/// fields.
 const MESSAGE_SIZES: [usize; 2] = [272, 280];
 const MESSAGE_TEXT: usize = 8;
 const MESSAGE_USERNAME: usize = 112;
 const MESSAGE_FULL: usize = 144;
 const MESSAGE_DURATION: usize = 252;
 const MESSAGE_SEEN: usize = 256;
-/// `GuiMessage::MessageType` runs 0 to 9.
 const MAX_MESSAGE_TYPE: u32 = 9;
 const MAX_MESSAGES: usize = 4096;
 const MAX_TEXT: usize = 1024;
 const DEFAULT_CHAT: usize = 20;
 const MAX_CHAT: usize = 100;
-/// A fade time above this many ticks is not plausible.
 const MAX_TITLE_TICKS: i32 = 1_000_000;
 
-/// `SceneStack::update` calls, from every stack, between reads of the texts, and between
-/// searches for `GuiData`. Each stack updates at least once per frame, so these are at most
-/// that many frames.
 const POLL_FRAMES: u64 = 2;
 const SEARCH_FRAMES: u64 = 300;
-/// How long a request waits for the game thread.
 const WAIT: Duration = Duration::from_secs(1);
 
 const CAMERA_API: &str = "VanillaCameraAPI";
 const CAMERA_API_SLOTS: usize = 8;
 const TRY_GET_DAMAGE_BOB: usize = 1;
-/// A damage read older than this does not tell whether the player is dead now.
 const DEATH_FRESH_MS: u64 = 1000;
-/// More ticks since death than this is not plausible.
 const MAX_DEATH_TICKS: f32 = 1.0e7;
 
 type PushToast = unsafe extern "system" fn(*mut c_void, *mut c_void);
 type TryGetDamageBob =
     unsafe extern "system" fn(*mut c_void, *mut DamageBob, *mut c_void, f32) -> *mut DamageBob;
 
-/// `std::optional<IVanillaCameraAPI::DamageBobParameters>`: four floats, then the flag.
 #[repr(C)]
 struct DamageBob {
     ticks_since_death: f32,
@@ -137,8 +90,6 @@ static ORIGINAL_PERSISTENT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_DAMAGE_BOB: AtomicUsize = AtomicUsize::new(0);
 static TOAST_SEQ: AtomicU64 = AtomicU64::new(0);
 static TOASTS: Mutex<VecDeque<Toast>> = Mutex::new(VecDeque::new());
-/// The last ticks since death the camera read, and when (milliseconds since [`START`],
-/// zero for never).
 static DEATH_TICKS: AtomicU32 = AtomicU32::new(0);
 static DEATH_AT: AtomicU64 = AtomicU64::new(0);
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -147,9 +98,7 @@ fn since_start() -> u64 {
     START.elapsed().as_millis() as u64 + 1
 }
 
-/// `VanillaCameraAPI::tryGetDamageBobParameters(WeakRef<EntityContext>, float)`. LeviLamina's
-/// `IVanillaCameraAPI.h` names the first field `mFractionalFramesSinceDeath`; the code treats a
-/// value above zero as dead.
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/deps/vanilla_camera/IVanillaCameraAPI.h
 unsafe extern "system" fn damage_bob_hook(
     this: *mut c_void,
     out: *mut DamageBob,
@@ -174,7 +123,6 @@ unsafe extern "system" fn damage_bob_hook(
     result
 }
 
-/// The last ticks since the followed player died, when read within the last second.
 fn death_ticks() -> Option<f32> {
     let at = DEATH_AT.load(Ordering::Acquire);
     (at != 0 && since_start().saturating_sub(at) <= DEATH_FRESH_MS)
@@ -188,7 +136,6 @@ struct Tables {
 
 static TABLES: OnceLock<Tables> = OnceLock::new();
 
-/// What each part last found; the capability state follows from both.
 #[derive(Default)]
 struct Parts {
     toasts: Option<Result<(), String>>,
@@ -200,8 +147,6 @@ static PARTS: Mutex<Parts> = Mutex::new(Parts {
     texts: None,
 });
 
-/// `GuiData`, its `mClient` field, and the offsets from that field of `mTitleMessage` and
-/// `mGuiMessages`, once found.
 #[derive(Clone, Copy)]
 struct Gui {
     address: usize,
@@ -221,7 +166,6 @@ struct Texts {
     tip: Option<HudText>,
     title_ticks: Option<[i32; 3]>,
     chat: Vec<ChatLine>,
-    /// The request generation the chat lines answer.
     answered: u64,
     detail: Option<String>,
 }
@@ -229,7 +173,6 @@ struct Texts {
 static FRAME: AtomicU64 = AtomicU64::new(0);
 static TEXTS: Mutex<Option<Texts>> = Mutex::new(None);
 static TEXTS_DONE: Condvar = Condvar::new();
-/// Generation and chat limit of the latest request.
 static WANTED: AtomicU64 = AtomicU64::new(0);
 static CHAT_LIMIT: AtomicUsize = AtomicUsize::new(DEFAULT_CHAT);
 
@@ -239,7 +182,6 @@ fn unix_ms() -> u64 {
         .map_or(0, |since| since.as_millis() as u64)
 }
 
-/// Record one part's result and set the capability from both.
 fn report(update: impl FnOnce(&mut Parts)) {
     let mut parts = PARTS.lock().unwrap_or_else(|poison| poison.into_inner());
     update(&mut parts);
@@ -265,7 +207,6 @@ fn report(update: impl FnOnce(&mut Parts)) {
     capability::set(NAME, state, detail);
 }
 
-/// Copy the toast at `message` into the ring; false when it fails its checks.
 fn record_toast(message: usize, persistent: bool) -> bool {
     let mut memory = Memory::default();
     if !memory.object(message, TOAST_MESSAGE_ID + 32) {
@@ -389,7 +330,6 @@ pub fn install(resolver: &Resolver<'_>, hooked: &Result<(), String>) {
     }
 }
 
-/// Find `GuiData` from the camera's `ClientInstance`.
 fn find_gui(memory: &mut Memory, tables: &Tables) -> Result<Gui, String> {
     let client = camera::client();
     if client == 0 {
@@ -446,8 +386,6 @@ fn find_gui(memory: &mut Memory, tables: &Tables) -> Result<Gui, String> {
     ))
 }
 
-/// Whether `mTitleMessage` can start at `at`: its three strings read, each optional's
-/// engaged flag is 0 or 1, and its fade times are plausible.
 fn title_at(memory: &mut Memory, at: usize) -> bool {
     [0, SUBTITLE, ACTIONBAR].iter().all(|&offset| {
         memory.string(at + offset, MAX_TEXT).is_some()
@@ -463,9 +401,6 @@ fn title_at(memory: &mut Memory, at: usize) -> bool {
         })
 }
 
-/// Whether `mGuiMessages` can start at `at`: it, `mSubtitleMessages` and
-/// `mDevConsoleMessages` are vectors, and `mMaxDevConsoleMessages` and `mTickCount` are
-/// plausible.
 fn messages_at(memory: &mut Memory, at: usize) -> bool {
     gui_messages(memory, at).is_some()
         && gui_messages(memory, at + 24).is_some()
@@ -484,7 +419,6 @@ fn text(memory: &mut Memory, address: usize) -> Result<String, String> {
         .ok_or_else(|| format!("layout: no string at GuiData+{address:#x}"))
 }
 
-/// Keep `slot`'s change time unless the text changed.
 fn track(slot: &mut Option<HudText>, text: String, first: bool) {
     if slot.as_ref().is_some_and(|known| known.text == text) {
         return;
@@ -495,7 +429,6 @@ fn track(slot: &mut Option<HudText>, text: String, first: bool) {
     });
 }
 
-/// Read the texts, and the chat lines when `chat` asks for some.
 fn read_texts(texts: &mut Texts, gui: Gui, chat: Option<usize>) -> Result<(), String> {
     let mut memory = Memory::default();
     let tables = TABLES.get().ok_or("not installed")?;
@@ -563,8 +496,6 @@ fn read_texts(texts: &mut Texts, gui: Gui, chat: Option<usize>) -> Result<(), St
     Ok(())
 }
 
-/// The vector of `GuiMessage`s at `address`: its first element, count and element size, for
-/// the size in [`MESSAGE_SIZES`] at which every element has a valid type and duration.
 fn gui_messages(memory: &mut Memory, address: usize) -> Option<(usize, usize, usize)> {
     MESSAGE_SIZES.iter().find_map(|&size| {
         let (first, count) = memory.vector(address, size, MAX_MESSAGES)?;
@@ -582,7 +513,6 @@ fn gui_messages(memory: &mut Memory, address: usize) -> Option<(usize, usize, us
     })
 }
 
-/// Called by the `screens` hook on the game thread after each `SceneStack::update`.
 pub fn frame() {
     let frame = FRAME.fetch_add(1, Ordering::AcqRel);
     let wanted = WANTED.load(Ordering::Acquire);
@@ -648,7 +578,6 @@ pub fn frame() {
     }
 }
 
-/// The toasts so far and the texts, read on the next frame when one comes within a second.
 pub fn read(chat_limit: Option<u32>) -> HudState {
     CHAT_LIMIT.store(
         chat_limit.map_or(DEFAULT_CHAT, |limit| limit as usize),

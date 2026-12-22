@@ -1,15 +1,5 @@
-//! Screen stacks: the names of the screens on every `SceneStack`.
-//!
-//! `SceneStack` implements `ISceneStack` (70 slots in LeviLamina's 1.26.60 header; the public
-//! 1.26.70 build has 71, so the code accepts more). Its `update()` (slot 34)
-//! runs on the game thread, so the hook does all reads there and never touches a stack from
-//! another thread. Each stack updates at least once per frame; on each update the hook
-//! compares `getSize()` (38) and `getTopScene()` (49), which allocate nothing, and only when
-//! either changes does it call `getScreenNames()` (42). The game's allocator owns that vector
-//! and its strings, and the agent has no safe way to free them, so each screen change leaks
-//! one small vector (a read the code rejects is retried on the next update, leaking one more).
-//! The capability reports active only once those reads return readable names. Slot reference:
-//! LeviLamina's `src-client/mc/client/gui/screens/SceneStack.h` and `interfaces/ISceneStack.h`.
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/screens/SceneStack.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/screens/interfaces/ISceneStack.h
 
 use std::{
     ffi::c_void,
@@ -34,11 +24,8 @@ const GET_TOP_SCENE: usize = 49;
 const MAX_STACKS: usize = 8;
 const MAX_SCREENS: usize = 64;
 const MAX_NAME: usize = 256;
-/// Bad reads in a row before the capability fails: at most half a second at 60 frames a
-/// second, since each stack updates at least once per frame.
 const MAX_BAD_READS: u32 = 30;
 
-/// MSVC `std::string`: 16 bytes of inline buffer or pointer, size, capacity.
 #[repr(C)]
 struct RawString {
     buffer: [u8; 16],
@@ -46,7 +33,6 @@ struct RawString {
     capacity: usize,
 }
 
-/// MSVC `std::vector<T>`: first, last, end of storage.
 #[repr(C)]
 struct RawVector {
     first: *const RawString,
@@ -73,13 +59,11 @@ struct Stack {
 }
 
 static STACKS: Mutex<Vec<Stack>> = Mutex::new(Vec::new());
-/// Consecutive bad reads of each stack whose last change is not read yet.
 static BAD_READS: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
 
-/// A screen name: printable UTF-8 without control characters (names can hold spaces).
-///
-/// # Safety
-/// `string` must be a live MSVC `std::string`.
+/** # Safety
+ * `string` must be a live MSVC `std::string`.
+ */
 unsafe fn read_string(string: &RawString) -> Result<String, String> {
     if string.size > MAX_NAME || string.capacity < string.size {
         return Err(format!(
@@ -104,8 +88,9 @@ unsafe fn read_string(string: &RawString) -> Result<String, String> {
     }
 }
 
-/// # Safety
-/// Must run on the game thread, inside `SceneStack::update` for `this`.
+/** # Safety
+ * Must run on the game thread, inside `SceneStack::update` for `this`.
+ */
 unsafe fn screen_names(this: *mut c_void) -> Result<Vec<String>, String> {
     // SAFETY: stored from slot 42 of the checked SceneStack vtable.
     let get: GetScreenNames =
@@ -148,14 +133,9 @@ unsafe extern "system" fn update_hook(this: *mut c_void) -> bool {
     result
 }
 
-/// Record `this` stack's size and top scene; true when either changed and the new names
-/// were read.
-///
-/// If the names disagree with `getSize`, the code keeps the last good read and retries on
-/// the next update; only [`MAX_BAD_READS`] bad reads in a row fail the capability.
-///
-/// # Safety
-/// Must run on the game thread, inside `SceneStack::update` for `this`.
+/** # Safety
+ * Must run on the game thread, inside `SceneStack::update` for `this`.
+ */
 unsafe fn track(this: *mut c_void, size: u64, top: usize) -> bool {
     let Ok(mut stacks) = STACKS.lock() else {
         return false;
@@ -233,7 +213,6 @@ unsafe fn track(this: *mut c_void, size: u64, top: usize) -> bool {
     true
 }
 
-/// The name of the screen on top of stack `id`, as last recorded.
 fn top_name(id: usize) -> String {
     STACKS
         .lock()
@@ -247,7 +226,6 @@ fn top_name(id: usize) -> String {
         .unwrap_or_default()
 }
 
-/// Hook `SceneStack::update`; the result says whether it is in place.
 pub fn install(resolver: &Resolver<'_>) -> Result<(), String> {
     let result = resolver.table_at_least(CLASS, 0, SLOTS).and_then(|table| {
         capability::found(NAME, &[(CLASS, table.found)]);
@@ -267,7 +245,6 @@ pub fn install(resolver: &Resolver<'_>) -> Result<(), String> {
     result
 }
 
-/// Every stack seen so far, bottom-first screen names.
 pub fn read() -> Vec<SceneStack> {
     STACKS
         .lock()

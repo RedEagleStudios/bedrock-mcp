@@ -1,6 +1,3 @@
-//! Minecraft's own files: data folders, options.txt, the log filter options, log files, and
-//! the main-menu markers.
-
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -15,21 +12,14 @@ use crate::{
     platform,
 };
 
-/// The data folders under the roaming app data folder, for the release and for Preview, as
-/// https://learn.microsoft.com/en-us/minecraft/creator/documents/gdkpcprojectfolder lists
-/// them. The same page names `Users/Shared/games/com.mojang` for packs and worlds, and `logs`
-/// for logs.
+// https://learn.microsoft.com/en-us/minecraft/creator/documents/gdkpcprojectfolder
 const DATA_DIRS: [&str; 2] = ["Minecraft Bedrock", "Minecraft Bedrock Preview"];
 const OPTIONS: &str = "options.txt";
-/// Bedrock's log priorities, most verbose first.
 pub const LOG_PRIORITIES: [&str; 4] = ["VERBOSE", "INFO", "WARN", "ERROR"];
-/// Files the game writes while it starts up, before the main menu shows (checked on the public
-/// 1.26.62 build); launch waits for them as one sign the menu is near.
 const MENU_MARKERS: [&str; 2] = [
     "Flighting/currentTreatments",
     "bootstrapStorage/bootstrap_settings.json",
 ];
-/// Options the WebSocket connection needs.
 pub const WEBSOCKET_OPTIONS: [(&str, &str); 2] =
     [("websockets_enabled", "1"), ("websocket_encryption", "0")];
 
@@ -45,8 +35,6 @@ fn subdirs(path: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Every distinct `Minecraft Bedrock` data folder of the installation at `prefix`,
-/// deduplicated by realpath.
 pub fn data_roots(prefix: &Path) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut found = Vec::new();
@@ -68,7 +56,6 @@ fn mtime(path: &Path) -> Option<SystemTime> {
     fs::metadata(path).and_then(|meta| meta.modified()).ok()
 }
 
-/// The path with the newest modification time.
 pub fn newest(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     paths
         .into_iter()
@@ -77,9 +64,6 @@ pub fn newest(paths: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
         .map(|(_, path)| path)
 }
 
-/// The signed-in user's `minecraftpe` folder. The code looks for
-/// `Users/<id>/games/com.mojang/minecraftpe/options.txt` in each data folder and takes the
-/// newest.
 pub fn user_dir(prefix: &Path) -> Result<PathBuf> {
     let options = data_roots(prefix).into_iter().flat_map(|root| {
         subdirs(&root.join("Users"))
@@ -95,7 +79,6 @@ pub fn options_path(prefix: &Path) -> Result<PathBuf> {
     Ok(user_dir(prefix)?.join(OPTIONS))
 }
 
-/// External launchers must do this before Minecraft reads and caches its options.
 pub fn prepare_websocket(prefix: &Path, running: bool) -> Result<()> {
     if running {
         bail!(
@@ -105,7 +88,6 @@ pub fn prepare_websocket(prefix: &Path, running: bool) -> Result<()> {
     write_options(&options_path(prefix)?, &WEBSOCKET_OPTIONS)
 }
 
-/// Saved settings may differ from live settings, so use them only for diagnostics.
 pub fn websocket_hint(prefix: &Path) -> Option<String> {
     let options = read_options(&options_path(prefix).ok()?).ok()?;
     let mut fixes = Vec::new();
@@ -131,7 +113,6 @@ pub fn websocket_hint(prefix: &Path) -> Option<String> {
     })
 }
 
-/// The shared `com.mojang` folder holding packs and worlds.
 pub fn shared_dir(prefix: &Path) -> Result<PathBuf> {
     data_roots(prefix)
         .into_iter()
@@ -142,7 +123,6 @@ pub fn shared_dir(prefix: &Path) -> Result<PathBuf> {
         })
 }
 
-/// Files in every data root's `logs/` whose names match, newest first.
 fn logs(prefix: &Path, matches: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     let mut found: Vec<(SystemTime, PathBuf)> = data_roots(prefix)
         .into_iter()
@@ -164,7 +144,6 @@ fn logs(prefix: &Path, matches: impl Fn(&str) -> bool) -> Vec<PathBuf> {
     found.into_iter().map(|(_, path)| path).collect()
 }
 
-/// The game's most recently written log file, of any kind.
 pub fn newest_log(prefix: &Path) -> Option<PathBuf> {
     logs(prefix, |_| true).into_iter().next()
 }
@@ -175,7 +154,6 @@ pub fn content_logs(prefix: &Path) -> Vec<PathBuf> {
     })
 }
 
-/// Whether the game wrote a main-menu marker at or after `since`.
 pub fn menu_reached(prefix: &Path, since: SystemTime) -> bool {
     data_roots(prefix).iter().any(|root| {
         MENU_MARKERS
@@ -184,7 +162,6 @@ pub fn menu_reached(prefix: &Path, since: SystemTime) -> bool {
     })
 }
 
-/// `key:value` lines of options.txt.
 pub fn read_options(path: &Path) -> Result<BTreeMap<String, String>> {
     let text = fs::read(path)
         .map_err(|error| Error::msg(format!("Cannot read {}: {error}", path.display())))?;
@@ -198,7 +175,6 @@ pub fn parse_options(text: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// Set `changes` in options.txt text, keeping every other line in place.
 pub fn update_options(text: &str, changes: &[(&str, &str)]) -> String {
     let mut pending: Vec<_> = changes.to_vec();
     let mut lines: Vec<String> = text
@@ -224,8 +200,6 @@ pub fn update_options(text: &str, changes: &[(&str, &str)]) -> String {
     out
 }
 
-/// Rewrite options.txt atomically. Minecraft may rewrite it on exit, so callers only do this
-/// while the game is stopped.
 pub fn write_options(path: &Path, changes: &[(&str, &str)]) -> Result<()> {
     let text = String::from_utf8_lossy(&fs::read(path)?).into_owned();
     let updated = update_options(&text, changes);
@@ -235,7 +209,6 @@ pub fn write_options(path: &Path, changes: &[(&str, &str)]) -> Result<()> {
     Ok(())
 }
 
-/// Write `data` beside `path` and rename it over `path`.
 pub fn replace_file(path: &Path, data: &[u8]) -> Result<()> {
     let name = path
         .file_name()
@@ -247,9 +220,6 @@ pub fn replace_file(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Options for a spec of comma-separated `area=level` directives. Bedrock filters by a set
-/// of areas and a set of priorities: the named areas (`all` = every area) and every
-/// priority at or above the most verbose level named.
 pub fn parse_log_filter(spec: &str) -> Result<[(&'static str, String); 2]> {
     let mut areas: Vec<String> = Vec::new();
     let mut lowest: Option<usize> = None;
@@ -293,8 +263,6 @@ pub fn parse_log_filter(spec: &str) -> Result<[(&'static str, String); 2]> {
     ])
 }
 
-/// The log filter options as `{areas, priorities, spec}`, `spec` being the equivalent
-/// log_levels_set spec.
 pub fn log_filter(options: &BTreeMap<String, String>) -> Value {
     let list = |key: &str| -> Vec<String> {
         options

@@ -14,7 +14,6 @@ import {
 
 type Vector = { x: number; y: number; z: number };
 
-/** Read a value, or null when the API refuses (unloaded, removed, not allowed). */
 export function attempt<T>(read: () => T): T | null {
 	try {
 		return read();
@@ -41,7 +40,6 @@ function isVector(value: unknown): value is Vector {
 	return ["x", "y", "z"].every((axis) => typeof candidate[axis] === "number");
 }
 
-/** A JSON-safe copy of a plain value: primitives, vectors and arrays of them; null otherwise. */
 function plain(value: unknown, depth = 0): unknown {
 	if (value === undefined || value === null) return null;
 	if (typeof value === "number") return Number.isFinite(value) ? round(value) : String(value);
@@ -56,7 +54,6 @@ function plain(value: unknown, depth = 0): unknown {
 	return undefined;
 }
 
-/** Every readable non-function property on an API object's prototype chain, as plain values. */
 export function readable(source: object): Record<string, unknown> {
 	const fields: Record<string, unknown> = {};
 	const record = source as Record<string, unknown>;
@@ -96,7 +93,6 @@ export function item(stack: ItemStack | undefined) {
 	};
 }
 
-/** Everything the stable API tells about an item stack; `holder` reads its cooldown. */
 export function itemDetail(stack: ItemStack | undefined, holder?: Player) {
 	if (!stack) return null;
 	const component = <T>(read: () => T | undefined) => attempt(read) ?? null;
@@ -169,7 +165,6 @@ function name(target: Entity): string | null {
 	return target.nameTag || (target instanceof Player ? target.name : null);
 }
 
-/** An entity in a list. */
 export function entity(target: Entity, origin?: Vector) {
 	const location = target.location;
 	return {
@@ -183,7 +178,6 @@ export function entity(target: Entity, origin?: Vector) {
 	};
 }
 
-/** An entity in full: identity, transform, health, tags, families and flags. */
 export function entityDetail(target: Entity) {
 	const rotation = target.getRotation();
 	const families = attempt(() =>
@@ -218,7 +212,6 @@ export function entityDetail(target: Entity) {
 	};
 }
 
-/** Each component's type id and readable fields. */
 export function components(target: Entity) {
 	return target.getComponents().map((component) => ({
 		type: component.typeId,
@@ -316,7 +309,6 @@ export function inventory(target: Player) {
 	return { size: container?.size ?? 0, selectedSlot: target.selectedSlotIndex, slots, equipment };
 }
 
-/** One page of a container's occupied slots. */
 export function containerPage(
 	container: Container,
 	offset: number,
@@ -342,7 +334,6 @@ export function dimensionOf(id: string | undefined, fallback: Dimension): Dimens
 	return id ? world.getDimension(id) : fallback;
 }
 
-/** Readable game rules: every getter the GameRules object exposes. */
 export function gameRules() {
 	const rules: Record<string, unknown> = {};
 	const source = world.gameRules as unknown as Record<string, unknown>;

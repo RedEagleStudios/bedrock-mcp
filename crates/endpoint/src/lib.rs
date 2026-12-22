@@ -1,14 +1,3 @@
-//! Loopback control endpoint shared by the DLLs bedrock-mcp loads into Minecraft.
-//!
-//! A DLL listens on a random loopback port and writes an
-//! [`protocol::Endpoint`] file next to itself. A client's first line must be
-//! the service's hello with the endpoint token; after that every request
-//! line gets one reply line. A new authenticated connection replaces the
-//! current client, so a stuck controller cannot lock others out, and a
-//! client that goes away has its effects released. Wine does not wake a
-//! blocked `recv` when another thread shuts the socket down, so client
-//! threads read with a short timeout and check whether they were replaced.
-
 #![cfg(windows)]
 
 pub mod log;
@@ -30,34 +19,26 @@ use windows_sys::Win32::{
     System::{LibraryLoader::GetModuleFileNameW, Threading::GetCurrentProcessId},
 };
 
-/// Work a request asks for after its reply is sent.
 pub type After = Option<Box<dyn FnOnce() + Send>>;
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(100);
 
-/// What a DLL serves on its endpoint.
 pub trait Service: Sync + 'static {
     type Request: DeserializeOwned;
     type Reply: Serialize;
-    /// Protocol version the service speaks.
     const PROTOCOL: u32;
-    /// The token and protocol of a hello request; `None` for anything else.
     fn hello(request: &Self::Request) -> Option<(&str, u32)>;
     fn ok(&self) -> Self::Reply;
     fn error(&self, message: String) -> Self::Reply;
-    /// Handle one request. The action, if any, runs after the reply is sent.
     fn handle(&self, request: Self::Request) -> (Self::Reply, After);
-    /// The client went away or was replaced: undo whatever it left active.
     fn release(&self);
-    /// A client authenticated and is about to be served.
     fn attached(&self) {}
 }
 
-/// The directory of the DLL `module`.
-///
-/// # Safety
-/// `module` must be a module handle of this process.
+/** # Safety
+ * `module` must be a module handle of this process.
+ */
 pub unsafe fn module_dir(module: HMODULE) -> Option<PathBuf> {
     let mut buffer = [0u16; 1024];
     let length = unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) };
@@ -100,13 +81,11 @@ fn write_endpoint(dir: &Path, file: &str, endpoint: &Endpoint) -> io::Result<()>
     std::fs::rename(&staged, dir.join(file))
 }
 
-/// Reads newline-terminated requests with a bounded line length.
 struct Lines {
     stream: TcpStream,
     buffer: Vec<u8>,
 }
 
-/// What one read from a client produced.
 enum Incoming {
     Line(String),
     Idle,
@@ -143,9 +122,6 @@ impl Lines {
     }
 }
 
-/// Read the hello within [`HELLO_TIMEOUT`]; true when the token and version
-/// match. Failures are answered here; success is answered by the caller once
-/// the previous client has stopped.
 fn authenticate<S: Service>(service: &S, lines: &mut Lines, token: &str) -> bool {
     let deadline = Instant::now() + HELLO_TIMEOUT;
     while Instant::now() < deadline {
@@ -207,7 +183,6 @@ fn serve_client<S: Service>(
     service.release();
 }
 
-/// Listen on loopback, publish `endpoint_file` in `dir` and serve forever.
 pub fn serve<S: Service>(service: &'static S, dir: &Path, endpoint_file: &str) -> io::Result<()> {
     static GENERATION: AtomicU64 = AtomicU64::new(0);
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
@@ -231,8 +206,6 @@ pub fn serve<S: Service>(service: &'static S, dir: &Path, endpoint_file: &str) -
         if !authenticate(service, &mut lines, &endpoint.token) {
             continue;
         }
-        // Stop the previous client first; it releases its effects before the
-        // new client is told it is connected.
         let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
         if let Some(previous) = current.take() {
             let _ = previous.join();

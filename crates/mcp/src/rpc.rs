@@ -1,5 +1,3 @@
-//! MCP over stdio: JSON-RPC 2.0, one message per line.
-
 use std::{
     io::{self, BufRead, Write},
     sync::{
@@ -22,7 +20,6 @@ use crate::{
 pub const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_NAME: &str = "bedrock-mcp";
 const SERVER_TITLE: &str = "Bedrock MCP for Minecraft";
-/// How to run a play test, for the client's model.
 const INSTRUCTIONS: &str = "\
 Testing an add-on in the game (prompts/list offers these flows ready to follow: playtest_item, \
 record_combat, debug_pack_errors, test_ui_flow):
@@ -63,7 +60,6 @@ edit. pack_check {path} finds broken references without the game. A pack folder 
 never seen still needs a game restart.
 GameTests without a client: gametest_server; a load check without a client: bds_check.";
 
-/// One item of a tool result.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Content {
     Text(String),
@@ -71,7 +67,6 @@ pub enum Content {
 }
 
 impl Content {
-    /// Pretty JSON text.
     pub fn json(value: &Value) -> Self {
         Self::Text(serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string()))
     }
@@ -89,26 +84,15 @@ impl Content {
 }
 
 pub trait ToolServer {
-    /// The `tools/list` entries this server offers.
     fn tools(&self) -> Vec<Value>;
-    /// Whether `tools/list` offers `name`.
     fn offers(&self, name: &str) -> bool;
-    /// Run a listed tool. [`Error::Waiting`] asks to be called again later with the same
-    /// arguments (`wait_ms` lowered to what is left of it), until it answers.
     fn call(&mut self, name: &str, arguments: Value) -> Result<Vec<Content>>;
-    /// The client went away: release what the session holds.
     fn close(&mut self);
-    /// Run the work the last call queued (a background action sequence), calling `pump` at
-    /// its wait points so the messages that arrive meanwhile get answered.
     fn work(&mut self, _pump: &mut dyn Pump) {}
-    /// `gone` turns true once the client went away, so running work can stop early.
     fn attach_client(&mut self, _gone: Arc<AtomicBool>) {}
 }
 
-/// Answers messages while a server works.
 pub trait Pump {
-    /// Answer the messages that arrive within `wait`, and the calls that waited for news.
-    /// It may return late when answering a message takes longer.
     fn pump(&mut self, server: &mut dyn ToolServer, wait: Duration);
 }
 
@@ -120,7 +104,6 @@ fn error(id: &Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-/// The answer to a tool call: its content, or its failure as a tool error.
 fn tool_reply(id: &Value, result: Result<Vec<Content>>) -> Value {
     match result {
         Ok(content) => reply(
@@ -137,24 +120,19 @@ fn tool_reply(id: &Value, result: Result<Vec<Content>>) -> Value {
     }
 }
 
-/// A tool call that waits for background work.
 struct Waiting {
     id: Value,
     name: String,
     arguments: Value,
-    /// When its `wait_ms` runs out.
     until: Option<Instant>,
 }
 
 enum Response {
     Answer(Value),
-    /// A notification.
     Quiet,
     Wait(Waiting),
 }
 
-/// Answer one message; `None` for notifications. A call that would wait for background
-/// work gets a tool error, since only [`serve`] runs it.
 #[cfg(test)]
 pub fn handle(server: &mut dyn ToolServer, message: &Value) -> Option<Value> {
     match respond(server, message) {
@@ -254,20 +232,15 @@ fn respond(server: &mut dyn ToolServer, message: &Value) -> Response {
     })
 }
 
-/// What the reader thread passes on.
 enum Incoming {
     Line(String),
-    /// The input ended, or failed to read.
     End(Option<io::Error>),
 }
 
-/// The client's side of [`serve`]: lines from the reader thread, the output, and the calls
-/// that wait for background work.
 struct Link<W: Write> {
     lines: Receiver<Incoming>,
     output: W,
     waiting: Vec<Waiting>,
-    /// The input ended or the output failed: the client is gone.
     ended: bool,
     failure: Option<io::Error>,
     gone: Arc<AtomicBool>,
@@ -306,8 +279,6 @@ impl<W: Write> Link<W> {
         }
     }
 
-    /// Call the waiting calls again and send the answers that came; with `settle` (the work
-    /// they waited for ended) answer every one.
     fn retry(&mut self, server: &mut dyn ToolServer, settle: bool) {
         let now = Instant::now();
         for mut call in std::mem::take(&mut self.waiting) {
@@ -353,10 +324,6 @@ impl<W: Write> Pump for Link<W> {
     }
 }
 
-/// Serve until `input` ends, then close the session (releasing held input). A reader thread
-/// passes the input on, so messages that arrive while a background run works are answered
-/// at its wait points ([`Pump`]); once the input ends, running work is told the client is
-/// gone.
 pub fn serve(
     input: impl BufRead + Send + 'static,
     output: impl Write,
@@ -581,15 +548,12 @@ mod tests {
         assert!(server.closed);
     }
 
-    /// A server whose `start` queues work that runs for up to `steps` waits, answering
-    /// `status` with how far it got and `wait` once it ended.
     #[derive(Default)]
     struct Worker {
         queued: bool,
         running: bool,
         step: u32,
         steps: u32,
-        /// Why the work ended.
         ended: Option<&'static str>,
         gone: Option<Arc<AtomicBool>>,
         closed: bool,
@@ -685,7 +649,6 @@ mod tests {
                 (json!(3), "ended: client gone".to_owned()),
             ]
         );
-        // The input ended, so the work stopped long before its 500 steps.
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(server.closed);
     }

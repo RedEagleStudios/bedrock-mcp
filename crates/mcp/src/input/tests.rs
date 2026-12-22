@@ -1,5 +1,3 @@
-//! Input sequencing against a fake agent and clock.
-
 use serde_json::json;
 
 use super::*;
@@ -31,7 +29,6 @@ fn apply(
     apply_timed(controller, agent, request).map(|_| ())
 }
 
-/// Apply a request; returns how long it slept on the fake clock.
 fn apply_timed(
     controller: &mut Controller,
     agent: &mut FakeAgent,
@@ -151,7 +148,6 @@ fn presses_wait_frames_and_keep_controls_that_are_also_held() {
     )
     .unwrap();
     assert_eq!(controller.held(), ["KeyE"]);
-    // One status to read the start, then one per frame the fake renders.
     assert_eq!(
         agent
             .requests
@@ -222,7 +218,6 @@ fn null_pointer_releases_and_bad_controls_send_nothing() {
 #[test]
 fn stalled_frames_time_out_on_the_injected_clock() {
     let mut agent = FakeAgent::new();
-    // Every status answers the same reading count.
     for _ in 0..10_000 {
         agent
             .replies
@@ -277,7 +272,6 @@ fn chat_opens_clears_types_and_sends() {
             .filter(|r| **r == Request::Status)
             .count()
     };
-    // Each frame wait reads a start status plus one per frame on the fake agent.
     assert!(polls(typed..enter_down) > CHAT_SUBMIT_DELAY_FRAMES as usize);
     assert!(polls(enter_down..enter_up) > CHAT_ENTER_FRAMES as usize);
 }

@@ -1,39 +1,9 @@
-//! Player render: the local player's animation state and its attachables.
-//!
-//! The game applies each client animation component's animations to its pose through
-//! `visitApplyContext`, slot 2 of `ClientAnimationComponent`'s 10 (the order of
-//! `AnimationComponent.h`). The hook calls the original first, then looks at the component it
-//! was called for.
-//!
-//! They track every client component of the local player and the child components
-//! (attachables) of those. A component's `mOwnerUUID` is an `AnimationComponentID` whose low 54
-//! bits hold the owning actor's unique id. Which actor is the local player is our inference, not
-//! something the headers state: the owner of a client HUD or first-person component (the
-//! `AnimationComponentGroupType` values), on the assumption that no other actor is drawn in those
-//! groups, or the id the request names. A tracked component is read only when a request waits
-//! for it, on the thread that is evaluating it, and only for that call; no game pointer is kept
-//! past the call except as an identity.
-//!
-//! Layouts, from LeviLamina's headers under `src/mc/world/actor/animation/`:
-//! - `AnimationComponent.h`: `mComponentAnimationPlayers` (shared pointers to
-//!   `ActorAnimationPlayer`), `mChildAnimationComponents` (80-byte `ChildAnimationComponentInfo`
-//!   entries holding a `shared_ptr<AnimationComponent>` at 64), `mBoneOrientations` (an
-//!   unordered map), then `mAnimationComponentInitialized`, `mAnimationComponentGroupType`,
-//!   `mOwnerUUID`, `mLastUpdateFrame`, `mLastReloadInitTimeStampClient` and `mApplyAnimations`.
-//!   `AnimationComponentGroupType.h` gives the group values.
-//! - `ActorAnimationPlayer.h`: `mFriendlyName`, a `HashedString`
-//!   (`src/mc/deps/core/string/HashedString.h`: hash, then `std::string`).
-//! - `ActorAnimationControllerPlayer.h`: `mCurrStateIndex`, `mLastStateIndex`, then
-//!   `mAnimationControllerStatePlayers`.
-//! - `ActorAnimationControllerStatePlayer.h`: `mOwner` (its controller), `mAnimationPlayers`
-//!   and `mStateTime`.
-//!
-//! Members may move between game versions, so the DLL does not trust the header offsets. It finds
-//! each block on live objects by anchors: the class vtable behind every pointer, a valid
-//! `std::vector` and unordered map, group values in range, a friendly name whose stored hash
-//! matches its text, and a state player whose `mOwner` points back at its controller. A block
-//! that matches no candidate, or more than one, leaves the capability failed with the reason.
-//! The vtables come from RTTI, or from the string anchors on a build without it.
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/world/actor/animation/AnimationComponent.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/world/actor/animation/AnimationComponentGroupType.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/world/actor/animation/ActorAnimationPlayer.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/deps/core/string/HashedString.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/world/actor/animation/ActorAnimationControllerPlayer.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/world/actor/animation/ActorAnimationControllerStatePlayer.h
 
 use std::{
     collections::HashMap,
@@ -60,43 +30,33 @@ const VISIT_APPLY_CONTEXT: usize = 2;
 const CONTROLLER_CLASS: &str = "ActorAnimationControllerPlayer";
 const STATE_CLASS: &str = "ActorAnimationControllerStatePlayer";
 const SKELETAL_CLASS: &str = "ActorSkeletalAnimationPlayer";
-/// `ActorAnimationPlayer.h` declares 11 virtuals; the three players add none.
 const PLAYER_SLOTS: usize = 11;
 
-/// `AnimationComponentGroupType` values.
 const CLIENT_HUD: u32 = 1;
 const SERVER: u32 = 2;
 const FIRST_PERSON: u32 = 5;
-/// `AnimationComponentID`: the owner's actor unique id in the low 54 bits; the attachable
-/// index and sub-client id above it (`AnimationComponentID.h`).
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/world/actor/animation/AnimationComponentID.h
 const ACTOR_BITS: u64 = (1 << 54) - 1;
 const GROUPS: usize = 6;
 
-/// Search windows for each calibrated block, in bytes from the object start.
 const BACK_BLOCK: (usize, usize) = (768, 1024);
 const PLAYERS_BLOCK: (usize, usize) = (16, 64);
 const NAME_BLOCK: (usize, usize) = (8, 56);
 const STATES_BLOCK: (usize, usize) = (80, 232);
 const STATE_OWNER_BLOCK: (usize, usize) = (80, 200);
 const STATE_ANIMATIONS_SPAN: usize = 96;
-/// From `mAnimationComponentInitialized` back to `mChildAnimationComponents` and
-/// `mBoneOrientations`, and on to the fields after it.
 const CHILDREN_BEFORE: usize = 88;
 const BONES_BEFORE: usize = 64;
 const GROUP_AFTER: usize = 4;
 const OWNER_AFTER: usize = 8;
 const FRAME_AFTER: usize = 16;
 const APPLY_AFTER: usize = 32;
-/// `mCurrStateIndex` and `mLastStateIndex` before the state player vector.
 const STATE_INDEX_BEFORE: usize = 24;
 const LAST_STATE_INDEX_BEFORE: usize = 20;
-/// `mStateTime` after the state's animation vector.
 const STATE_TIME_AFTER: usize = 24;
-/// `ChildAnimationComponentInfo`: size, and its `shared_ptr<AnimationComponent>`.
 const CHILD_INFO: usize = 80;
 const CHILD_POINTER: usize = 64;
 
-/// Bounds.
 const MAX_PLAYERS: usize = 128;
 const MAX_CHILDREN: usize = 16;
 const MAX_STATES: usize = 128;
@@ -105,14 +65,10 @@ const MAX_NAME: usize = 256;
 const MAX_DEPTH: usize = 2;
 const MAX_TRACKED: usize = 32;
 const MAX_FRAME: i64 = 1 << 40;
-/// `mLastUpdateFrame` of a component the game has not updated yet, such as one on a menu.
 const NEVER_UPDATED: i64 = -1;
 const MAX_STATE_TIME: f32 = 1.0e7;
-/// Calls that may try to calibrate before the capability gives up.
 const MAX_CALIBRATIONS: u32 = 5000;
-/// A tracked component unseen this long is dropped.
 const FORGET: Duration = Duration::from_secs(10);
-/// How often a tracked parent's child list is refreshed.
 const CHILD_REFRESH: Duration = Duration::from_millis(200);
 const DEFAULT_WAIT: Duration = Duration::from_millis(250);
 const MAX_WAIT: Duration = Duration::from_secs(2);
@@ -122,7 +78,6 @@ type VisitApplyContext =
 
 static ORIGINAL_APPLY: AtomicUsize = AtomicUsize::new(0);
 
-/// Primary vtable addresses the reads recognize.
 struct Classes {
     component: usize,
     controller: Option<usize>,
@@ -138,7 +93,6 @@ impl Classes {
 
 static CLASSES: OnceLock<Classes> = OnceLock::new();
 
-/// Component and player offsets found on live objects.
 #[derive(Clone, Copy, Debug)]
 struct Layout {
     players: usize,
@@ -153,24 +107,16 @@ impl Layout {
 }
 
 static LAYOUT: OnceLock<Layout> = OnceLock::new();
-/// `mAnimationComponentGroupType` once the layout is known; zero until then. The hot path
-/// reads only this.
 static GROUP_AT: AtomicUsize = AtomicUsize::new(0);
 static CALIBRATIONS: AtomicU32 = AtomicU32::new(0);
 static CALIBRATING: Mutex<()> = Mutex::new(());
 
-/// Controller offsets, found on the first controller read: the state player vector, and
-/// `mOwner` inside a state player.
 static CONTROLLER: OnceLock<(usize, usize)> = OnceLock::new();
-/// `mAnimationPlayers` inside a state player, found on the first state that plays one.
 static STATE_ANIMATIONS: OnceLock<usize> = OnceLock::new();
 
 static VISITS: [AtomicU64; GROUPS] = [const { AtomicU64::new(0) }; GROUPS];
 static FRAME: AtomicI64 = AtomicI64::new(0);
-/// The local player's actor id, from the last client HUD or first-person component seen (our
-/// inference that no other actor has those); zero before.
 static LOCAL_ACTOR: AtomicU64 = AtomicU64::new(0);
-/// Children of tracked components with their parent, so their own calls are tracked too.
 static CHILDREN: [(AtomicUsize, AtomicUsize); MAX_TRACKED] =
     [const { (AtomicUsize::new(0), AtomicUsize::new(0)) }; MAX_TRACKED];
 
@@ -197,7 +143,6 @@ struct Entry {
     apply: Stat,
     last_seen: Instant,
     children_read: Option<Instant>,
-    /// The request generation it answered, when, and what it read.
     read: Option<(u64, Instant, AnimationComponent)>,
 }
 
@@ -264,15 +209,13 @@ unsafe extern "system" fn apply_hook(
     observe(this as usize);
 }
 
-/// Runs on every hooked call: two field reads, then work only for tracked components.
 fn observe(this: usize) {
     let group_at = GROUP_AT.load(Ordering::Acquire);
     if group_at == 0 {
         calibrate(this);
         return;
     }
-    // SAFETY: `this` is the live component the game just called through its own vtable, and
-    // the calibrated fields lie inside every `AnimationComponent`.
+    // SAFETY: `this` is the live component the game just called through its own vtable, and the calibrated fields lie inside every `AnimationComponent`.
     let (group, owner, frame) = unsafe {
         (
             ((this + group_at) as *const u32).read(),
@@ -299,7 +242,6 @@ fn observe(this: usize) {
     }
 }
 
-/// Record a call of a tracked component and read it when a request waits for it.
 fn track(this: usize, group: u32, child: bool) {
     let now = Instant::now();
     let wanted = WANTED.load(Ordering::Acquire);
@@ -373,7 +315,6 @@ fn track(this: usize, group: u32, child: bool) {
     READ_DONE.notify_all();
 }
 
-/// Make [`CHILDREN`] list the current children of `parent`.
 fn remember_children(memory: &mut Memory, classes: &Classes, layout: &Layout, parent: usize) {
     let current = children(memory, classes, layout, parent);
     forget_children(|owner, child| owner == parent && !current.contains(&child));
@@ -393,7 +334,6 @@ fn remember_children(memory: &mut Memory, classes: &Classes, layout: &Layout, pa
     }
 }
 
-/// Free the [`CHILDREN`] slots whose (parent, child) `drop` accepts.
 fn forget_children(drop: impl Fn(usize, usize) -> bool) {
     for (child, owner) in &CHILDREN {
         let known = child.load(Ordering::Acquire);
@@ -404,7 +344,6 @@ fn forget_children(drop: impl Fn(usize, usize) -> bool) {
     }
 }
 
-/// The child component pointers of `component`.
 fn children(
     memory: &mut Memory,
     classes: &Classes,
@@ -427,7 +366,6 @@ fn children(
         .collect()
 }
 
-/// FNV-1 as `HashedString::computeHash` computes it: multiply, then xor the signed byte.
 fn hashed(text: &[u8]) -> u64 {
     if text.is_empty() {
         return 0;
@@ -437,7 +375,6 @@ fn hashed(text: &[u8]) -> u64 {
     })
 }
 
-/// The raw bytes of the MSVC `std::string` at `address`, at most `max`.
 fn raw_string(memory: &mut Memory, address: usize, max: usize) -> Option<Vec<u8>> {
     let (buffer, size, capacity) = memory.read::<([u8; 16], usize, usize)>(address)?;
     if capacity < size || capacity > 1 << 30 || size > max {
@@ -455,7 +392,6 @@ fn raw_string(memory: &mut Memory, address: usize, max: usize) -> Option<Vec<u8>
     Some(unsafe { std::slice::from_raw_parts(data as *const u8, size) }.to_vec())
 }
 
-/// The `HashedString` at `address`, when its stored hash matches its text.
 fn hashed_string(memory: &mut Memory, address: usize) -> Option<String> {
     let hash = memory.read::<u64>(address)?;
     let text = raw_string(memory, address + 8, MAX_NAME)?;
@@ -463,7 +399,6 @@ fn hashed_string(memory: &mut Memory, address: usize) -> Option<String> {
         .then(|| String::from_utf8_lossy(&text).into_owned())
 }
 
-/// The shared pointers' targets in the vector at `address` whose vtable passes `known`.
 fn pointers(
     memory: &mut Memory,
     address: usize,
@@ -483,7 +418,6 @@ fn pointers(
         .collect()
 }
 
-/// The single offset in `range` (8-byte steps) that `test` accepts.
 fn unique(range: (usize, usize), mut test: impl FnMut(usize) -> bool) -> Result<Option<usize>, ()> {
     let mut found = None;
     for offset in (range.0..=range.1).step_by(8) {
@@ -497,13 +431,10 @@ fn unique(range: (usize, usize), mut test: impl FnMut(usize) -> bool) -> Result<
     Ok(found)
 }
 
-/// Whether `frame` can be an `mLastUpdateFrame`.
 fn plausible_frame(frame: i64) -> bool {
     frame == NEVER_UPDATED || (0..MAX_FRAME).contains(&frame)
 }
 
-/// Find the component layout on `this`. Many components get a try; one with players and a
-/// readable field block settles it.
 fn calibrate(this: usize) {
     let Some(classes) = CLASSES.get() else {
         return;
@@ -548,7 +479,6 @@ fn calibrate(this: usize) {
         {
             return false;
         }
-        // MSVC `std::unordered_map`: the max load factor, then the node list's head and size.
         let Some([factor, sentinel, size]) = memory.read::<[usize; 3]>(at - BONES_BEFORE) else {
             return false;
         };
@@ -590,7 +520,6 @@ fn calibrate(this: usize) {
     }) else {
         return;
     };
-    // The friendly name: the offset whose hash matches its text on every player.
     let name = unique(NAME_BLOCK, |at| {
         players.iter().all(|(player, _)| {
             memory.object(*player, at + 40) && hashed_string(&mut memory, player + at).is_some()
@@ -621,7 +550,6 @@ fn calibrate(this: usize) {
     );
 }
 
-/// Find the controller layout on `controller`, whose first state player points back at it.
 fn controller_layout(
     memory: &mut Memory,
     classes: &Classes,
@@ -663,7 +591,6 @@ fn controller_layout(
     Some(*CONTROLLER.get_or_init(|| layout))
 }
 
-/// Find `mAnimationPlayers` on `state` whose controller owner sits at `owner`.
 fn state_animations(
     memory: &mut Memory,
     classes: &Classes,
@@ -791,7 +718,6 @@ fn read_player(
     }) else {
         return read;
     };
-    // The code also accepts -1 as an unset index.
     let in_range = |index: &i32| (-1..states.len() as i32).contains(index);
     read.state_index = memory
         .read::<i32>(player + states_at - STATE_INDEX_BEFORE)
@@ -827,9 +753,6 @@ fn read_player(
     read
 }
 
-/// Ask every tracked component for a read on its next evaluation, wait up to `wait`, and
-/// return the local player's components, each with its attachables. `actor`, the local
-/// player's unique id, replaces the one learned from HUD and first-person components.
 pub fn read(wait: Option<u32>, actor: Option<i64>) -> PlayerRender {
     if let Some(actor) = actor {
         LOCAL_ACTOR.store(actor as u64 & ACTOR_BITS, Ordering::Relaxed);
@@ -844,7 +767,6 @@ pub fn read(wait: Option<u32>, actor: Option<i64>) -> PlayerRender {
     };
     loop {
         let now = Instant::now();
-        // Nothing tracked yet: the first evaluations may still come within the wait.
         let answered = !entries.is_empty()
             && entries.iter().all(|(_, entry)| {
                 entry

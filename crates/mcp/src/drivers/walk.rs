@@ -1,10 +1,3 @@
-//! Walking the connected player to a point along a path. The walker plans with
-//! [`path::find`] over cells from the best [`terrain`] source, then follows the path's
-//! waypoints: the [`Camera`] turns the view toward the next one in eased steps, key.forward
-//! walks while the view roughly faces it, and key.jump climbs a ledge. It plans again when
-//! the goal moves, the player leaves the path or gets stuck, up to [`MAX_REPLANS`] times.
-//! Without a block source it walks straight at the goal and says so.
-
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -23,44 +16,27 @@ use crate::{
     world::{World, facing},
 };
 
-/// Eye height of a standing player.
 pub const EYE_HEIGHT: f64 = 1.62;
-/// How far around the start a path may go, in blocks.
 const PATH_RADIUS: i64 = 32;
-/// The most spots one search expands: with the Bridge pack's cheap reads, and with test
-/// commands, where every new box costs 64 commands.
 const BRIDGE_NODES: usize = 6000;
 const COMMAND_NODES: usize = 2500;
-/// How long one search may take with each source.
 const BRIDGE_PLAN_TIME: Duration = Duration::from_millis(1500);
 const COMMAND_PLAN_TIME: Duration = Duration::from_secs(6);
-/// The most plans after the first.
 pub const MAX_REPLANS: u32 = 6;
-/// How close the feet must come to a waypoint, horizontally, to head for the next one.
 const WAYPOINT_REACHED: f64 = 0.45;
-/// How far off its path the player may get before it plans again.
 const OFF_PATH: f64 = 2.0;
-/// How far, in degrees, the view may still be off the way for key.forward to stay down;
-/// beyond it the player stops and turns first, as a person would.
 const WALK_ANGLE: f64 = 60.0;
-/// How close to a ledge, horizontally, the player jumps.
 const JUMP_DISTANCE: f64 = 1.6;
-/// How long key.jump stays down for one jump.
 const JUMP_HOLD: Duration = Duration::from_millis(250);
-/// Walking that moves less than [`STUCK_MOVE`] blocks in this long is stuck.
 const STUCK_WINDOW: Duration = Duration::from_millis(900);
 const STUCK_MOVE: f64 = 0.3;
-/// The view's pitch while walking stays within this, in degrees.
 const WALK_PITCH: f64 = 30.0;
-/// How far ahead walking without a block source looks for water or lava, in blocks.
 const LIQUID_LOOKAHEAD: f64 = 0.8;
 
-/// Where the player stands and looks.
 #[derive(Clone, Copy, Debug)]
 pub struct Pose {
     pub feet: [f64; 3],
     pub yaw: f64,
-    /// `None` when the read gives no pitch (querytarget).
     pub pitch: Option<f64>,
 }
 
@@ -70,12 +46,9 @@ impl Pose {
     }
 }
 
-/// Reads the connected player's pose: the Bridge pack's state, else the unstable layer's
-/// native player read, else querytarget (no pitch).
 pub struct PoseReader {
     world: World,
     bridge: bool,
-    /// Whether the native read answered; `None` before the first try.
     native: Option<bool>,
 }
 
@@ -88,7 +61,6 @@ impl PoseReader {
         }
     }
 
-    /// Where the reads come from: bridge, native or command.
     pub fn source(&self) -> &'static str {
         match (self.bridge, self.native) {
             (true, _) => "bridge",
@@ -136,37 +108,26 @@ impl PoseReader {
     }
 }
 
-/// Where cells come from now.
 enum Terrain {
-    /// Not chosen yet: the first plan tries the best source.
     Unread,
     Grid(Grid<Box<dyn path::Blocks>>, &'static str),
-    /// No source answered: walk straight at the goal.
     Straight,
 }
 
-/// Why walking ended before the goal.
 pub enum Walked {
     Arrived,
-    /// No way on: the note says why.
     Blocked(String),
-    /// Water or lava one step ahead while walking straight: its id and block.
     Liquid(String, [i64; 3]),
 }
 
-/// What the walker asks of a walk.
 #[derive(Clone, Copy, Debug)]
 pub struct Gait {
-    /// Horizontal distance to the goal that counts as arrived.
     pub radius: f64,
-    /// Whether paths may cross water; without a block source, whether to walk into it.
     pub water: bool,
     pub sprint: bool,
-    /// key.jump stays held for the whole walk (the caller's jump), so the walker leaves it.
     pub jump_held: bool,
 }
 
-/// Follows a path to a goal; see the module docs.
 pub struct Walker {
     world: World,
     bridge: bool,
@@ -174,36 +135,25 @@ pub struct Walker {
     terrain: Terrain,
     pub reader: PoseReader,
     pub camera: Camera,
-    /// Waypoints of the current plan, as points at the middle of their blocks' floors.
     waypoints: Vec<[f64; 3]>,
-    /// Where the current plan starts, and its search result.
     plan: Option<([f64; 3], Plan, Vec<[i64; 3]>)>,
     next: usize,
-    /// The goal the current plan was made for.
     planned_for: Option<[f64; 3]>,
-    /// Plans after the first, for any reason.
     pub replans: u32,
-    /// Time spent planning, all plans together.
     planning: Duration,
-    /// Plans made because the player got stuck or left its path; [`MAX_REPLANS`] caps them.
     retries: u32,
-    /// Whether key.forward is down.
     walking: bool,
     jump_until: Option<Instant>,
-    /// When and where the player last moved by [`STUCK_MOVE`].
     progress: Option<(Instant, [f64; 3])>,
     stuck: u32,
     pub notes: Vec<String>,
     pub last: Option<Pose>,
 }
 
-/// Horizontal distance.
 fn flat(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a[0] - b[0]).hypot(a[2] - b[2])
 }
 
-/// How far along the segment from `a` to `b` the point `at` lies, horizontally: 0 at `a`, 1
-/// at `b`, more past it.
 fn along(at: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
     let (dx, dz) = (b[0] - a[0], b[2] - a[2]);
     let length = dx * dx + dz * dz;
@@ -213,7 +163,6 @@ fn along(at: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
     ((at[0] - a[0]) * dx + (at[2] - a[2]) * dz) / length
 }
 
-/// Horizontal distance from `at` to the segment from `a` to `b`.
 fn off_segment(at: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
     let share = along(at, a, b).clamp(0.0, 1.0);
     flat(
@@ -251,14 +200,10 @@ impl Walker {
         }
     }
 
-    /// Change how close counts as arrived, as a fight does between targets.
     pub fn set_radius(&mut self, radius: f64) {
         self.gait.radius = radius;
     }
 
-    /// Whether the player can stand at `at` (a point at its feet' level): ground under it and
-    /// room for its body, from the block source. True when no source answers, since nothing
-    /// tells.
     pub fn ground_at(&mut self, at: [f64; 3]) -> bool {
         if matches!(self.terrain, Terrain::Unread) {
             self.terrain = self.first_source();
@@ -274,8 +219,6 @@ impl Walker {
         path::stand(grid, cell, self.gait.water).map_or(true, |found| found.is_some())
     }
 
-    /// Walk to a new goal from here on: the path and the retries start over, the blocks read
-    /// so far and the camera stay.
     pub fn retarget(&mut self) {
         self.waypoints.clear();
         self.plan = None;
@@ -284,8 +227,6 @@ impl Walker {
         self.progress = None;
     }
 
-    /// One step toward `goal` from `pose`: plan if needed, turn, walk, jump. `Some` once it
-    /// arrived or cannot go on; the keys stay as they are until [`Walker::release`].
     pub fn step(
         &mut self,
         game: &mut dyn Game,
@@ -319,8 +260,6 @@ impl Walker {
         self.watch_progress(game, pose)
     }
 
-    /// Plan when there is no plan yet, the goal moved, or the player left the path; then
-    /// move on along the waypoints. `Some` when no way is left.
     fn keep_planned(&mut self, pose: Pose, goal: [f64; 3]) -> Result<Option<Walked>> {
         let moved = self
             .planned_for
@@ -334,14 +273,12 @@ impl Walker {
         }
         while self.next + 1 < self.waypoints.len() && self.reached(pose) {
             self.next += 1;
-            // Reaching a waypoint is progress: the retries count again from here.
             self.retries = 0;
         }
         let at_end = self.next + 1 == self.waypoints.len()
             && flat(pose.feet, self.waypoints[self.next]) < WAYPOINT_REACHED;
         let partial = self.plan.as_ref().is_some_and(|(_, plan, _)| !plan.reached);
         if at_end && partial {
-            // The end of a path that stopped short: plan on from here.
             return self.plan(pose, goal, false);
         }
         if matches!(self.terrain, Terrain::Straight) {
@@ -351,7 +288,6 @@ impl Walker {
         Ok(None)
     }
 
-    /// Where the current leg of the path starts: the plan's start or the waypoint before.
     fn leg_start(&self) -> [f64; 3] {
         match (self.next, &self.plan) {
             (0, Some((start, _, _))) => *start,
@@ -360,9 +296,6 @@ impl Walker {
         }
     }
 
-    /// Whether the player is done with the current waypoint: close to it, or past it along
-    /// its leg on its level (a jump or a turn can carry the player beyond it, and walking back
-    /// would look odd).
     fn reached(&self, pose: Pose) -> bool {
         let point = self.waypoints[self.next];
         flat(pose.feet, point) < WAYPOINT_REACHED
@@ -370,8 +303,6 @@ impl Walker {
                 && (pose.feet[1] - point[1]).abs() < 0.6)
     }
 
-    /// Plan from `pose` to `goal`, choosing the block source on the first plan; `retry` when
-    /// the last plan failed the player (stuck, off the path). `Some` when no way leads on.
     fn plan(&mut self, pose: Pose, goal: [f64; 3], retry: bool) -> Result<Option<Walked>> {
         self.next = 0;
         if matches!(self.terrain, Terrain::Unread) {
@@ -475,7 +406,6 @@ impl Walker {
         Ok(None)
     }
 
-    /// The best block source: the Bridge pack's grid, else test commands.
     fn first_source(&self) -> Terrain {
         if self.bridge {
             Terrain::Grid(
@@ -498,7 +428,6 @@ impl Walker {
         )
     }
 
-    /// Hold or release key.forward (with key.sprint when asked).
     fn press(&mut self, game: &mut dyn Game, walk: bool) -> Result<()> {
         if walk == self.walking {
             return Ok(());
@@ -517,7 +446,6 @@ impl Walker {
         })
     }
 
-    /// Jump at a ledge ahead, and let go of key.jump once the jump is under way.
     fn jump(&mut self, game: &mut dyn Game, pose: Pose, aim: [f64; 3]) -> Result<()> {
         if self.gait.jump_held {
             return Ok(());
@@ -547,8 +475,6 @@ impl Walker {
         Ok(())
     }
 
-    /// Notice a walk that stopped moving: jump once, then plan again with the blocks around
-    /// the player read afresh. Without a block source a stuck walk ends.
     fn watch_progress(&mut self, game: &mut dyn Game, pose: Pose) -> Result<Option<Walked>> {
         if !self.walking {
             self.progress = None;
@@ -588,7 +514,6 @@ impl Walker {
         }
     }
 
-    /// Let go of the keys the walk holds.
     pub fn release(&mut self, game: &mut dyn Game) -> Result<()> {
         if self.walking || self.jump_until.is_some() {
             game.input(InputRequest {
@@ -606,8 +531,6 @@ impl Walker {
         Ok(())
     }
 
-    /// The water or lava block one step ahead of `pose` toward `goal`, at the feet or (over
-    /// air) just below them, with its block coordinates; needs the Bridge pack.
     fn liquid_ahead(&self, pose: Pose, goal: [f64; 3]) -> Result<Option<(String, [i64; 3])>> {
         let (yaw, _) = facing(pose.feet, goal);
         let radians = yaw.to_radians();
@@ -635,8 +558,6 @@ impl Walker {
         Ok(None)
     }
 
-    /// The path for the reply: {source, waypoints, length, reached, bound, expanded, replans}
-    /// and the camera.
     pub fn evidence(&self) -> Value {
         let source = match &self.terrain {
             Terrain::Grid(_, source) => *source,
@@ -661,7 +582,6 @@ impl Walker {
         path
     }
 
-    /// Notes on how the walk went: the source fallbacks and the camera's.
     pub fn take_notes(&mut self) -> Vec<String> {
         let mut notes = std::mem::take(&mut self.notes);
         if matches!(self.terrain, Terrain::Straight) {

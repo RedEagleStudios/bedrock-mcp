@@ -1,8 +1,3 @@
-//! The summary block of a finished sequence: per target entity, the actions aimed at it, how
-//! many hit, which run killed it and how it ended, with why unconfirmed actions failed. Deaths
-//! and hurts come from the Bridge pack's events, or without the pack from the `native` events
-//! of the sequence's [`Tracker`].
-
 use std::{collections::BTreeMap, time::Duration};
 
 use serde_json::{Map, Value, json};
@@ -14,18 +9,14 @@ use crate::{
     world::World,
 };
 
-/// The most events the summary reads.
 const MAX_EVENTS: usize = 2000;
-/// Actions that hit or miss their target.
 const STRIKES: [&str; 3] = ["attack", "entity_interact", "item_use"];
-/// What the summary counts as a hit, for its readers.
 const HITS_MEAN: &str = "An attack or entity_interact hits when the game confirmed it on the \
     target. An item_use (a throw or shot) hits when its projectile hit the target or the \
     target was hurt after the use and before the next use aimed at it; a confirmed throw that \
     hurt nothing is a miss. An action that never went out (out of reach, blocked, no item, on \
     cooldown, its projectile still out) is neither a hit nor a miss; reasons counts it. Actions \
     that went out after the target died count as after_death, not as misses.";
-/// Reasons that mean nothing was pressed or thrown.
 const HELD_BACK: [&str; 6] = [
     "out_of_reach",
     "blocked",
@@ -35,7 +26,6 @@ const HELD_BACK: [&str; 6] = [
     "target_dead",
 ];
 
-/// An entity a spawn step summoned.
 pub struct Spawned {
     pub id: String,
     pub label: Option<String>,
@@ -43,15 +33,11 @@ pub struct Spawned {
     pub kind: Value,
 }
 
-/// Where the summary reads how each target ended.
 pub enum Ends<'a> {
-    /// The Bridge pack's entity read.
     Bridge,
-    /// The native tracker's last read of each target.
     Native(&'a Tracker),
 }
 
-/// One action of a step: the step itself, or one run of a repeated step.
 struct Action<'a> {
     step: u64,
     run: Option<u64>,
@@ -65,7 +51,6 @@ impl Action<'_> {
         self.value["outcome"]["confirmed"] == true
     }
 
-    /// The game tick the action's input went out on, or its confirming event's.
     fn tick(&self) -> Option<u64> {
         let outcome = &self.value["outcome"];
         outcome["evidence"]["acted_tick"]
@@ -73,7 +58,6 @@ impl Action<'_> {
             .or(outcome["tick"].as_u64())
     }
 
-    /// Why it was not confirmed; `None` when it was.
     fn reason(&self) -> Option<&str> {
         reason_of(self.value)
     }
@@ -90,9 +74,6 @@ impl Action<'_> {
     }
 }
 
-/// Why an action (a step entry, or one run of a repeated step) was not confirmed: `error`,
-/// `interrupted`, its outcome's reason class or `no_event`; `None` when it was confirmed or
-/// never acted.
 fn reason_of(action: &Value) -> Option<&str> {
     if action.get("error").is_some() {
         return Some("error");
@@ -110,13 +91,10 @@ fn reason_of(action: &Value) -> Option<&str> {
     )
 }
 
-/// What went wrong with an action that acted: its [`reason_of`], else `expect_unmet` when it
-/// missed its expect.
 fn problem(action: &Value) -> Option<&str> {
     reason_of(action).or_else(|| (action["expect"]["met"] == false).then_some("expect_unmet"))
 }
 
-/// Every action the steps ran, in step order.
 fn actions(steps: &Value) -> Vec<Action<'_>> {
     let mut found = Vec::new();
     for entry in steps.as_array().into_iter().flatten() {
@@ -124,7 +102,6 @@ fn actions(steps: &Value) -> Vec<Action<'_>> {
         let action = entry["action"].as_str().unwrap_or_default();
         let target = entry["target"].as_str();
         match entry["runs"].as_array() {
-            // A run skipped because its target was already dead did not act.
             Some(runs) => found.extend(runs.iter().filter(|run| run.get("skipped").is_none()).map(
                 |run| Action {
                     step,
@@ -147,7 +124,6 @@ fn actions(steps: &Value) -> Vec<Action<'_>> {
     found
 }
 
-/// The mobs fight steps fought: each with its step's index, as the fight's evidence lists it.
 fn fought(steps: &Value) -> Vec<(u64, &Value)> {
     steps
         .as_array()
@@ -165,13 +141,10 @@ fn fought(steps: &Value) -> Vec<(u64, &Value)> {
         .collect()
 }
 
-/// The ids an event names as `field.id`.
 fn id_of<'a>(event: &'a HubEvent, field: &str) -> Option<&'a str> {
     event.body[field]["id"].as_str()
 }
 
-/// The deaths, hits and hurts of `targets` since `since`, from the Bridge pack or the native
-/// tracker.
 fn events(game: &mut dyn Game, since: &EventCursor, targets: &[&str]) -> Vec<HubEvent> {
     let wanted = |event: &HubEvent| {
         matches!(event.source, Source::Bridge | Source::Native)
@@ -199,7 +172,6 @@ fn events(game: &mut dyn Game, since: &EventCursor, targets: &[&str]) -> Vec<Hub
     found
 }
 
-/// How a target ended: dead, alive with its health, or gone from the world.
 fn final_state(world: &World, id: &str, died: bool, ends: &Ends) -> Value {
     if died {
         return json!({ "state": "dead" });
@@ -231,8 +203,6 @@ fn count(counts: &mut Map<String, Value>, class: &str) {
     *entry = (entry.as_u64().unwrap_or(0) + 1).into();
 }
 
-/// The summary of `steps`, a finished sequence's step entries; `since` is where its events
-/// start.
 pub fn summarize(
     game: &mut dyn Game,
     world: &World,
@@ -250,7 +220,6 @@ pub fn summarize(
             ids.push(target);
         }
     }
-    // A target whose every action was skipped still gets its line.
     for entry in steps.as_array().into_iter().flatten() {
         if let Some(target) = entry["target"].as_str()
             && !ids.contains(&target)
@@ -258,7 +227,6 @@ pub fn summarize(
             ids.push(target);
         }
     }
-    // A fight step finds its mobs as it goes: each one it fought is a target too.
     let fought = fought(steps);
     for (_, target) in &fought {
         if let Some(id) = target["id"].as_str()
@@ -297,7 +265,6 @@ pub fn summarize(
             .iter()
             .find(|event| event.name == "entity_die" && id_of(event, "entity") == Some(*id));
         let died = death.and_then(|event| event.tick);
-        // An action that went out after the target died had nothing to hit: not a miss.
         let (strikes, after_death): (Vec<&&Action>, Vec<&&Action>) = aimed
             .iter()
             .filter(|action| STRIKES.contains(&action.action))
@@ -313,7 +280,6 @@ pub fn summarize(
             .iter()
             .filter(|(_, target)| target["id"].as_str() == Some(*id))
             .collect();
-        // A fight counts its own hits and misses: its swings are not separate actions.
         let fight_hits: u64 = fights
             .iter()
             .filter_map(|(_, target)| target["hits"].as_u64())
@@ -327,8 +293,6 @@ pub fn summarize(
         for (at, action) in strikes.iter().enumerate() {
             let hit = match action.action {
                 "item_use" => {
-                    // A use hits when its projectile or swing hurts the target before the next
-                    // use aimed at it.
                     let from = action.tick();
                     let until = strikes[at + 1..].iter().find_map(|next| next.tick());
                     action.confirmed()
@@ -432,11 +396,6 @@ pub fn summarize(
     })
 }
 
-/// One line per step entry that did not go as planned: skipped, failed, unconfirmed or missed
-/// its expect. A line is `{index, action, target, ok: false}` with `confirmed` (whether the
-/// game confirmed the action), `reason` (a reason class, `expect_unmet`, or `skipped` with the
-/// skip's text) and `error` for an error; a repeated step's line counts its `runs` and `failed`
-/// runs with `reasons {class: count}` instead.
 pub fn failed_steps(steps: &Value) -> Vec<Value> {
     steps
         .as_array()
@@ -468,7 +427,6 @@ fn failed_line(entry: &Value) -> Option<Value> {
         }
         return Some(line);
     };
-    // A run skipped because its target was already dead did not act.
     let acted: Vec<&Value> = runs
         .iter()
         .filter(|run| run.get("skipped").is_none())
@@ -495,7 +453,6 @@ fn failed_line(entry: &Value) -> Option<Value> {
     Some(line)
 }
 
-/// The summary without what the default reply leaves out: its targets and totals.
 pub fn brief(summary: &Value) -> Value {
     json!({ "targets": summary["targets"], "totals": summary["totals"] })
 }

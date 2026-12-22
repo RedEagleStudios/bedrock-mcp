@@ -1,6 +1,3 @@
-//! Session behaviour with the unstable layer: live data when it works, the stable
-//! behaviour plus a note when it does not.
-
 use std::{
     fs,
     path::PathBuf,
@@ -27,7 +24,6 @@ struct Fixture {
     _dir: TestDir,
 }
 
-/// A session on a scratch prefix with a stable agent attached and a scripted unstable host.
 fn setup(script: Script) -> Fixture {
     let dir = TestDir::new("session");
     let prefix = dir.path().join("pfx");
@@ -79,7 +75,6 @@ fn content_log_falls_back_to_the_file_with_a_note() {
     assert_eq!(reply["source"], "file");
     assert_eq!(reply["entries"][0]["message"], "boom");
     assert!(notes(&reply).contains("missing"), "{reply}");
-    // A live cursor from an earlier session still answers, from the file's start.
     let reply = call(
         &mut fixture.session,
         "content_log_read",
@@ -125,7 +120,6 @@ fn content_log_reads_live_entries_with_live_cursors() {
     assert_eq!(reply["entries"][0]["message"], "bad");
     assert_eq!(reply["entries"][0]["level_name"], "error");
 
-    // A file cursor keeps reading the file in auto mode; source file always reads it.
     let reply = call(
         &mut fixture.session,
         "content_log_read",
@@ -157,7 +151,6 @@ fn content_log_survives_a_broken_live_connection() {
         "10:00:00[A][warning]-kept\n\n",
     )
     .unwrap();
-    // Status on load succeeds; the content-log request finds the connection gone.
     fixture.script.lock().unwrap().disconnect_after = Some(1);
     let reply = call(
         &mut fixture.session,
@@ -193,8 +186,6 @@ fn screen_waits_use_the_top_of_a_stack_and_need_the_screens_capability() {
             .is_err()
     );
 
-    // Screens capability not active (in a new game process): the wait fails at once and says
-    // why.
     {
         let mut script = fixture.script.lock().unwrap();
         script.capabilities = vec![(
@@ -380,7 +371,6 @@ fn ocr_arguments_are_checked_before_the_game_is_needed() {
         .contains("positive")
     );
     assert!(error("wait_until", json!({"condition": {"text": {}}})).contains("contains"));
-    // Valid arguments get as far as needing the game.
     assert!(
         error(
             "frame_capture",
@@ -404,7 +394,6 @@ fn player_get_scene_save_and_game_status_read_the_player_natively_without_the_br
     script.stacks = vec![stack(&["in_game_play_screen", "hud_screen"])];
     let mut fixture = setup(script);
 
-    // No WebSocket: the native read answers alone and says what commands would add.
     let player = call(&mut fixture.session, "player_get", json!({}));
     assert_eq!(player["source"], "native", "{player}");
     assert_eq!(
@@ -421,7 +410,6 @@ fn player_get_scene_save_and_game_status_read_the_player_natively_without_the_br
     assert_eq!(player["dimension"], "minecraft:overworld");
     assert!(notes(&player).contains("velocity"), "{player}");
     assert!(notes(&player).contains("not connected"), "{player}");
-    // A named player that is not on the server fails over to commands, which need the game.
     let error = fixture
         .session
         .call("player_get", json!({"actor": "Bob"}))
@@ -429,7 +417,6 @@ fn player_get_scene_save_and_game_status_read_the_player_natively_without_the_br
         .to_string();
     assert!(error.contains("not running"), "{error}");
 
-    // scene_save without at stores the native feet position.
     let shared = fixture.data.join("Users/Shared/games/com.mojang");
     crate::worlds::fake::world(&shared, "demo", "Demo", None);
     let saved = call(&mut fixture.session, "scene_save", json!({"name": "start"}));
@@ -439,8 +426,6 @@ fn player_get_scene_save_and_game_status_read_the_player_natively_without_the_br
         json!({ "x": 1.5, "y": 64.0, "z": -2.5, "yaw": 90.0, "pitch": 10.0, "dimension": "minecraft:overworld" })
     );
 
-    // game_status's world block (built only while the game runs) gains the native player;
-    // a block the Bridge pack answered stays as it is.
     let world = fixture.session.with_native_player(None).unwrap();
     assert_eq!(world["player"]["source"], "native", "{world}");
     assert_eq!(world["player"]["selectedSlot"], 2);

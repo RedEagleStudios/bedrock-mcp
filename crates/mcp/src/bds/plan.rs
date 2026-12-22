@@ -1,6 +1,3 @@
-//! How many servers this machine can run at once, how a run's tests split across shards, and
-//! where a shard places each test's structure.
-
 use std::{fs, path::Path};
 
 use serde_json::{Value, json};
@@ -8,25 +5,18 @@ use serde_json::{Value, json};
 use super::discover::Registered;
 use crate::nbt::{self, Tag};
 
-/// What one server costs: about this much memory, and this many cores to stay responsive.
 pub const SERVER_MEMORY_MB: u64 = 500;
 pub const CORES_PER_SERVER: usize = 2;
-/// Servers at once, whatever the machine.
 pub const MAX_SERVERS: usize = 8;
-/// Servers one call may ask for in total; more run in waves of at most `max_servers`.
 pub const MAX_REQUESTED: usize = 32;
-/// The smallest grid cell for a test structure, and the space between neighbours.
 const MIN_CELL: i32 = 16;
 const CELL_GAP: i32 = 8;
-/// Structure files larger than this are not read for their size.
 const MAX_STRUCTURE_BYTES: u64 = 16 << 20;
 const MAX_STRUCTURE_FILES: usize = 4_000;
 
-/// The machine's room for servers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Capacity {
     pub cores: usize,
-    /// Cores minus the one-minute load average, where the system reports one.
     pub free_cores: usize,
     pub free_memory_mb: Option<u64>,
     pub max_servers: usize,
@@ -38,7 +28,6 @@ impl Capacity {
         Self::from_parts(cores, load_average(), free_memory_mb())
     }
 
-    /// `max_servers` = free cores / 2 and free memory / 500 MB, within 1 and [`MAX_SERVERS`].
     pub fn from_parts(cores: usize, load: Option<f64>, free_memory_mb: Option<u64>) -> Self {
         let free_cores = match load {
             Some(load) => cores.saturating_sub(load.round().max(0.0) as usize),
@@ -88,7 +77,6 @@ fn free_memory_mb() -> Option<u64> {
     meminfo_available(&fs::read_to_string("/proc/meminfo").ok()?)
 }
 
-/// `MemAvailable:  123456 kB` → MB.
 #[cfg(any(target_os = "linux", test))]
 fn meminfo_available(text: &str) -> Option<u64> {
     let line = text
@@ -116,8 +104,6 @@ fn free_memory_mb() -> Option<u64> {
     None
 }
 
-/// One shard's tests in the order it runs them, as `runset` would: the tests without a batch
-/// together, then each batch in turn. The tests of one step run at the same time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShardPlan {
     pub steps: Vec<Vec<String>>,
@@ -129,9 +115,6 @@ impl ShardPlan {
     }
 }
 
-/// Split `tests` into at most `shards` shards. Tests of one batch stay together; groups go
-/// largest first to the shard with the fewest tests, and each shard keeps registration order.
-/// Fewer shards come back when there are fewer groups.
 pub fn plan_shards(tests: &[Registered], shards: usize) -> Vec<ShardPlan> {
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for (index, test) in tests.iter().enumerate() {
@@ -146,7 +129,6 @@ pub fn plan_shards(tests: &[Registered], shards: usize) -> Vec<ShardPlan> {
         }
     }
     let count = shards.clamp(1, groups.len().max(1));
-    // Stable: equal sizes keep registration order.
     groups.sort_by_key(|group| std::cmp::Reverse(group.len()));
     let mut planned: Vec<Vec<usize>> = vec![Vec::new(); count];
     for group in groups {
@@ -186,9 +168,6 @@ pub fn plan_shards(tests: &[Registered], shards: usize) -> Vec<ShardPlan> {
         .collect()
 }
 
-/// Offsets from the console's position for `count` structures in a square grid of `cell`
-/// blocks, so tests started one by one do not overlap (`/gametest run` places every test at
-/// the same spot).
 pub fn grid(count: usize, cell: i32) -> Vec<(i32, i32)> {
     let columns = (count as f64).sqrt().ceil().max(1.0) as usize;
     (0..count)
@@ -200,8 +179,6 @@ pub fn grid(count: usize, cell: i32) -> Vec<(i32, i32)> {
         .collect()
 }
 
-/// The grid cell for these behavior packs: the widest `.mcstructure` footprint plus a gap.
-/// Structures saved only in a world are not seen, so they must fit in the result.
 pub fn cell_size(packs: &[impl AsRef<Path>]) -> i32 {
     let mut widest = 0;
     let mut files = 0;
@@ -244,7 +221,6 @@ fn widest_structure(dir: &Path, files: &mut usize) -> i32 {
     widest
 }
 
-/// The larger of a structure's x and z size.
 fn structure_footprint(data: &[u8]) -> Option<i32> {
     let root = nbt::parse_compound(data).ok()?;
     let Some(Tag::List(_, size)) = root.get("size") else {
@@ -305,7 +281,6 @@ mod tests {
             .iter()
             .find(|shard| shard.tests().contains(&"demo:n1".to_owned()))
             .unwrap();
-        // The unbatched test runs first, then the batch as its own step.
         assert_eq!(night.steps.len(), 2);
         assert_eq!(night.steps[1], ["demo:n1", "demo:n2"]);
         assert_eq!(plan_shards(&tests[..2], 5).len(), 2);
@@ -337,7 +312,6 @@ mod tests {
             root_name: String::new(),
             root,
         };
-        // A .mcstructure is the level.dat body without its 8-byte header.
         fs::write(
             structures.join("big.mcstructure"),
             &level.to_bytes().unwrap()[8..],

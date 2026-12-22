@@ -1,13 +1,3 @@
-//! Synthetic mouse input merged into the game's GameInput readings.
-//!
-//! The agent handles the game's mouse reads through
-//! `IGameInput::GetCurrentReading` and `IGameInputReading::GetMouseState`,
-//! however often the game calls them. It assumes interface and reading
-//! vtables are static tables inside GameInput, shared by every object, so
-//! patching their slots also covers the game's own objects.
-//! Slot numbers follow the v0/v1/v2 interfaces in Wine's
-//! `include/gameinput.idl`; the layouts are fixed per interface version.
-
 use std::{
     ffi::c_void,
     sync::{
@@ -38,9 +28,7 @@ const SLOT_NEXT_READING: usize = 5;
 const SLOT_MOUSE_STATE: [usize; 3] = [16, 14, 14];
 const MODULES: [&str; 2] = ["GameInputRedist.dll", "gameinput.dll"];
 const MAX_READING_CLASSES: usize = 8;
-/// `GameInputMouseAbsolutePosition`.
 const ABSOLUTE_POSITION: u32 = 1;
-/// `GameInputKindMouse`.
 const KIND_MOUSE: u32 = 0x20;
 
 #[repr(C)]
@@ -52,7 +40,6 @@ struct MouseStateV0 {
     wheel_y: i64,
 }
 
-/// v1 and v2.
 #[repr(C)]
 struct MouseStateV1 {
     buttons: u32,
@@ -81,8 +68,6 @@ type Release = unsafe extern "system" fn(*mut c_void) -> u32;
 type AddRef = unsafe extern "system" fn(*mut c_void) -> u32;
 type Create = unsafe extern "system" fn(*mut *mut c_void) -> HRESULT;
 
-/// Synthetic input added to every mouse reading. Motion and wheel are
-/// cumulative, like GameInput's own counters.
 pub struct Synthetic {
     pub motion_x: AtomicI64,
     pub motion_y: AtomicI64,
@@ -114,13 +99,9 @@ pub static SYNTHETIC: Synthetic = Synthetic {
 static ORIGINAL_CURRENT: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static ORIGINAL_NEXT: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static HOOKED_VERSIONS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
-/// The last mouse reading GameInput returned for each interface version, with a reference held,
-/// and the device filter the game asked it with.
 static LAST_MOUSE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 static LAST_MOUSE_DEVICE: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
 
-/// A reading class seen at runtime: its vtable, interface version and the
-/// original `GetMouseState`. `vtable` is published last, with Release.
 struct ReadingClass {
     vtable: AtomicUsize,
     version: AtomicUsize,
@@ -136,7 +117,6 @@ static CLASSES: [ReadingClass; MAX_READING_CLASSES] = [const {
 }; MAX_READING_CLASSES];
 static CLASSES_LOCK: Mutex<()> = Mutex::new(());
 
-/// Interface versions whose reading retrieval is hooked.
 pub fn hooked_versions() -> Vec<u32> {
     HOOKED_VERSIONS
         .lock()
@@ -144,17 +124,14 @@ pub fn hooked_versions() -> Vec<u32> {
         .unwrap_or_default()
 }
 
-/// Release the buttons and pointer override; motion and wheel stay cumulative.
 pub fn release() {
     SYNTHETIC.buttons.store(0, Ordering::Relaxed);
     SYNTHETIC.pointer_active.store(false, Ordering::Relaxed);
 }
 
-/// Replace a function-pointer slot (a vtable or import-table entry), returning the previous
-/// function.
-///
-/// # Safety
-/// `slot` must point at a live function-pointer slot.
+/** # Safety
+ * `slot` must point at a live function-pointer slot.
+ */
 pub(crate) unsafe fn patch(slot: *mut usize, value: usize) -> Option<usize> {
     let mut old: PAGE_PROTECTION_FLAGS = 0;
     if unsafe { VirtualProtect(slot.cast(), size_of::<usize>(), PAGE_READWRITE, &mut old) } == 0 {
@@ -166,8 +143,9 @@ pub(crate) unsafe fn patch(slot: *mut usize, value: usize) -> Option<usize> {
     Some(previous)
 }
 
-/// # Safety
-/// `object` must be a live COM object.
+/** # Safety
+ * `object` must be a live COM object.
+ */
 unsafe fn vtable(object: *mut c_void) -> *mut usize {
     unsafe { *object.cast::<*mut usize>() }
 }
@@ -193,7 +171,6 @@ unsafe extern "system" fn mouse_state_hook(reading: *mut c_void, state: *mut c_v
     }
     let s = &SYNTHETIC;
     s.readings.fetch_add(1, Ordering::Relaxed);
-    // While locked the game sees only the synthetic buttons and none of the real motion.
     let locked = crate::lock::locked();
     let shown = |index, real| crate::lock::HIDDEN.shown(index, real, locked);
     if class.version.load(Ordering::Relaxed) == 0 {
@@ -212,7 +189,6 @@ unsafe extern "system" fn mouse_state_hook(reading: *mut c_void, state: *mut c_v
     // SAFETY: v1 and v2 readings fill a v1 mouse state.
     let mouse = unsafe { &mut *state.cast::<MouseStateV1>() };
     if locked {
-        // The pointer stays where it was when the lock started.
         mouse.buttons = 0;
         mouse.absolute_x = s.real_x.load(Ordering::Relaxed);
         mouse.absolute_y = s.real_y.load(Ordering::Relaxed);
@@ -226,8 +202,6 @@ unsafe extern "system" fn mouse_state_hook(reading: *mut c_void, state: *mut c_v
     mouse.wheel_x = shown(WHEEL_X, mouse.wheel_x) + s.wheel_x.load(Ordering::Relaxed);
     mouse.wheel_y = shown(WHEEL_Y, mouse.wheel_y) + s.wheel_y.load(Ordering::Relaxed);
     if s.pointer_active.load(Ordering::Relaxed) {
-        // GameInput reports the absolute position in screen coordinates; OreUI screens hit
-        // test with it, so a client position here lands their clicks off target.
         let (x, y) = crate::keyboard::client_to_screen(
             s.pointer_x.load(Ordering::Relaxed),
             s.pointer_y.load(Ordering::Relaxed),
@@ -239,7 +213,6 @@ unsafe extern "system" fn mouse_state_hook(reading: *mut c_void, state: *mut c_v
     result
 }
 
-/// Patch `GetMouseState` on the class of `reading` the first time it is seen.
 fn hook_reading_class(reading: *mut c_void, version: usize) {
     if reading.is_null() || class_of(reading).is_some() {
         return;
@@ -271,23 +244,24 @@ fn hook_reading_class(reading: *mut c_void, version: usize) {
     }
 }
 
-/// # Safety
-/// `object` must be a live COM object.
+/** # Safety
+ * `object` must be a live COM object.
+ */
 unsafe fn add_ref(object: *mut c_void) {
     // SAFETY: slot 1 of every COM vtable is AddRef.
     let add_ref: AddRef = unsafe { std::mem::transmute(*vtable(object).add(1)) };
     unsafe { add_ref(object) };
 }
 
-/// # Safety
-/// `object` must be a live COM object the caller holds a reference to.
+/** # Safety
+ * `object` must be a live COM object the caller holds a reference to.
+ */
 unsafe fn release_object(object: *mut c_void) {
     // SAFETY: slot 2 of every COM vtable is Release.
     let release: Release = unsafe { std::mem::transmute(*vtable(object).add(2)) };
     unsafe { release(object) };
 }
 
-/// Keep a reference to the newest mouse reading of interface version `V`, taken for `device`.
 fn remember_mouse<const V: usize>(reading: *mut c_void, device: *mut c_void) {
     unsafe { add_ref(reading) };
     LAST_MOUSE_DEVICE[V].store(device as usize, Ordering::Release);
@@ -323,9 +297,6 @@ unsafe extern "system" fn current_hook<const V: usize>(
         }
         return result;
     }
-    // GameInput withholds input from a process in the background. While a client keeps the
-    // game active, hand back the last reading so synthetic input still reaches the game; the
-    // real mouse's part of it does not change, so the player's own mouse stays out.
     let last = LAST_MOUSE[V].load(Ordering::Acquire) as *mut c_void;
     let same_device = LAST_MOUSE_DEVICE[V].load(Ordering::Acquire) == device as usize;
     if mouse && same_device && !last.is_null() && crate::focus::held() {
@@ -353,7 +324,6 @@ unsafe extern "system" fn next_hook<const V: usize>(
     result
 }
 
-/// Addresses of the reading-retrieval hooks for interface `version`.
 fn hooks_for(version: usize) -> (usize, usize) {
     let (current, next): (CurrentReading, NextReading) = match version {
         0 => (current_hook::<0>, next_hook::<0>),
@@ -363,8 +333,6 @@ fn hooks_for(version: usize) -> (usize, usize) {
     (current as usize, next as usize)
 }
 
-/// Hook reading retrieval on every IGameInput version the loaded GameInput
-/// implements; returns the versions hooked.
 pub fn install() -> Vec<u32> {
     for module_name in MODULES {
         let name = wide(module_name);
@@ -391,7 +359,6 @@ pub fn install() -> Vec<u32> {
             }
             let table = unsafe { vtable(object) };
             if ORIGINAL_CURRENT[version].load(Ordering::Acquire) == 0 {
-                // Store the originals before the hooks can run.
                 let current = unsafe { table.add(SLOT_CURRENT_READING) };
                 let next = unsafe { table.add(SLOT_NEXT_READING) };
                 ORIGINAL_CURRENT[version].store(unsafe { *current }, Ordering::Release);

@@ -1,12 +1,4 @@
 #!/bin/sh
-# Install or update Bedrock MCP for Minecraft on Linux x86_64:
-#
-#   curl -fsSL https://github.com/RedEagleStudios/bedrock-mcp/releases/latest/download/install.sh | sh
-#   curl -fsSL https://github.com/RedEagleStudios/bedrock-mcp/releases/latest/download/install.sh | sh -s -- v0.1.0
-#
-# Running it again updates in place. Each file is replaced by a rename, so a server that is running
-# keeps its files until the MCP client restarts it. BEDROCK_MCP_RELEASES points it at another
-# release location with the same layout (a mirror, or a local copy for testing).
 set -eu
 
 releases=${BEDROCK_MCP_RELEASES:-https://github.com/RedEagleStudios/bedrock-mcp/releases}
@@ -17,7 +9,6 @@ fail() {
 	exit 1
 }
 
-# Everything runs from here, so a download cut short runs nothing.
 main() {
 	if [ "${OS:-}" = Windows_NT ]; then
 		fail "on Windows, run this in PowerShell instead: irm $releases/latest/download/install.ps1 | iex"
@@ -34,7 +25,6 @@ main() {
 		*) tag=v$1 ;;
 		esac
 	else
-		# releases/latest redirects to releases/tag/<newest tag>.
 		tag=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$releases/latest") ||
 			fail "cannot reach $releases."
 		tag=${tag##*/}
@@ -48,7 +38,6 @@ main() {
 	dir=$data/bedrock-mcp
 	bin_dir=$HOME/.local/bin
 	mkdir -p "$dir" "$bin_dir"
-	# Inside the install folder, so moving the new files in is a rename on one filesystem.
 	tmp=$(mktemp -d "$dir/.update.XXXXXX")
 	trap 'rm -rf "$tmp"' EXIT
 	trap 'exit 1' INT TERM

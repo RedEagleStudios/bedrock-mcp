@@ -1,7 +1,4 @@
-//! Mojang's bedrock-samples releases (https://github.com/Mojang/bedrock-samples): the
-//! `metadata/` folder (script API modules, JSON schemas with descriptions, commands, Molang
-//! queries) and the vanilla pack files, from the release that matches the installed game.
-//! Each release's small archive (`-min.zip`) is downloaded once with curl into the cache.
+// https://github.com/Mojang/bedrock-samples
 
 use std::{
     fs, io,
@@ -23,10 +20,7 @@ const RELEASES_URL: &str =
     "https://api.github.com/repos/Mojang/bedrock-samples/releases?per_page=100";
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
-/// More than a release's kept folders unpack to (about 60 MB); stops a broken archive
-/// filling the disk.
 const MAX_EXTRACTED: u64 = 512 << 20;
-/// The archive folders kept: the metadata and the vanilla files that show components in use.
 const KEPT: [&str; 6] = [
     "metadata/",
     "behavior_pack/entities/",
@@ -35,21 +29,16 @@ const KEPT: [&str; 6] = [
     "behavior_pack/biomes/",
     "resource_pack/particles/",
 ];
-/// The game's package manifest; its `<Identity Version>` is the game build.
 const GAME_CONFIGS: [&str; 2] = ["MicrosoftGame.Config", "MicrosoftGame.config"];
 
-/// The installed game's version.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameVersion {
-    /// `major.minor.patch`, e.g. 1.26.62 for a hotfix of 1.26.60.
     pub version: [u32; 3],
     pub build: u32,
-    /// The preview app, whose identity is the Beta package.
     pub preview: bool,
 }
 
 impl GameVersion {
-    /// The version in a MicrosoftGame.Config: `Version="1.26.6201.0"` is 1.26.62 build 1.
     pub fn from_config(text: &str) -> Option<Self> {
         let identity = &text[text.find("<Identity")?..];
         let identity = &identity[..identity.find('>')?];
@@ -74,7 +63,6 @@ impl GameVersion {
         })
     }
 
-    /// The release line a hotfix belongs to: 1.26.62 is in 1.26.60.
     fn line(&self) -> [u32; 3] {
         let [major, minor, patch] = self.version;
         [major, minor, patch / 10 * 10]
@@ -87,8 +75,6 @@ impl GameVersion {
     }
 }
 
-/// The installed game's version: from the running game's folder, else from the game folder
-/// mcbe-gdk-linux names in `game-dir` next to its profile.
 pub fn game_version(install: &Install) -> Option<GameVersion> {
     let running = install
         .game_pid()
@@ -106,7 +92,6 @@ pub fn game_version(install: &Install) -> Option<GameVersion> {
         .find_map(|path| GameVersion::from_config(&fs::read_to_string(path).ok()?))
 }
 
-/// One bedrock-samples release: tag `v1.26.60.5` or `v1.26.70.23-preview`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
     pub tag: String,
@@ -138,7 +123,6 @@ impl Release {
         [self.version[0], self.version[1], self.version[2]]
     }
 
-    /// `1.26.60`: the game release line this release documents.
     pub fn line(&self) -> String {
         let [major, minor, patch] = self.base();
         format!("{major}.{minor}.{patch}")
@@ -152,7 +136,6 @@ impl Release {
     }
 }
 
-/// The releases in a GitHub releases listing that ship a `-min.zip` archive.
 fn parse_releases(listing: &Value) -> Vec<Release> {
     listing
         .as_array()
@@ -171,9 +154,6 @@ fn parse_releases(listing: &Value) -> Vec<Release> {
         .collect()
 }
 
-/// The release for `game` and a note when it is not the game's own. Stable games take the
-/// newest stable release of their line or older; previews the newest preview no newer than
-/// the game, else that stable choice; an unknown or older game the newest stable release.
 pub fn pick(releases: &[Release], game: Option<&GameVersion>) -> Option<(Release, Option<String>)> {
     let newest = |preview: bool, at_most: Option<[u32; 4]>| {
         releases
@@ -226,7 +206,6 @@ pub fn pick(releases: &[Release], game: Option<&GameVersion>) -> Option<(Release
     Some((release, note))
 }
 
-/// A release unpacked in the cache.
 #[derive(Debug)]
 pub struct Samples {
     pub release: Release,
@@ -240,7 +219,6 @@ impl Samples {
         self.dir.join("metadata")
     }
 
-    /// Where the data came from, for replies.
     pub fn source(&self) -> Value {
         serde_json::json!({
             "repository": REPOSITORY,
@@ -250,13 +228,11 @@ impl Samples {
     }
 }
 
-/// An unpacked release has the metadata the tools read.
 fn is_complete(dir: &Path) -> bool {
     let metadata = dir.join("metadata");
     metadata.join("script_modules").is_dir() && metadata.join("json_schemas").is_dir()
 }
 
-/// The releases unpacked under `home`.
 fn cached(home: &Path) -> Vec<Release> {
     fs::read_dir(home)
         .into_iter()
@@ -267,7 +243,6 @@ fn cached(home: &Path) -> Vec<Release> {
         .collect()
 }
 
-/// The published releases, listed once per process.
 fn published() -> Result<Vec<Release>> {
     static LISTED: Mutex<Option<Vec<Release>>> = Mutex::new(None);
     let mut listed = LISTED.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -287,13 +262,11 @@ fn published() -> Result<Vec<Release>> {
     Ok(releases)
 }
 
-/// The release for the installed game, downloaded on first use.
 pub fn open(install: &Install) -> Result<Samples> {
     let home = cache_dir()?.join("bedrock-samples");
     let game = game_version(install);
     let on_disk = cached(&home);
     let mut notes = Vec::new();
-    // A cached release that is the game's own needs no listing.
     let exact = game
         .as_ref()
         .and_then(|game| pick(&on_disk, Some(game)))
@@ -330,10 +303,6 @@ pub fn open(install: &Install) -> Result<Samples> {
     })
 }
 
-/// Release `release` under `home`, fetched with `fetch` (which writes the archive to the path
-/// it is given) when missing or incomplete. It is unpacked in a staging folder and renamed
-/// into place, so an interrupted download is never taken as cached. The note says when an
-/// incomplete copy was replaced.
 fn ensure_in(
     home: &Path,
     release: &Release,
@@ -367,7 +336,6 @@ fn ensure_in(
             release.archive_url()
         );
     }
-    // Another server may have finished the same download first; either copy will do.
     if fs::rename(&staging, &dir).is_err() {
         let _ = fs::remove_dir_all(&staging);
         if !is_complete(&dir) {
@@ -377,7 +345,6 @@ fn ensure_in(
     Ok((dir, note))
 }
 
-/// The member's path inside the release: as stored, or below one top folder.
 fn release_path(name: &str) -> Option<&str> {
     let kept = |path: &str| KEPT.iter().any(|prefix| path.starts_with(prefix));
     if kept(name) {
@@ -388,7 +355,6 @@ fn release_path(name: &str) -> Option<&str> {
         .filter(|rest| kept(rest))
 }
 
-/// Unpack the kept folders of a release archive into `to`.
 fn extract(archive: &Path, to: &Path) -> Result<()> {
     let zip_error =
         |error: zip::result::ZipError| Error::msg(format!("{}: {error}", archive.display()));
@@ -490,7 +456,6 @@ mod tests {
             let (release, note) = pick(&releases, game.as_ref()).unwrap();
             (release.tag, note.is_some())
         };
-        // A hotfix uses its line's release.
         assert_eq!(
             tag(Some(game([1, 2, 32], 1, false))),
             ("v1.2.30.4".into(), false)
@@ -499,7 +464,6 @@ mod tests {
             tag(Some(game([1, 2, 20], 30, false))),
             ("v1.2.20.3".into(), false)
         );
-        // A stable game newer than every stable release takes the newest, with a note.
         assert_eq!(
             tag(Some(game([1, 2, 40], 2, false))),
             ("v1.2.30.4".into(), true)

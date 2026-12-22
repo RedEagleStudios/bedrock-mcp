@@ -1,6 +1,3 @@
-//! The drivers against a fake game on a real WebSocket: it answers commands, plays the Bridge
-//! pack's event log and the GameTest pack's tickets, and records the input it was sent.
-
 use std::sync::{Arc, Mutex};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -15,34 +12,20 @@ use crate::{
 
 const SHORT: Duration = Duration::from_millis(400);
 
-/// The game's side: the bridge event log, the tick, the GameTest actions sent, and the
-/// connected player's distance to pig -5.
 #[derive(Default)]
 struct Script {
     events: Vec<Value>,
     seq: u64,
     tick: u64,
-    /// Every GameTest action sent, by ticket (from 1), with the tick it runs at.
     tickets: Vec<(Value, u64)>,
-    /// With a clock the tick is real time (50 ms each) since it started, instead of one
-    /// tick per re_mcp:ping.
     clock: Option<Instant>,
-    /// How long the game takes to answer each command.
     latency: Duration,
-    /// What `re_mcp:result` reports for the last queued write.
     written: Value,
-    /// How far pig -5 is along Steve's sight; each aim while key.forward is held brings it
-    /// a block closer.
     gap: f64,
     walking: bool,
-    /// The game tick pig -5 dies on, seen on the first re_mcp:ping from then on.
     dies_at: Option<u64>,
-    /// Pig -5 is gone: aiming at it fails.
     gone: bool,
-    /// Health by entity id as the fake unstable layer reads it; `None`: no unstable layer.
-    /// Each native read is one server tick (`tick`).
     native: Option<HashMap<String, [f64; 2]>>,
-    /// The connected player as the fake unstable layer reads it; `None`: no unstable layer.
     player: Option<protocol::unstable::NativePlayer>,
 }
 
@@ -78,14 +61,11 @@ struct Fake {
     script: Arc<Mutex<Script>>,
     inputs: Vec<InputRequest>,
     react: Box<React>,
-    /// "start" and "stop" of recordings, each with how many inputs went out before it.
     recordings: Vec<(&'static str, usize)>,
-    /// The loaded world's key, and the one the player last warmed up in.
     world_key: Option<String>,
     warm_key: Option<String>,
 }
 
-/// A game with or without the Bridge pack; `answer` handles the other commands.
 fn fake(bridge: bool, answer: Box<Answer>) -> (Fake, Seen) {
     let script = Arc::new(Mutex::new(Script::default()));
     let shared = Arc::clone(&script);
@@ -231,7 +211,6 @@ impl Game for Fake {
             .ok_or_else(|| Error::msg("no unstable layer in this game"))
     }
 
-    /// Every entity with native health, as a zombie two blocks south of the origin.
     fn native_list(&mut self, _radius: f64, _entity_type: Option<&str>) -> Result<Vec<Value>> {
         let mut script = self.script.lock().unwrap();
         script.tick += 1;
@@ -251,8 +230,6 @@ impl Game for Fake {
     }
 }
 
-/// Steve, the connected player, at the origin; pig -5 three blocks south, `script.gap`
-/// blocks along Steve's sight once he aims at it, with `target` on his crosshair.
 fn steve(target: &'static str) -> Box<Answer> {
     Box::new(move |line, script| {
         Some(json_reply(match line {
@@ -295,7 +272,6 @@ fn attack_pig() -> Request {
 #[test]
 fn input_attack_aims_from_the_eye_and_confirms_with_the_event_after_the_cursor() {
     let (mut game, seen) = fake(true, steve("-5"));
-    // A hit from before the action must not count.
     game.script
         .lock()
         .unwrap()
@@ -314,8 +290,6 @@ fn input_attack_aims_from_the_eye_and_confirms_with_the_event_after_the_cursor()
     assert_eq!(outcome.evidence["event"]["name"], "entity_hit_entity");
     assert_eq!(game.inputs.len(), 1);
 
-    // One re_mcp:aim turns toward the pig's middle and reads the crosshair; nothing else is
-    // read before the click.
     let seen = seen.lock().unwrap();
     assert!(
         seen.contains(&"re_mcp:aim \"entity=-5\"".to_owned()),
@@ -485,16 +459,11 @@ fn without_a_way_to_aim_only_crosshair_actions_are_pressed() {
     );
 }
 
-/// The action a `re_mcp:gametest_act` line carries.
 fn payload(line: &str) -> Value {
     let encoded = line.rsplit('"').nth(1).unwrap();
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded).unwrap()).unwrap()
 }
 
-/// The GameTest pack with simulated player Bot at the origin, holding 14 cobblestone and
-/// looking 45 degrees down to the south. Pigs -5 and -6 stand two blocks south, pig -9 twelve.
-/// Bot's actions on -5 cause the matching bridge events; attacking -6 fails while it is still
-/// hurt; navigation to x 99 finds no path.
 fn bot() -> Box<Answer> {
     bot_with(true)
 }
@@ -520,8 +489,6 @@ fn bot_with(alive: bool) -> Box<Answer> {
             )),
             "re_mcp:gametest_list" => json_reply(json!({"players": [player]})),
             _ if line.starts_with("re_mcp:gametest_act ") => {
-                // The action runs on the next tick, or at the tick the optional last argument
-                // names.
                 let at = line.rsplit(' ').next().unwrap().parse::<u64>().ok();
                 let next = script.now() + 1;
                 let action = payload(line);
@@ -704,7 +671,6 @@ fn a_sequence_runs_steps_in_tick_order_and_reports_each_outcome() {
         "player_interact_entity"
     );
     assert_eq!(steps[1]["outcome"]["confirmed"], true);
-    // A step's own actor wins; Ghost is not in the world, so its step reports an error.
     assert!(
         steps[2]["error"].as_str().unwrap().contains("Ghost"),
         "{}",
@@ -762,7 +728,6 @@ fn simulated_attacks_respect_reach_and_say_why_the_game_refused() {
         "{:?}",
         outcome.notes
     );
-    // The pack measures the reach when the attack runs, so nothing is read before it.
     assert_eq!(
         acts(&seen)[0]["reach"],
         json!({"survival": 3.0, "creative": 5.0})
@@ -808,7 +773,6 @@ fn simulated_player_failures_read_as_next_steps() {
         error.contains("is dead") && error.contains("gametest_remove"),
         "{error}"
     );
-    // The error names no internal command.
     let stop = Request::parse("stop", json!({"actor": "Bot"})).unwrap();
     let error = perform(&mut game, &stop, SHORT).unwrap_err().to_string();
     assert!(
@@ -834,7 +798,6 @@ fn simulated_travel_reports_the_height_gap_and_gives_up_without_a_path_or_progre
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!(outcome.notes[1].contains("no path"), "{:?}", outcome.notes);
 
-    // Straight up: horizontally there, but 26 blocks short, and the player never moves.
     let outcome = perform(
         &mut game,
         &travel(json!({"x": 0, "y": 26, "z": 0})).unwrap(),
@@ -857,7 +820,6 @@ fn a_simulated_look_keeps_looking_and_confirms_the_pitch_it_reads_back() {
     let (mut game, seen) = fake(true, bot());
     let look =
         |position: Value| Request::parse("look", json!({"actor": "Bot", "position": position}));
-    // Bot reads yaw 0, pitch 45: 5 blocks south and 5 down from its eyes.
     let outcome = perform(
         &mut game,
         &look(json!({"x": 0, "y": -3.38, "z": 5})).unwrap(),
@@ -897,7 +859,6 @@ fn simulated_drops_split_the_stack_to_the_quantity() {
 #[test]
 fn sequence_steps_start_on_time_while_earlier_ones_wait_for_their_event() {
     let (mut game, _) = fake(true, bot());
-    // Nothing reports Bot's item use, so the first step waits the whole 400 ms for it.
     let args: SequenceArgs = serde_json::from_value(json!({
         "actor": "Bot",
         "steps": [
@@ -923,8 +884,6 @@ fn sequence_steps_start_on_time_while_earlier_ones_wait_for_their_event() {
     assert_eq!(result["confirmed"], 1);
 }
 
-/// The GameTest pack with Bot in a game whose tick follows the clock and which takes
-/// `latency` to answer each command.
 fn slow_bot(latency: Duration) -> (Fake, Seen) {
     let (game, seen) = fake(true, bot());
     {
@@ -937,7 +896,6 @@ fn slow_bot(latency: Duration) -> (Fake, Seen) {
 
 #[test]
 fn sequence_steps_act_on_their_tick_when_the_game_answers_slowly() {
-    // Each command takes two ticks to answer, like a busy game.
     let (mut game, _) = slow_bot(Duration::from_millis(100));
     let args: SequenceArgs = serde_json::from_value(json!({
         "actor": "Bot",
@@ -965,8 +923,6 @@ fn run_sequence(game: &mut Fake, args: Value) -> Result<Value> {
     sequence_with(game, serde_json::from_value(args).unwrap(), SHORT)
 }
 
-/// Steve in a game whose tick follows the clock and which takes `latency` to answer each
-/// command. Every attack but the first hits pig -5.
 fn slow_steve(latency: Duration) -> Fake {
     let (mut game, _) = fake(true, steve("-5"));
     {
@@ -986,7 +942,6 @@ fn slow_steve(latency: Duration) -> Fake {
     game
 }
 
-/// Whether `action` started within a tick of its at_tick.
 fn on_tick(action: &Value) -> bool {
     let (at, started) = (
         action["at_tick"].as_u64().unwrap(),
@@ -997,8 +952,6 @@ fn on_tick(action: &Value) -> bool {
 
 #[test]
 fn self_steps_start_on_their_tick_while_earlier_clicks_wait_for_their_event() {
-    // Each command takes a tick to answer. The first attack never hits, so it waits the
-    // whole 400 ms (8 ticks) for its event while the next ones go out every 4 ticks.
     let mut game = slow_steve(TICK);
     let attack = |at: u64| json!({"action": "attack", "args": {"entity_id": "-5"}, "at_tick": at});
     let result = run_sequence(
@@ -1012,7 +965,6 @@ fn self_steps_start_on_their_tick_while_earlier_clicks_wait_for_their_event() {
     let steps = result["steps"].as_array().unwrap();
     assert!(steps.iter().all(on_tick), "{result}");
     assert_eq!(result["confirmed"], 4, "{result}");
-    // A later click's hit does not count for the first one.
     assert_eq!(steps[1]["outcome"]["confirmed"], false, "{result}");
     let notes = steps[1]["outcome"]["notes"].to_string();
     assert!(notes.contains("within 400 ms"), "{notes}");
@@ -1106,7 +1058,6 @@ fn approach_walks_within_reach_then_clicks() {
     assert_eq!(outcome.evidence["approach"]["reached"], true);
     assert_eq!(outcome.evidence["approach"]["distance"], 2.5);
 
-    // Out of time before it gets close: it stops walking and does not click.
     let (mut game, _) = fake(true, steve("-5"));
     walker(&mut game);
     let request = Request::parse(
@@ -1189,8 +1140,6 @@ fn a_repeated_step_stops_after_its_times() {
     assert_eq!(result["confirmed"], 4);
 }
 
-/// Answers `testfor` for a zombie within 4 blocks from the `after`th check on; no creeper
-/// is ever near.
 fn zombie_after(after: u32) -> Box<Answer> {
     let checks = Arc::new(std::sync::atomic::AtomicU32::new(0));
     Box::new(move |line, _| match line {
@@ -1223,7 +1172,6 @@ fn steps_wait_for_their_condition_and_skip_when_it_does_not_hold() {
     )
     .unwrap();
     let steps = result["steps"].as_array().unwrap();
-    // Two checks a tick apart failed before the zombie came.
     let waited = steps[0]["wait_for"]["waited_ms"].as_u64().unwrap();
     assert!(waited >= 90, "{result}");
     assert_eq!(steps[0]["outcome"]["confirmed"], true);
@@ -1246,7 +1194,6 @@ fn stop_when_skips_the_steps_left_and_stops_the_actors_that_acted() {
         true,
         Box::new(move |line, _| {
             (line == "re_mcp:state").then(|| {
-                // Health falls from 20 to 4 after a few reads.
                 let read = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let health = if read < 3 { 20 } else { 4 };
                 json_reply(json!({"name": "Steve", "health": {"current": health, "max": 20}}))
@@ -1278,7 +1225,6 @@ fn stop_when_skips_the_steps_left_and_stops_the_actors_that_acted() {
         "{result}"
     );
     assert_eq!(stopped["actors_stopped"][0]["actor"], "self");
-    // The step's stop and the sequence's.
     assert_eq!(game.inputs.len(), 2);
 }
 
@@ -1310,22 +1256,15 @@ fn faces_place_blocks_beside_and_aim_at_their_centres() {
     );
 }
 
-/// A fake game while a background run uses it: at each wait point it reads the run's status
-/// as a client would, and can ask the run to stop or say the client went away.
 struct Watching<'a> {
     game: &'a mut Fake,
     background: &'a Background,
     run_id: String,
     cursor: usize,
-    /// Every status that brought news.
     statuses: Vec<Value>,
-    /// Whether a status call with wait_ms waited while there was no news.
     waited: bool,
-    /// Call sequence_stop once this many results came.
     stop_after: Option<usize>,
-    /// The client goes away once this many results came.
     gone_after: Option<usize>,
-    /// What background.conflict said to calls made while the run waited.
     refusals: Vec<String>,
 }
 
@@ -1414,14 +1353,12 @@ impl Game for Watching<'_> {
     }
 }
 
-/// Queue `args` as a background run; its id and the reply.
 fn queue(game: &mut Fake, background: &mut Background, args: Value) -> (String, Value) {
     let prepared = prepare(game, serde_json::from_value(args).unwrap(), SHORT).unwrap();
     let reply = background.queue(prepared).unwrap();
     (reply["run_id"].as_str().unwrap().to_owned(), reply)
 }
 
-/// Steve, whose every attack hits pig -5.
 fn hitting_steve() -> Fake {
     let (mut game, _) = fake(true, steve("-5"));
     game.react = Box::new(|request, script| {
@@ -1454,7 +1391,6 @@ fn a_background_run_returns_its_plan_and_reports_steps_as_they_settle() {
             {"index": 2, "action": "stop", "after_ms": 1200}
         ])
     );
-    // A second run is refused while this one has not ended.
     let second = prepare(
         &mut game,
         serde_json::from_value(json!({"steps": [{"action": "stop"}]})).unwrap(),
@@ -1473,8 +1409,6 @@ fn a_background_run_returns_its_plan_and_reports_steps_as_they_settle() {
         std::mem::take(&mut watching.refusals),
     );
 
-    // News came one step at a time while the run ran, and a status with wait_ms waited
-    // while there was none.
     assert!(waited);
     let running: Vec<&Value> = statuses
         .iter()
@@ -1488,7 +1422,6 @@ fn a_background_run_returns_its_plan_and_reports_steps_as_they_settle() {
         .collect();
     assert_eq!(seen, [json!(0), json!(1)], "{statuses:?}");
     assert_eq!(statuses[0]["steps"][0]["outcome"]["confirmed"], true);
-    // Calls that would fight over the player's input are refused; others are not.
     assert_eq!(refusals.len(), 2, "{refusals:?}");
     assert!(refusals[0].starts_with("attack: ") && refusals[0].contains(&id));
     assert!(refusals[1].starts_with("action_sequence: "));
@@ -1501,7 +1434,6 @@ fn a_background_run_returns_its_plan_and_reports_steps_as_they_settle() {
     let late = watching.status(2, 30_000).unwrap();
     assert_eq!(late["steps"].as_array().unwrap().len(), 1);
     assert_eq!(late["steps"][0]["index"], 2);
-    // The finished run no longer holds the actor.
     assert!(background.conflict("attack", &json!({})).is_ok());
 }
 
@@ -1544,13 +1476,11 @@ fn sequence_stop_skips_the_rest_and_releases_the_player() {
         "{result}"
     );
     assert_eq!(result["stopped"]["actors_stopped"][0]["actor"], "self");
-    // The last input lets go of every held control.
     assert!(game.inputs.last().unwrap().release_all);
 }
 
 #[test]
 fn fail_fast_stops_after_an_unconfirmed_attack() {
-    // Nothing confirms the attack.
     let (mut game, _) = fake(true, steve("-5"));
     let started = Instant::now();
     let result = run_sequence(
@@ -1572,7 +1502,6 @@ fn fail_fast_stops_after_an_unconfirmed_attack() {
     assert_eq!(result["failures"], 1);
     assert_eq!(result["stopped"]["actors_stopped"][0]["actor"], "self");
 
-    // max_failures lets that many pass.
     let (mut game, _) = fake(true, steve("-5"));
     let result = run_sequence(
         &mut game,
@@ -1661,9 +1590,6 @@ fn a_run_stops_and_releases_input_when_the_client_goes_away() {
     assert!(game.inputs.last().unwrap().release_all);
 }
 
-/// Steve's world with room to spawn: air everywhere except stone at y 5, nothing loaded past
-/// x 100, and every /summon spawning a zombie with id -5 (pig -5's answers stay). The
-/// raycast meets glass once `script.walking` is set, which stands for a wall.
 fn arena() -> Box<Answer> {
     let steve = steve("-5");
     Box::new(move |line, script| {
@@ -1695,7 +1621,6 @@ fn arena() -> Box<Answer> {
         if let Some(rest) = line.strip_prefix("summon ") {
             let parts: Vec<&str> = rest.split(' ').collect();
             let at = |index: usize| parts[parts.len() - 3 + index].parse::<f64>().unwrap();
-            // An item drops nearby first; it is not the summoned entity.
             script.push(
                 "entity_spawn",
                 json!({"entity": {"id": "-7", "type": "minecraft:item", "location": {"x": 0.0, "y": 0.0, "z": 0.0}}}),
@@ -1735,7 +1660,6 @@ fn spawn_summons_ahead_of_the_player_and_reads_the_new_id() {
     assert_eq!(outcome.evidence["line_of_sight"]["clear"], true);
     assert_eq!(outcome.evidence["effects"][0]["applied"], true);
     let seen = seen.lock().unwrap();
-    // Steve faces +z (yaw 0), so 3 ahead is z 3.
     assert!(
         seen.contains(&"summon minecraft:zombie 0 0 3".to_owned()),
         "{seen:?}"
@@ -1748,7 +1672,6 @@ fn spawn_summons_ahead_of_the_player_and_reads_the_new_id() {
     );
     drop(seen);
 
-    // A wall between the player and the spot shows in line_of_sight.
     game.script.lock().unwrap().walking = true;
     let walled = perform(
         &mut game,
@@ -1780,7 +1703,6 @@ fn spawn_summons_ahead_of_the_player_and_reads_the_new_id() {
     assert!(unloaded.contains("outside the loaded chunks"), "{unloaded}");
 }
 
-/// Every attack on -5 hits it; the third kills it.
 fn deadly_steve() -> Fake {
     let (mut game, _) = fake(true, arena());
     game.script.lock().unwrap().clock = Some(Instant::now());
@@ -1826,7 +1748,6 @@ fn a_fight_names_its_spawned_entity_and_summarizes_hits_and_the_kill() {
     assert_eq!(target["final"]["state"], "dead");
     assert_eq!(result["summary"]["totals"]["kills"], 1);
     assert!(result["timing"]["first_tick"].as_u64() <= result["timing"]["last_tick"].as_u64());
-    // The attacks aimed at the spawned zombie by its id.
     assert!(
         game.inputs
             .iter()
@@ -1836,9 +1757,6 @@ fn a_fight_names_its_spawned_entity_and_summarizes_hits_and_the_kill() {
     );
 }
 
-/// A world with cheats and without the Bridge pack: Steve at the origin facing +z, and a
-/// /summon that makes zombie -5 at z 3. With the fake unstable layer (`script.native`) the
-/// zombie stands there once that layer reads it; without, it always does.
 fn plain_arena() -> Box<Answer> {
     Box::new(|line, script| {
         let targets = |list: Value| json!({"statusCode": 0, "details": list.to_string()});
@@ -1870,8 +1788,6 @@ fn plain_arena() -> Box<Answer> {
     })
 }
 
-/// [`plain_arena`] with the unstable layer, where every attack takes 8 of zombie -5's health
-/// and the third leaves it at 0.
 fn plain_fight() -> Fake {
     let (mut game, _) = fake(false, plain_arena());
     game.script.lock().unwrap().native = Some(HashMap::new());
@@ -1896,14 +1812,12 @@ fn without_the_bridge_an_attack_reads_the_hit_back_natively() {
     assert_eq!(outcome.evidence["health"]["after"], 12.0);
     assert_eq!(game.inputs.last().unwrap().press, ["key.attack"]);
 
-    // A swing that takes no health is a miss, with the reason.
     game.react = Box::new(|_, _| {});
     let missed = perform(&mut game, &attack_pig(), SHORT).unwrap();
     assert!(!missed.confirmed);
     assert_eq!(missed.reason.as_ref().unwrap().0, "no_damage");
     assert_eq!(missed.evidence["health"]["after"], 12.0);
 
-    // Without the unstable layer nothing confirms it, and the notes say why.
     let mut blind = fake(false, plain_arena()).0;
     let unconfirmed = perform(&mut blind, &attack_pig(), SHORT).unwrap();
     assert!(!unconfirmed.confirmed);
@@ -1951,7 +1865,6 @@ fn without_the_bridge_a_fight_summarizes_hits_and_the_kill_from_native_reads() {
     assert_eq!(target["killed_by"]["source"], "native", "{result}");
     assert_eq!(target["final"]["state"], "dead", "{result}");
     assert_eq!(result["summary"]["totals"]["kills"], 1);
-    // The tracker reported each drop as a native entity_hurt.
     let hurts = game
         .hub
         .read(
@@ -2004,7 +1917,6 @@ fn without_the_bridge_spawn_finds_the_new_id_with_querytarget() {
     );
     drop(seen);
 
-    // A zombie that stood there before the /summon is only the nearest one, and says so.
     let again = perform(
         &mut game,
         &spawn_request(json!({"type": "zombie", "ahead": 3})),
@@ -2045,7 +1957,6 @@ fn a_blocking_call_waits_for_its_run_or_hands_it_over_at_the_limit() {
         background.claimed(&arguments),
         Some(Err(Error::Waiting))
     ));
-    // The call's own retries are not refused as a second sequence; another sequence is.
     assert!(background.conflict("action_sequence", &arguments).is_ok());
     assert!(background.conflict("action_sequence", &json!({})).is_err());
     assert!(background.claimed(&json!({"steps": []})).is_none());
@@ -2056,14 +1967,12 @@ fn a_blocking_call_waits_for_its_run_or_hands_it_over_at_the_limit() {
     assert_eq!(done["summary"]["totals"]["hits"], 1, "{done}");
     assert!(background.claimed(&arguments).is_none());
 
-    // Past its limit the call answers with the run id and the run goes on.
     let (second, _) = queue(&mut game, &mut background, arguments.clone());
     background.claim(arguments.clone(), Some(Duration::ZERO), false);
     let handed = background.claimed(&arguments).unwrap().unwrap();
     assert_eq!(handed["run_id"], second.as_str());
     assert_eq!(handed["state"], "running");
     run_queued(&mut game, background.take_queued().unwrap());
-    // sequence_status without run_id reads the latest run.
     let status = background
         .status(serde_json::from_value(json!({})).unwrap())
         .unwrap();
@@ -2091,7 +2000,6 @@ fn record_wraps_the_steps_in_one_recording() {
 #[test]
 fn approach_gives_up_early_when_the_gap_stops_shrinking() {
     let (mut game, _) = fake(true, steve("-5"));
-    // Forward is held, but the pig never gets closer: something is in the way.
     game.script.lock().unwrap().gap = 5.5;
     let request = Request::parse(
         "attack",
@@ -2119,7 +2027,6 @@ fn approach_gives_up_early_when_the_gap_stops_shrinking() {
     );
 }
 
-/// Steve holding `item` (null for an empty hand) with `around` near him.
 fn holding(item: Value, around: Value) -> Box<Answer> {
     let steve = steve("-5");
     Box::new(move |line, script| match line {
@@ -2161,7 +2068,6 @@ fn an_unconfirmed_use_says_why() {
     assert_eq!(reason(boomerang, json!([])).0, "no_event");
 }
 
-/// Steve with a sword in slot 0 and an apple in slot 1, whose hotbar keys select the slot.
 fn armed_steve() -> Fake {
     let steve = steve("-5");
     let (mut game, _) = fake(
@@ -2195,7 +2101,6 @@ fn auto_warm_up_runs_once_per_world_load_and_always_before_a_recording() {
     assert_eq!(warmed["done"], true, "{first}");
     assert_eq!(warmed["swapped_slot"], 1);
     assert_eq!(warmed["attachable"]["animating"], true);
-    // Slot 1 and back (slot 0 is already selected, so no key), forward, then back.
     assert_eq!(game.inputs[0].hotbar, Some(2), "{:?}", game.inputs);
     assert!(
         game.inputs
@@ -2203,15 +2108,12 @@ fn auto_warm_up_runs_once_per_world_load_and_always_before_a_recording() {
             .any(|input| { input.r#move.as_ref().and_then(|axes| axes.forward) == Some(-1.0) })
     );
 
-    // The same world: no second warm-up.
     let again = run_sequence(&mut game, look.clone()).unwrap();
     assert!(again.get("warm_up").is_none(), "{again}");
-    // A new world load warms up again.
     game.world_key = Some("world-2".to_owned());
     let reloaded = run_sequence(&mut game, look.clone()).unwrap();
     assert_eq!(reloaded["warm_up"]["done"], true, "{reloaded}");
 
-    // A recording always warms up first, and starts after the warm-up's input.
     let before = game.inputs.len();
     game.recordings.clear();
     let recorded = run_sequence(
@@ -2224,14 +2126,12 @@ fn auto_warm_up_runs_once_per_world_load_and_always_before_a_recording() {
     assert_eq!(event, "start");
     assert!(at > before, "{:?}", game.recordings);
 
-    // warm_up: false skips it even with a recording.
     let skipped = run_sequence(
         &mut game,
         json!({"record": true, "warm_up": false, "steps": [{"action": "look", "args": {"entity_id": "-5"}}]}),
     )
     .unwrap();
     assert!(skipped.get("warm_up").is_none(), "{skipped}");
-    // Runs that do not play the connected player do not warm it up on their own.
     game.world_key = Some("world-3".to_owned());
     let simulated = prepare(
         &mut game,
@@ -2245,7 +2145,6 @@ fn auto_warm_up_runs_once_per_world_load_and_always_before_a_recording() {
 
 #[test]
 fn an_empty_hand_right_after_a_throw_is_a_projectile_in_flight() {
-    // The boomerang leaves the hand when thrown; its projectile's type shares nothing with it.
     let (mut game, _) = fake(
         true,
         holding(
@@ -2277,7 +2176,6 @@ fn an_empty_hand_right_after_a_throw_is_a_projectile_in_flight() {
 
 #[test]
 fn a_repeat_reads_until_right_before_each_run() {
-    // The pig dies while the step waits for its second run, with no input in between.
     let (mut game, _) = fake(true, steve("-5"));
     {
         let mut script = game.script.lock().unwrap();
@@ -2319,8 +2217,6 @@ fn a_run_whose_target_is_gone_is_skipped_and_ends_the_repeat() {
     assert!(game.inputs.is_empty());
 }
 
-/// Steve in the arena with a sword in slot 0 and an apple in slot 1; every attack on -5 hits
-/// it and the third kills it.
 fn fighting_steve() -> Fake {
     let arena = arena();
     let (mut game, _) = fake(
@@ -2357,8 +2253,6 @@ fn fighting_steve() -> Fake {
     game
 }
 
-/// A typical fight: spawn, select, look, attack until the zombie dies, look away, stop, all
-/// recorded.
 fn fight(extra: Value) -> Value {
     let mut arguments = json!({"record": true, "steps": [
         {"action": "spawn", "as": "A", "args": {"type": "zombie", "ahead": 3}},
@@ -2376,7 +2270,6 @@ fn fight(extra: Value) -> Value {
     arguments
 }
 
-/// The reply a blocking call gets for `arguments`, `verbose` or not, on a fresh fight.
 fn fight_reply(arguments: &Value, verbose: bool) -> Value {
     let mut game = fighting_steve();
     let mut background = Background::default();
@@ -2403,7 +2296,6 @@ fn a_run_replies_with_what_went_wrong_and_the_whole_log_only_when_verbose() {
     let warm = brief["warm_up"].as_object().unwrap();
     assert_eq!(warm["done"], true, "{brief}");
     assert_eq!(warm.len(), 2, "{brief}");
-    // Every step went as planned.
     assert_eq!(brief["failed_steps"], json!([]), "{brief}");
 
     let verbose = fight_reply(&fight(json!({"verbose": true})), true);
@@ -2497,7 +2389,6 @@ fn warm_up_without_the_bridge_reads_natively_and_puts_the_player_back_with_tp() 
         Box::new(|line, _| line.starts_with("tp @s ").then(|| json!({"statusCode": 0}))),
     );
     game.script.lock().unwrap().player = Some(crate::unstable::fake::native_player());
-    // Slot keys change the native slot; walking leaves the player half a block off.
     game.react = Box::new(|request, script| {
         let player = script.player.as_mut().unwrap();
         match request.hotbar {
@@ -2527,7 +2418,6 @@ fn warm_up_without_the_bridge_reads_natively_and_puts_the_player_back_with_tp() 
         seen.lock().unwrap()
     );
 
-    // Neither the pack nor the native read: nothing runs, and the report says why.
     let (mut game, _) = fake(false, Box::new(|_, _| None));
     let report = warm_up(&mut game);
     assert_eq!(report["done"], false);
@@ -2560,12 +2450,8 @@ fn fight_targets_parse_as_id_type_or_family() {
     assert!(perform(&mut fake(true, Box::new(|_, _| None)).0, &one_id, SHORT).is_err());
 }
 
-/// Steve at the origin facing south (+z); zombies -1 and -2 straight ahead, 2 and 2.5 blocks
-/// away. Unless `tough`, each key.attack kills the nearest zombie still alive, with the Bridge
-/// pack's entity_hurt by Steve and entity_die.
 fn zombie_pair(tough: bool) -> Fake {
     let alive = Arc::new(Mutex::new(vec![("-1", 2.0), ("-2", 2.5)]));
-    // Steve looks at the torso of the nearer zombie, where the fight aims.
     let (_, pitch) = facing([0.0, 1.62, 0.0], [0.0, 1.95 * 0.62, 2.0]);
     let living = Arc::clone(&alive);
     let answer: Box<Answer> = Box::new(move |line, _| {
@@ -2664,10 +2550,8 @@ fn a_fight_takes_the_nearest_mob_first_and_moves_on_until_none_is_left() {
         assert_eq!(target["kill"]["confirmed"], true, "{target}");
         assert!(target["time_to_kill_ms"].is_u64(), "{target}");
     }
-    // The second zombie stood 2.5 blocks away: the swing came with a sprint run-up.
     assert_eq!(targets[1]["sprint_swings"], 1, "{evidence}");
     assert_eq!(attacks(&game), 2);
-    // Every key the fight held is let go at the end.
     let last = game.inputs.last().unwrap().r#move.unwrap();
     assert_eq!((last.forward, last.strafe), (Some(0.0), Some(0.0)));
 }
@@ -2704,13 +2588,10 @@ fn a_fight_ends_at_max_targets_the_timeout_or_without_mobs() {
     assert_eq!(attacks(&game), 0);
 }
 
-/// A game without the Bridge pack whose unstable layer reads Steve at the origin facing
-/// zombie -5 two blocks south; each key.attack takes 8 of its 20 health.
 fn native_zombie() -> Fake {
     native_zombie_parts().0
 }
 
-/// [`native_zombie`] with the commands it saw.
 fn native_zombie_parts() -> (Fake, Seen) {
     let (mut game, seen) = fake(
         false,
@@ -2790,15 +2671,11 @@ fn an_exact_aim_is_one_mouse_flick_and_a_short_correction_without_a_look_command
     assert_eq!(sent, Exact::Sent);
     let flick = game.inputs.last().unwrap().mouse.unwrap();
     assert_eq!((flick.x, flick.y), (210.0, -70.0));
-    // Right after the flick a read from before it shows the old view: the flick still counts,
-    // so nothing more goes out for it.
     camera
         .exact_turn(&mut game, (0.0, 0.0), (30.0, -10.0))
         .unwrap();
     let early = game.inputs.last().unwrap().mouse.unwrap();
     assert!(early.x.abs() < 1e-9 && early.y.abs() < 1e-9, "{early:?}");
-    // Once reads show it, the game turned only 80% (mouse acceleration, say): the correction
-    // sends the rest from where the read shows the view.
     thread::sleep(Duration::from_millis(200));
     camera
         .exact_turn(&mut game, (24.0, -8.0), (30.0, -10.0))
@@ -2817,8 +2694,6 @@ fn an_exact_aim_is_one_mouse_flick_and_a_short_correction_without_a_look_command
 #[test]
 fn a_fight_aims_by_mouse_and_never_teleports_when_the_mouse_turns_the_view() {
     let (mut game, seen) = native_zombie_parts();
-    // Steve starts facing 70 degrees away from the zombie; the mouse turns him 1 degree per
-    // 7 counts, the way the probe measures it.
     game.script
         .lock()
         .unwrap()
@@ -2870,7 +2745,6 @@ fn a_fight_aims_by_mouse_and_never_teleports_when_the_mouse_turns_the_view() {
 #[test]
 fn without_the_pack_a_fight_aims_with_tp_by_default_and_says_it_shows_in_chat() {
     let (mut game, seen) = native_zombie_parts();
-    // Steve faces 70 degrees away: the first due swing turns him with /tp, then clicks.
     game.script
         .lock()
         .unwrap()

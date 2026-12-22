@@ -1,6 +1,3 @@
-//! Scripted cameras: keyframes become `/camera @s set minecraft:free` commands, each segment
-//! eased by the game, issued on wall-clock time from a background thread.
-
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread,
@@ -27,13 +24,11 @@ pub enum Easing {
 }
 
 impl Easing {
-    /// The Bedrock ease type; `None` for step (no ease, issued at the keyframe's time).
     pub fn bedrock(self) -> Option<&'static str> {
         match self {
             Self::Linear => Some("linear"),
             Self::EaseIn => Some("in_cubic"),
             Self::EaseOut => Some("out_cubic"),
-            // A smoothstep ease; in_out_sine is Bedrock's closest curve.
             Self::EaseInOut => Some("in_out_sine"),
             Self::Step => None,
         }
@@ -53,16 +48,12 @@ pub struct Keyframe {
     pub easing: Option<Easing>,
 }
 
-/// Commands to issue `at` seconds after the path (or loop iteration) starts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cue {
     pub at: f64,
     pub commands: Vec<String>,
 }
 
-/// The cues for `keyframes` and the path's duration. An eased keyframe is issued when the
-/// previous one is reached, easing over the gap so it arrives on time; a step keyframe (and
-/// the first) is issued at its own time without easing.
 pub fn schedule(keyframes: &[Keyframe], default: Easing) -> Result<(Vec<Cue>, f64)> {
     if keyframes.is_empty() {
         bail!("camera_play needs at least one keyframe.");
@@ -116,7 +107,6 @@ struct Progress {
     loops: u64,
 }
 
-/// A running camera path.
 pub struct CameraPath {
     stop: mpsc::Sender<()>,
     thread: Option<thread::JoinHandle<()>>,
@@ -191,7 +181,6 @@ impl CameraPath {
         })
     }
 
-    /// Stop the path and hand the camera back to the player.
     pub fn release(mut self, world: &World) -> Result<()> {
         let _ = self.stop.send(());
         if let Some(thread) = self.thread.take() {
@@ -214,7 +203,6 @@ impl CameraPath {
     }
 }
 
-/// Wait until `deadline`; false when asked to stop.
 fn wait_until(deadline: Instant, stopped: &mpsc::Receiver<()>) -> bool {
     let remaining = deadline.saturating_duration_since(Instant::now());
     matches!(
@@ -247,7 +235,6 @@ fn play(
         if let Ok(mut progress) = progress.lock() {
             progress.loops += 1;
         }
-        // A zero-length path would spin; it is a fixed camera.
         if !looping || duration <= 0.0 {
             return Ok(());
         }

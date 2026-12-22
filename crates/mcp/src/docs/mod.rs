@@ -1,10 +1,3 @@
-//! Offline helpers for add-on work that run without the game: Minecraft Creator Tools for
-//! pack checks and fixes, reference checks between pack files, the Bedrock JSON schemas,
-//! Molang evaluation, and the Script API, component, command and Molang reference from
-//! Mojang's bedrock-samples metadata. Creator Tools and Molang run a JavaScript package through
-//! Node.js or Bun as a subprocess; packages, schemas and metadata are fetched once into this
-//! server's cache folder.
-
 pub mod check;
 pub mod dts;
 pub mod jsonpos;
@@ -30,11 +23,8 @@ use std::{
 
 use crate::error::{Error, Result, bail};
 
-/// How long a package download may take.
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// This server's cache folder: `${XDG_CACHE_HOME:-~/.cache}/bedrock-mcp` on Linux,
-/// `%LOCALAPPDATA%\bedrock-mcp\cache` on Windows.
 pub fn cache_dir() -> Result<PathBuf> {
     cache_dir_from(cfg!(windows), |name| {
         env::var_os(name).filter(|value| !value.is_empty())
@@ -60,7 +50,6 @@ fn cache_dir_from(windows: bool, var: impl Fn(&str) -> Option<OsString>) -> Resu
     })
 }
 
-/// The first `name` program on PATH (on Windows also `name.exe`, `name.cmd`, `name.bat`).
 pub fn which(name: &str) -> Option<PathBuf> {
     let suffixes: &[&str] = if cfg!(windows) {
         &[".exe", ".cmd", ".bat"]
@@ -76,17 +65,14 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
-/// A finished subprocess.
 #[derive(Debug)]
 pub struct Ran {
-    /// None when a signal ended it.
     pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
 }
 
 impl Ran {
-    /// The last lines of stderr, without Node's experimental-feature warnings.
     pub fn stderr_tail(&self) -> String {
         let lines: Vec<&str> = self
             .stderr
@@ -101,7 +87,6 @@ impl Ran {
     }
 }
 
-/// Run `program args` in `cwd`, feeding `input` to stdin, and kill it after `timeout`.
 pub fn run(
     program: &Path,
     args: &[OsString],
@@ -159,7 +144,6 @@ pub fn run(
     })
 }
 
-/// A temporary folder, removed on drop.
 pub struct Scratch(PathBuf);
 
 impl Scratch {
@@ -186,7 +170,6 @@ impl Drop for Scratch {
     }
 }
 
-/// The program that installs npm packages: npm, else Bun.
 fn installer() -> Result<(PathBuf, bool)> {
     which("npm")
         .map(|npm| (npm, true))
@@ -198,7 +181,6 @@ fn installer() -> Result<(PathBuf, bool)> {
         })
 }
 
-/// The arguments that install `spec` (`name@version`) into the current folder.
 fn install_args(npm: bool, spec: &str) -> Vec<OsString> {
     let args: &[&str] = if npm {
         &[
@@ -218,7 +200,6 @@ fn install_args(npm: bool, spec: &str) -> Vec<OsString> {
         .collect()
 }
 
-/// Where `name@version` lives once fetched into `cache`.
 pub fn package_dir(cache: &Path, name: &str, version: &str) -> PathBuf {
     cache
         .join("packages")
@@ -227,7 +208,6 @@ pub fn package_dir(cache: &Path, name: &str, version: &str) -> PathBuf {
         .join(name)
 }
 
-/// Download `url` to the file `to` with curl, stopping after `timeout`.
 pub fn download(url: &str, to: &Path, timeout: Duration) -> Result<()> {
     let curl = which("curl").ok_or_else(|| {
         Error::msg(format!(
@@ -260,7 +240,6 @@ pub fn download(url: &str, to: &Path, timeout: Duration) -> Result<()> {
     Ok(())
 }
 
-/// The folder of npm package `name@version` in the cache, fetching it on first use.
 pub fn ensure_package(name: &str, version: &str) -> Result<PathBuf> {
     let cache = cache_dir()?;
     let dir = package_dir(&cache, name, version);
@@ -300,7 +279,6 @@ pub fn ensure_package(name: &str, version: &str) -> Result<PathBuf> {
             return Err(error);
         }
     }
-    // Another server may have finished the same download first; either copy will do.
     if fs::rename(&staging, &home).is_err() {
         let _ = fs::remove_dir_all(&staging);
     }
@@ -311,7 +289,6 @@ pub fn ensure_package(name: &str, version: &str) -> Result<PathBuf> {
     }
 }
 
-/// The major version `node --version` printed, e.g. 22 for `v22.3.0`.
 pub fn node_major(output: &str) -> Option<u32> {
     output
         .trim()
@@ -322,7 +299,6 @@ pub fn node_major(output: &str) -> Option<u32> {
         .ok()
 }
 
-/// The major version of the `node` at `node`.
 pub fn node_version(node: &Path) -> Result<(u32, String)> {
     let scratch = env::temp_dir();
     let ran = run(
@@ -338,7 +314,6 @@ pub fn node_version(node: &Path) -> Result<(u32, String)> {
         .ok_or_else(|| Error::msg(format!("Unexpected `node --version` output: {text}")))
 }
 
-/// Every `.json` file under `root` by its `/`-separated relative path.
 pub fn json_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, found: &mut BTreeMap<String, Vec<u8>>) {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -364,7 +339,6 @@ pub fn json_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
     found
 }
 
-/// Copy the folder `from` to `to`, which must not exist yet.
 pub fn copy_dir(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {

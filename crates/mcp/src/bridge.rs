@@ -1,6 +1,3 @@
-//! The bedrock-mcp Bridge behavior pack (`mc/bridge/`): `re_mcp:*` custom commands that answer with
-//! JSON in the WebSocket `statusMessage`. Detected once per WebSocket connection.
-
 use std::{
     thread,
     time::{Duration, Instant},
@@ -14,7 +11,6 @@ use crate::{
     world::{World, number, shortest_turn},
 };
 
-/// The shell command that exports the Bridge pack; the one place naming its folder.
 macro_rules! export_command {
     () => {
         "cd mc/bridge && bun install && rgl run"
@@ -30,7 +26,6 @@ pub const INSTALL_HINT: &str = concat!(
      existing commands)."
 );
 
-/// Why a known bridge rejects one of its commands as unknown.
 const STALE_HINT: &str = concat!(
     "The Bridge pack in this world answers re_mcp:ping but not this command, so it is older than \
      this server. Ask the user, then update it with packs_install (or export it again with `",
@@ -38,12 +33,9 @@ const STALE_HINT: &str = concat!(
     "`), then run /reload all."
 );
 
-/// How long a queued bridge write (look, hotbar, player_set) gets to run.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const WRITE_POLL: Duration = Duration::from_millis(20);
 
-/// Who a player-scoped tool acts on: the player who ran /connect, or a player by name (a
-/// GameTest simulated player or another player in the world).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub enum Actor {
@@ -70,7 +62,6 @@ impl TryFrom<String> for Actor {
 }
 
 impl Actor {
-    /// The trailing ` "name"` argument of a bridge command; empty for the caller.
     pub fn argument(&self) -> String {
         match self {
             Self::Me => String::new(),
@@ -78,7 +69,6 @@ impl Actor {
         }
     }
 
-    /// The target selector for vanilla commands.
     pub fn selector(&self) -> String {
         match self {
             Self::Me => "@s".to_owned(),
@@ -87,7 +77,6 @@ impl Actor {
     }
 }
 
-/// A quoted String argument for a bridge command.
 pub fn quoted(text: &str) -> Result<String> {
     if text.contains(['"', '\\', '\n', '\r']) {
         bail!("{text:?} cannot contain quotes, backslashes or line breaks.");
@@ -95,7 +84,6 @@ pub fn quoted(text: &str) -> Result<String> {
     Ok(format!("\"{text}\""))
 }
 
-/// A read result: `fields` with the contract's `source` and `notes`.
 pub fn labelled(source: &str, notes: Vec<String>, fields: Value) -> Value {
     let mut result = match fields {
         Value::Object(map) => Value::Object(map),
@@ -106,13 +94,10 @@ pub fn labelled(source: &str, notes: Vec<String>, fields: Value) -> Value {
     result
 }
 
-/// What a `re_mcp:ping` reply says about the bridge.
 #[derive(Debug, PartialEq)]
 pub enum Detection {
     Present,
-    /// The command does not exist: the pack is missing.
     Absent,
-    /// Another failure; try again later.
     Unknown(String),
 }
 
@@ -137,17 +122,12 @@ pub fn classify_ping(body: &Value) -> Detection {
     }
 }
 
-/// The quoted name after `prefix` in `text`, quotes included.
 fn quoted_after<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let rest = text.strip_prefix(prefix)?;
     let end = rest.get(1..)?.find('"')? + 2;
     rest.starts_with('"').then(|| &rest[..end])
 }
 
-/// A failed pack command as a sentence for the agent: the game's reason without the internal
-/// command line, with the next step for the failures agents run into. `command` is the
-/// command line; only its first word (the command name) is kept, for failures without a
-/// known shape.
 pub fn friendly(command: &str, message: &str) -> String {
     let name = command.split(' ').next().unwrap_or(command);
     let mut text = message.trim();
@@ -192,7 +172,6 @@ pub fn friendly(command: &str, message: &str) -> String {
     format!("{name} failed: {text}.")
 }
 
-/// The JSON a bridge command answered with, or its failure as an error.
 pub fn parse_reply(command: &str, body: &Value) -> Result<Value> {
     let message = body["statusMessage"].as_str().unwrap_or_default();
     if body["statusCode"].as_i64().unwrap_or(0) != 0 {
@@ -208,7 +187,6 @@ pub fn parse_reply(command: &str, body: &Value) -> Result<Value> {
     })
 }
 
-/// One `re_mcp:look` per frame from `start`, turning by `delta` (yaw, pitch) in total.
 pub fn look_steps(actor: &Actor, start: (f64, f64), delta: (f64, f64), frames: u32) -> Vec<String> {
     let steps = frames.max(1);
     let player = actor.argument();
@@ -223,8 +201,6 @@ pub fn look_steps(actor: &Actor, start: (f64, f64), delta: (f64, f64), frames: u
 }
 
 impl World {
-    /// Whether the bridge answers on this connection. A cached absence is checked again
-    /// when `recheck` is set, since the pack can be added and the world reloaded meanwhile.
     pub fn bridge(&self, recheck: bool) -> Result<bool> {
         let connection = self.socket().connections();
         if let Some(present) = self.cached_bridge(connection)
@@ -245,7 +221,6 @@ impl World {
         }
     }
 
-    /// Fail with the install hint unless the bridge answers.
     pub fn require_bridge(&self) -> Result<()> {
         if !self.bridge(true)? {
             bail!("{INSTALL_HINT}");
@@ -253,9 +228,6 @@ impl World {
         Ok(())
     }
 
-    /// Run a bridge command. A command the game does not know, while the cache says the
-    /// bridge answers, may mean the world changed under the same connection: ask again, and
-    /// give the install hint when the pack is gone.
     pub fn bridge_command(&self, command: &str) -> Result<Value> {
         let body = self.raw(command)?;
         let rejected = body["statusCode"].as_i64().unwrap_or(0) != 0
@@ -269,8 +241,6 @@ impl World {
         parse_reply(command, &body)
     }
 
-    /// Run a writing bridge command and wait until its queued job ran on a game tick; the
-    /// job's outcome, or its error.
     pub fn bridge_write(&self, command: &str) -> Result<Value> {
         let queued = self.bridge_command(command)?;
         let Some(id) = queued["write"].as_u64() else {
@@ -298,8 +268,6 @@ impl World {
         }
     }
 
-    /// Turn a player exactly with `re_mcp:look`, one step per frame; returns once the last step
-    /// ran on a game tick.
     pub fn bridge_look(
         &self,
         actor: &Actor,
@@ -338,7 +306,6 @@ impl World {
         Ok(())
     }
 
-    /// Player state, world info and nearby entities from the bridge.
     pub fn bridge_snapshot(&self) -> Result<Value> {
         Ok(json!({
             "bridge": true,
@@ -349,7 +316,6 @@ impl World {
     }
 }
 
-/// A game on a real WebSocket for tests.
 #[cfg(test)]
 pub mod fake {
     use std::sync::{Arc, Mutex};
@@ -361,8 +327,6 @@ pub mod fake {
 
     pub type Seen = Arc<Mutex<Vec<String>>>;
 
-    /// A game that answers every command with `answer(commandLine)` (a response body) and
-    /// records the command lines it saw.
     pub fn game(answer: impl Fn(&str) -> Value + Send + 'static) -> (World, Seen) {
         let socket = Arc::new(crate::ws::GameSocket::bind().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -394,7 +358,6 @@ pub mod fake {
         (World::new(socket), seen)
     }
 
-    /// A successful bridge reply carrying `value` as JSON.
     pub fn json_reply(value: Value) -> Value {
         json!({"statusCode": 0, "statusMessage": value.to_string()})
     }
@@ -403,12 +366,10 @@ pub mod fake {
         json!({"statusCode": 1, "statusMessage": message})
     }
 
-    /// How the game answers a command it does not know.
     pub fn unknown(line: &str) -> Value {
         json!({"statusCode": -2147483648, "statusMessage": format!("Syntax error: Unexpected \"{line}\": at \">>{line}<<\"")})
     }
 
-    /// The answers of a bridge whose writes ran: ping, and `re_mcp:result` done at once.
     pub fn bridge_basics(line: &str) -> Option<Value> {
         match line {
             "re_mcp:ping" => Some(json_reply(json!({"version": 2, "tick": 5}))),
@@ -585,14 +546,12 @@ mod tests {
             error.contains("rgl run") && error.contains("/reload all"),
             "{error}"
         );
-        // The cached absence is reused by look, which falls back to /tp (here rejected).
         assert!(world.look(1.0, 2.0, true, 0, &mut || Ok(())).is_err());
         assert_eq!(*seen.lock().unwrap(), ["re_mcp:ping", "tp @s ~ ~ ~ ~1 ~2"]);
     }
 
     #[test]
     fn a_world_without_the_pack_on_the_same_connection_is_noticed() {
-        // The bridge answered in the previous world; this one rejects every re_mcp command.
         let (world, seen) = game(unknown);
         world.cache_bridge(world.socket().connections(), true);
         let error = world

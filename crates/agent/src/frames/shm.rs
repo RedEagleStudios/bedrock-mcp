@@ -1,5 +1,3 @@
-//! The shared-memory frame file, written by the agent and read by the MCP server.
-
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 
 use protocol::frames::{self, Header, PRESENT_RING, SLOTS, Slot, WRITING};
@@ -15,7 +13,6 @@ use windows_sys::Win32::{
     },
 };
 
-/// The frame size and format a file holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
     pub width: u32,
@@ -35,14 +32,14 @@ pub struct Shm {
 // SAFETY: the mapping is owned by this value and used from one thread at a time.
 unsafe impl Send for Shm {}
 
-/// # Safety
-/// `field` must point into the live mapping and be 8-byte aligned.
+/** # Safety
+ * `field` must point into the live mapping and be 8-byte aligned.
+ */
 unsafe fn atomic64<'a>(field: *mut u64) -> &'a AtomicU64 {
     unsafe { AtomicU64::from_ptr(field) }
 }
 
 impl Shm {
-    /// Create (or replace) the file at the Windows path `path`, sized for `shape`.
     pub fn create(path: &str, shape: Shape) -> Result<Self, String> {
         let size = frames::file_size(shape.width, shape.height, SLOTS);
         let wide = endpoint::wide(path);
@@ -102,7 +99,6 @@ impl Shm {
             (*header).pixels_offset = frames::pixels_offset(SLOTS);
             AtomicU32::from_ptr(&raw mut (*header).state)
                 .store(frames::state::RUNNING, Ordering::Relaxed);
-            // Readers wait for the magic; everything above is visible once it is.
             AtomicU32::from_ptr(&raw mut (*header).magic).store(frames::MAGIC, Ordering::Release);
         }
         Ok(shm)
@@ -112,10 +108,9 @@ impl Shm {
         self.base.cast()
     }
 
-    /// Copy one frame whose rows start at `source`, `row_pitch` bytes apart, into the next slot.
-    ///
-    /// # Safety
-    /// `source` must hold `shape.height` rows of `shape.width * 4` bytes, `row_pitch` apart.
+    /** # Safety
+     * `source` must hold `shape.height` rows of `shape.width * 4` bytes, `row_pitch` apart.
+     */
     pub unsafe fn publish(
         &mut self,
         source: *const u8,
@@ -148,7 +143,6 @@ impl Shm {
         self.written = n + 1;
     }
 
-    /// Copy present times `synced..presents` from the agent's ring into the header.
     pub fn sync_presents(&mut self, ring: &[AtomicU64; PRESENT_RING], presents: u64, dropped: u64) {
         let header = self.header();
         let first = self

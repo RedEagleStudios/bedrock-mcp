@@ -1,8 +1,3 @@
-//! The `player` toolset: a player's state, inventory, looking, moving and the hotbar.
-//!
-//! Every tool takes an optional `actor`: "self" (the player who ran /connect) or the name of
-//! another player, such as a GameTest simulated player.
-
 use std::{thread, time::Duration};
 
 use serde::Deserialize;
@@ -22,7 +17,6 @@ use crate::{
     world::{World, dimension_id, facing, number},
 };
 
-/// One game tick: the pace of multi-step turns.
 const TICK: Duration = Duration::from_millis(50);
 
 const COMMAND_NOTE: &str = "The bedrock-mcp Bridge pack is not active, so vanilla commands answered \
@@ -45,7 +39,6 @@ impl Vector {
     }
 }
 
-/// The schema of a [`Vector`].
 pub fn vector_schema(description: &str) -> Value {
     describe(
         object(
@@ -75,7 +68,6 @@ pub enum Dimension {
 }
 
 impl Dimension {
-    /// The name `execute in` takes; the Script API takes it too.
     pub fn name(self) -> &'static str {
         match self {
             Self::Overworld => "overworld",
@@ -95,7 +87,6 @@ enum GameMode {
 }
 
 impl GameMode {
-    /// The `/gamemode` name.
     fn command(self) -> &'static str {
         match self {
             Self::Survival => "survival",
@@ -105,7 +96,6 @@ impl GameMode {
         }
     }
 
-    /// The Script API `GameMode` value.
     fn script(self) -> &'static str {
         match self {
             Self::Survival => "Survival",
@@ -300,8 +290,6 @@ fn eye_of(state: &Value) -> Option<[f64; 3]> {
     Some([eye["x"].as_f64()?, eye["y"].as_f64()?, eye["z"].as_f64()?])
 }
 
-/// `player_get`: the Bridge pack while the WebSocket is connected and the pack answers, else
-/// the native read (with eye and game mode from commands while connected), else commands.
 pub(super) fn player_get(session: &mut Session, actor: &Actor) -> Result<Value> {
     let world = session.world()?;
     let mut notes = Vec::new();
@@ -330,8 +318,6 @@ pub(super) fn player_get(session: &mut Session, actor: &Actor) -> Result<Value> 
     Ok(state)
 }
 
-/// Adds eye, gameMode and tags to a native read: without the Bridge pack only commands give
-/// them.
 fn command_fields(world: &World, actor: &Actor, state: &mut Value, notes: &mut Vec<String>) {
     match world.actor_target(actor) {
         Ok(target) => {
@@ -350,8 +336,6 @@ fn command_fields(world: &World, actor: &Actor, state: &mut Value, notes: &mut V
     );
 }
 
-/// The actor's tags from `tag <selector> list`; null, with the reason in `notes`, when the
-/// reply cannot be read.
 fn command_tags(world: &World, actor: &Actor, notes: &mut Vec<String>) -> Value {
     match world.tags(&actor.selector()) {
         Ok(tags) => json!(tags),
@@ -362,7 +346,6 @@ fn command_tags(world: &World, actor: &Actor, notes: &mut Vec<String>) -> Value 
     }
 }
 
-/// The player through the WebSocket: the Bridge pack, else querytarget, testfor and tag list.
 fn stable_player(world: &World, actor: &Actor) -> Result<Value> {
     if world.bridge(true)? {
         let state = world.bridge_command(&format!("re_mcp:state{}", actor.argument()))?;
@@ -392,7 +375,6 @@ fn stable_player(world: &World, actor: &Actor) -> Result<Value> {
     ))
 }
 
-/// The player read through the WebSocket without its labels, for nesting in a write's result.
 fn readback(world: &World, actor: &Actor) -> Result<(String, Vec<String>, Value)> {
     let mut state = stable_player(world, actor)?;
     let source = state["source"].as_str().unwrap_or_default().to_owned();
@@ -508,17 +490,13 @@ fn player_set(world: &World, args: &PlayerSetArgs) -> Result<Value> {
     ))
 }
 
-/// Native reads (one server tick each) a pressed slot key gets to show.
 const SLOT_READS: usize = 10;
 
-/// `hotbar_select` with the session's world (connected or not) and the session as the game.
 fn hotbar_select_session(session: &mut Session, slot: u8, actor: &Actor) -> Result<Value> {
     let world = session.world()?;
     hotbar_select(session, &world, slot, actor)
 }
 
-/// The Bridge pack's re_mcp:hotbar while the WebSocket is connected and the pack answers,
-/// else actor self's slot key.
 fn hotbar_select(
     game: &mut dyn drivers::Game,
     world: &World,
@@ -546,7 +524,6 @@ fn hotbar_select(
     press_slot(game, slot)
 }
 
-/// Selects `slot` for actor self by pressing its key, confirmed by the native selectedSlot read.
 fn press_slot(game: &mut dyn drivers::Game, slot: u8) -> Result<Value> {
     game.input(InputRequest {
         hotbar: Some(slot + 1),
@@ -587,7 +564,6 @@ fn press_slot(game: &mut dyn drivers::Game, slot: u8) -> Result<Value> {
     Ok(labelled("native", notes, json!({ "selectedSlot": read })))
 }
 
-/// The yaw and pitch a look_at request asks for.
 fn look_angles(world: &World, args: &LookAtArgs) -> Result<(f64, f64)> {
     let forms = [
         args.yaw.is_some() || args.pitch.is_some(),
@@ -613,7 +589,6 @@ fn look_angles(world: &World, args: &LookAtArgs) -> Result<(f64, f64)> {
     Ok(facing(eye, target))
 }
 
-/// An entity's eye position: from the bridge, or the querytarget position without it.
 fn entity_eye(world: &World, id: &str) -> Result<[f64; 3]> {
     let argument = entity_argument(id)?;
     if world.bridge(false)? {
@@ -629,7 +604,6 @@ fn entity_eye(world: &World, id: &str) -> Result<[f64; 3]> {
         .ok_or_else(|| Error::msg(format!("No entity with id {id} matched querytarget @e.")))
 }
 
-/// look_at, turning a simulated player with a GameTest look so its pitch lasts.
 fn look_at_actor(session: &mut Session, args: &LookAtArgs) -> Result<Value> {
     let world = session.ensure_world()?;
     if let Actor::Named(name) = &args.actor {
@@ -700,8 +674,6 @@ mod tests {
         }
     }
 
-    /// No bridge; querytarget puts the player's eye at (1, 65.62, 2) facing yaw 45 and pitch
-    /// 30, in creative.
     fn commands(line: &str) -> Value {
         if line.starts_with("re_mcp:") {
             return unknown(line);
@@ -795,8 +767,6 @@ mod tests {
         assert!(error.contains("rgl run"), "{error}");
     }
 
-    /// A game whose native reads show these selected slots in turn (None: the read fails),
-    /// recording the input it got.
     struct Keys {
         world: World,
         reads: Vec<Option<u8>>,
@@ -868,7 +838,6 @@ mod tests {
 
     #[test]
     fn hotbar_select_without_the_bridge_presses_the_key_and_reads_natively() {
-        // The slot shows on the third native read.
         let (mut keys, _) = fake_keys(commands, &[Some(2), Some(2), Some(4)]);
         let world = keys.world.clone();
         let result = hotbar_select(&mut keys, &world, 4, &Actor::Me).unwrap();
@@ -882,7 +851,6 @@ mod tests {
                 .collect::<Vec<_>>(),
             [Some(5)]
         );
-        // A key that never shows, and a native read that cannot answer, say so in notes.
         let (mut keys, _) = fake_keys(commands, &[Some(2)]);
         let result = hotbar_select(&mut keys, &world, 4, &Actor::Me).unwrap();
         assert_eq!(result["selectedSlot"], 2);
@@ -903,7 +871,6 @@ mod tests {
                 .contains("no unstable layer"),
             "{result}"
         );
-        // Simulated players still need the pack's GameTest.
         let error = hotbar_select(&mut keys, &world, 4, &bot())
             .unwrap_err()
             .to_string();

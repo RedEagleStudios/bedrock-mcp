@@ -1,14 +1,3 @@
-//! The input lock. While the server plays, the agent keeps the player's real keyboard and
-//! mouse out of the game, the action bar says so, and F9 gives the player the game back.
-//!
-//! A call locks when it first sends input, and a sequence that plays the connected player
-//! locks for its whole run; the lock ends when the call or the run ends, failed or not. The
-//! agent also unlocks by itself when its connection goes away and when the player presses F9.
-//! The session sees an F9 take-over in the agent's status (a running sequence asks every
-//! [`POLL_EVERY`]), stops the sequence as sequence_stop does, and locks again only once the
-//! next tool call starts. The lock and its banner never fail an action: what went wrong is
-//! a note in game_status.
-
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -21,44 +10,31 @@ use crate::{
     world::World,
 };
 
-/// `BEDROCK_MCP_INPUT_LOCK=0` turns the input lock off; it is on otherwise.
 pub const SETTING: &str = "BEDROCK_MCP_INPUT_LOCK";
 const BANNER: &str = "bedrock-mcp is playing - your input is locked - F9 to take over";
-/// The action bar fades after a few seconds, so a locked run shows the banner again this often.
 const BANNER_EVERY: Duration = Duration::from_secs(2);
-/// How long a lock holds before its banner shows, so a short call sends no banner commands.
 const BANNER_DELAY: Duration = Duration::from_secs(1);
 const BANNER_TIMEOUT: Duration = Duration::from_secs(1);
-/// How often a running sequence asks the agent whether the player took over.
 const POLL_EVERY: Duration = Duration::from_millis(250);
 const NO_BANNER: &str = "No banner shows that input is locked: Minecraft's WebSocket is not \
                          connected (it needs a world with cheats on). F9 still takes over.";
-/// Why input fails for the rest of a call after the player pressed F9.
 const TAKEN_OVER: &str = "The player pressed F9 to take over, so the server sent no more input in \
                           this call. Ask the user before you play on; the next tool call locks \
                           the input again.";
 
 pub struct InputLock {
     enabled: bool,
-    /// The agent was told to lock, on the current connection, and not told otherwise.
     engaged: bool,
-    /// The agent's take-over count when the lock engaged.
     takeovers: u64,
-    /// The player took over; no lock until the next tool call starts.
     suspended: bool,
-    /// The player took over since the last lock started.
     taken_over: bool,
     polled: Option<Instant>,
-    /// When the banner is next due while none shows: [`BANNER_DELAY`] after the lock, so a
-    /// short call never pays for the two action-bar commands.
     banner_due: Option<Instant>,
     banner_shown: Option<Instant>,
-    /// What went wrong with the lock or the banner most recently.
     note: Option<String>,
 }
 
 impl InputLock {
-    /// The lock as [`SETTING`] sets it.
     pub fn from_env() -> Self {
         Self::new(std::env::var(SETTING).map_or(true, |value| value.trim() != "0"))
     }
@@ -77,12 +53,10 @@ impl InputLock {
         }
     }
 
-    /// A tool call starts: a take-over no longer keeps the lock off.
     pub fn call_started(&mut self) {
         self.suspended = false;
     }
 
-    /// The agent connection was replaced; a new connection starts unlocked.
     pub fn forget(&mut self) {
         self.engaged = false;
     }
@@ -91,8 +65,6 @@ impl InputLock {
         self.enabled && !self.suspended && !self.engaged
     }
 
-    /// Lock, unless the setting is off, the player took over, or it is locked already. Fails
-    /// only when the connection is lost; a refusal becomes a note.
     fn engage(&mut self, agent: &mut dyn Agent, world: Option<&World>, now: Instant) -> Result<()> {
         if !self.wanted() {
             return Ok(());
@@ -119,15 +91,11 @@ impl InputLock {
         }
     }
 
-    /// While locked: whether the player took over since the last check, at most every
-    /// [`POLL_EVERY`]. Keeps the banner up, and locks again after the agent lost the lock
-    /// without a take-over (a new connection).
     fn check(&mut self, agent: &mut dyn Agent, world: Option<&World>, now: Instant) -> bool {
         if !self.engaged || self.polled.is_some_and(|at| now - at < POLL_EVERY) {
             return false;
         }
         self.polled = Some(now);
-        // A lost connection fails the run's next input, which reports it.
         let Ok(status) = agent.status() else {
             return false;
         };
@@ -156,12 +124,10 @@ impl InputLock {
         false
     }
 
-    /// Unlock; whether the player took over since the last check.
     fn release(&mut self, agent: Option<&mut dyn Agent>, world: Option<&World>) -> bool {
         if !std::mem::take(&mut self.engaged) {
             return false;
         }
-        // Without a connection the agent has unlocked by itself.
         let taken = agent
             .and_then(|agent| agent.lock_input(false).ok())
             .is_some_and(|status| status.takeovers > self.takeovers);
@@ -178,7 +144,6 @@ impl InputLock {
         match command(world, &action_bar(BANNER)) {
             Ok(()) => self.banner_shown = Some(now),
             Err(error) => {
-                // Try again after another delay rather than on every poll.
                 self.banner_due = Some(now + BANNER_DELAY);
                 self.note = Some(format!("The input lock banner failed: {error}"));
             }
@@ -186,8 +151,6 @@ impl InputLock {
     }
 
     fn clear_banner(&mut self, world: Option<&World>) {
-        // The game ignores an empty action bar and `title clear` leaves it up, so a reset
-        // code replaces the banner with nothing visible.
         if self.banner_shown.take().is_some()
             && let Some(world) = world
             && let Err(error) = command(world, &action_bar("§r"))
@@ -196,7 +159,6 @@ impl InputLock {
         }
     }
 
-    /// game_status's view of the lock.
     pub fn report(&self) -> Value {
         json!({
             "enabled": self.enabled,
@@ -219,7 +181,6 @@ fn action_bar(text: &str) -> String {
     )
 }
 
-/// Run a banner command with a short timeout; a nonzero status is an error.
 fn command(world: &World, command: &str) -> Result<()> {
     let body = world.socket().command(command, BANNER_TIMEOUT)?;
     match body["statusCode"].as_i64().unwrap_or(0) {
@@ -234,9 +195,6 @@ fn command(world: &World, command: &str) -> Result<()> {
 }
 
 impl Session {
-    /// Run `action`, which sends input, with the agent under the input lock. Once the player
-    /// pressed F9 during this call, the call's remaining input fails, so a foreground action
-    /// such as a fight stops instead of playing on under the player.
     pub(super) fn with_input<T>(
         &mut self,
         action: impl FnMut(&mut AgentConnection, &mut Controller) -> Result<T>,
@@ -249,14 +207,11 @@ impl Session {
         self.with_agent(action)
     }
 
-    /// Lock the player's input out, attaching to the agent first when needed. A failure is
-    /// left to the action, which attaches again and reports it.
     pub(super) fn lock_input(&mut self) {
         if !self.lock.wanted() {
             return;
         }
         let world = self.world().ok();
-        // A connection found broken is replaced once.
         for _ in 0..2 {
             if self.with_agent(|_, _| Ok(())).is_err() {
                 return;
@@ -272,7 +227,6 @@ impl Session {
         }
     }
 
-    /// At a running sequence's wait point: stop it if the player took over.
     pub(super) fn check_lock(&mut self) {
         let world = self.world().ok();
         let Some(agent) = self.agent.as_mut() else {
@@ -285,7 +239,6 @@ impl Session {
         }
     }
 
-    /// End the lock; whether the player took over since the last check.
     pub(super) fn unlock_input(&mut self) -> bool {
         let world = self.world().ok();
         let agent = self.agent.as_mut().map(|agent| agent as &mut dyn Agent);
@@ -308,7 +261,6 @@ mod tests {
         unstable::fake::{FakeHost, Script},
     };
 
-    /// A session whose agent answers as `agent`, in a world on a fake WebSocket.
     struct Fixture {
         session: Session,
         agent: Arc<Mutex<FakeAgent>>,
@@ -356,7 +308,6 @@ mod tests {
         serde_json::from_str(text).unwrap()
     }
 
-    /// Lets wait points pass as the MCP server would; the player presses F9 at `press_at`.
     struct Player {
         agent: Arc<Mutex<FakeAgent>>,
         press_at: Option<Instant>,
@@ -371,7 +322,6 @@ mod tests {
         }
     }
 
-    /// Queue a background walk of `ms` and run it; the run's verbose status.
     fn walk(fixture: &mut Fixture, ms: u64, press_after: Option<Duration>) -> Value {
         let queued = call(
             &mut fixture.session,
@@ -438,11 +388,9 @@ mod tests {
         assert_eq!(result["stopped"]["by"], "take_over", "{result}");
         assert_eq!(result["taken_over"], true);
         assert!(result["notes"].to_string().contains("F9"), "{result}");
-        // The stop action released the walk without locking again.
         assert_eq!(fixture.agent.lock().unwrap().locks(), [true]);
         let status = call(&mut fixture.session, "game_status", json!({}));
         assert_eq!(status["input_lock"]["taken_over"], true, "{status}");
-        // The next call that sends input locks again, and unlocks when it ends.
         call(
             &mut fixture.session,
             "input_send",
@@ -461,7 +409,6 @@ mod tests {
         std::thread::sleep(POLL_EVERY + Duration::from_millis(50));
         let refused = session.with_input(|_, _| Ok(())).unwrap_err();
         assert!(refused.to_string().contains("F9"), "{refused}");
-        // The same call stays refused; the next call locks and sends again.
         assert!(session.with_input(|_, _| Ok(())).is_err());
         session.lock.call_started();
         session.with_input(|_, _| Ok(())).unwrap();
@@ -489,7 +436,6 @@ mod tests {
         let mut agent = FakeAgent::new();
         let (mut lock, now) = locked(&mut agent);
         assert!(agent.locked);
-        // A second input in the same call does not lock again.
         lock.engage(&mut agent, None, now).unwrap();
         assert_eq!(agent.locks(), [true]);
         assert_eq!(lock.report()["note"], NO_BANNER);
@@ -513,13 +459,10 @@ mod tests {
     fn a_take_over_ends_the_lock_until_the_next_call() {
         let mut agent = FakeAgent::new();
         let (mut lock, now) = locked(&mut agent);
-        // Checks are spaced out.
         assert!(!lock.check(&mut agent, None, now));
         agent.take_over();
         assert!(lock.check(&mut agent, None, now + POLL_EVERY));
         assert_eq!(lock.report()["taken_over"], true);
-        // Input sent while the run winds down does not lock again, and nothing is left to
-        // unlock.
         lock.engage(&mut agent, None, now).unwrap();
         assert!(!lock.release(Some(&mut agent), None));
         assert_eq!(agent.locks(), [true]);
@@ -542,7 +485,6 @@ mod tests {
     fn a_new_connection_is_locked_again() {
         let mut agent = FakeAgent::new();
         let (mut lock, now) = locked(&mut agent);
-        // The agent dropped the lock with the old connection; no F9 was pressed.
         agent.locked = false;
         assert!(!lock.check(&mut agent, None, now + POLL_EVERY));
         assert!(agent.locked);

@@ -1,9 +1,4 @@
 #!/bin/sh
-# Test scripts/install.sh against a local copy of a release, in a throwaway HOME:
-#
-#   scripts/test-install.sh <bedrock-mcp binary> [files to ship next to it...]
-#
-# Checks a fresh install, an update in place, a pinned tag, a missing release and a bad checksum.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,7 +13,6 @@ fail() {
 	exit 1
 }
 
-# A release folder laid out like the workflow's dist/.
 asset=bedrock-mcp-linux-x86_64
 mkdir -p "$work/dist/$asset"
 cp "$binary" "$work/dist/$asset/bedrock-mcp"

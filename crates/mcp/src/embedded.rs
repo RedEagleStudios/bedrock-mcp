@@ -1,13 +1,9 @@
-//! The Bridge and GameTest behavior packs built into this server (see `build.rs`), and
-//! installing them into the game's development behavior packs.
-
 use std::{fs, io, path::Path};
 
 use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 
-/// One built behavior pack: its export folder name and its files by relative path.
 pub struct EmbeddedPack {
     pub folder: &'static str,
     pub files: &'static [(&'static str, &'static [u8])],
@@ -15,7 +11,6 @@ pub struct EmbeddedPack {
 
 include!(concat!(env!("OUT_DIR"), "/embedded_packs.rs"));
 
-/// How an installed copy compares with the embedded pack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
     Missing,
@@ -34,7 +29,6 @@ impl Status {
 }
 
 impl EmbeddedPack {
-    /// The manifest header's name, uuid and version.
     pub fn header(&self) -> Value {
         let manifest = self
             .files
@@ -46,7 +40,6 @@ impl EmbeddedPack {
         json!({ "uuid": header["uuid"], "version": header["version"] })
     }
 
-    /// Whether `dir` (the pack's folder in development_behavior_packs) holds these files.
     pub fn status(&self, dir: &Path) -> Status {
         if !dir.join("manifest.json").is_file() {
             return Status::Missing;
@@ -62,7 +55,6 @@ impl EmbeddedPack {
         }
     }
 
-    /// Replace `dir` with these files: write them beside it, then swap the folders.
     pub fn install(&self, dir: &Path) -> Result<()> {
         let parent = dir
             .parent()

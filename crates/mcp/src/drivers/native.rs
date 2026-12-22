@@ -1,11 +1,3 @@
-//! Melee and kills without the Bridge pack, through the unstable layer's native entity read
-//! (`world_state`, single player: it reads the game's local server). An attack reads its
-//! target's health right before the swing and again for a short window after it: a drop
-//! confirms a hit, a read of 0 or the entity gone confirms a kill. While a sequence runs, a
-//! [`Tracker`] reads the health of the entities its steps target and turns each change into a
-//! `native` event in the merged stream (`entity_hurt`, `entity_die`), so `until`, `stop_when`,
-//! `wait_for` and the summary's `killed_by` work as they do with the Bridge pack's events.
-
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -13,22 +5,15 @@ use serde_json::{Value, json};
 use super::{Game, Outcome, TICK};
 use crate::error::{Result, bail};
 
-/// One entity as a native read saw it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Vitals {
-    /// The type identifier, e.g. `minecraft:zombie`.
     pub kind: Option<String>,
-    /// Current and maximum health, for entities with a health attribute.
     pub health: Option<[f64; 2]>,
 }
 
-/// What a native read of one entity found.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NativeRead {
-    /// The unstable layer cannot read now; why.
     Unavailable(String),
-    /// The server tick that answered, and the entity: `None` when no entity with that id is
-    /// on the game's local server.
     Read { tick: u64, entity: Option<Vitals> },
 }
 
@@ -40,21 +25,17 @@ fn health_json([current, max]: [f64; 2]) -> Value {
     json!({ "current": round(current), "max": round(max) })
 }
 
-/// An entity's id and type as an event's actor field.
 fn entity_json(id: &str, kind: &Option<String>) -> Value {
     json!({ "id": id, "type": kind })
 }
 
-/// How a hit was read back.
 const HIT_NOTE: &str = "Confirmed by reading the target's health natively before and after the \
      swing (the Bridge pack is not active). The read does not name the attacker, so other \
      damage in the same window counts too.";
 
-/// An attack's health readback: the read before the swing, then reads after it.
 pub struct Readback {
     id: String,
     kind: Option<String>,
-    /// Health before the swing: current and maximum.
     before: [f64; 2],
     started: Instant,
     window: Duration,
@@ -62,8 +43,6 @@ pub struct Readback {
 }
 
 impl Readback {
-    /// Read entity `id` before the swing. `Ok(Err(reason))` when the native read cannot
-    /// confirm this attack, so the caller falls back; an error when the entity is gone.
     pub fn before(
         game: &mut dyn Game,
         id: &str,
@@ -94,8 +73,6 @@ impl Readback {
         }))
     }
 
-    /// Read again, at most once a tick; the finished outcome once the health dropped, the
-    /// entity died or went away, or the window passed.
     pub fn poll(&mut self, game: &mut dyn Game, outcome: &mut Outcome) -> Option<()> {
         if self.polled.is_some_and(|at| at.elapsed() < TICK) {
             return None;
@@ -168,30 +145,22 @@ impl Readback {
     }
 }
 
-/// One entity a sequence tracks.
 struct Tracked {
     id: String,
     kind: Option<String>,
     health: Option<[f64; 2]>,
-    /// A read showed it at least once.
     seen: bool,
-    /// Its death was reported; it is read no more.
     dead: bool,
 }
 
-/// Reads the health of the entities a sequence targets, about once a tick, and reports each
-/// drop as an `entity_hurt` event and each death (health 0, or gone after a read showed it)
-/// as an `entity_die` event, both with source `native`.
 #[derive(Default)]
 pub struct Tracker {
     entities: Vec<Tracked>,
     polled: Option<Instant>,
-    /// Why the native read stopped answering: no more reads after that.
     off: Option<String>,
 }
 
 impl Tracker {
-    /// Follow entity `id` from now: read it at once, so a later death has a read before it.
     pub fn track(&mut self, game: &mut dyn Game, id: &str) {
         if self.off.is_some() || self.entities.iter().any(|entity| entity.id == id) {
             return;
@@ -207,7 +176,6 @@ impl Tracker {
         self.read(game, last);
     }
 
-    /// Read every live tracked entity, at most once a tick unless `force`.
     pub fn poll(&mut self, game: &mut dyn Game, force: bool) {
         if self.off.is_some() || (!force && self.polled.is_some_and(|at| at.elapsed() < TICK)) {
             return;
@@ -270,13 +238,10 @@ impl Tracker {
         }
     }
 
-    /// Why native reads stopped, for the sequence's notes.
     pub fn stopped(&self) -> Option<&str> {
         self.off.as_deref()
     }
 
-    /// How a tracked entity that did not die ended, as the last read saw it: alive with its
-    /// health, or `None` when no read showed it.
     pub fn last(&self, id: &str) -> Option<Value> {
         let entity = self.entities.iter().find(|entity| entity.id == id)?;
         entity.seen.then(|| {

@@ -1,21 +1,14 @@
-//! A text line's font-pixel grid: its cell size (measured from ink run lengths, which are
-//! whole multiples of it), its phase, and the line resampled to one value per cell.
-
 use std::f32::consts::TAU;
 
 use crate::detect::{Box2, Candidate, Detection, Plane, Polarity};
 
 const MIN_SCALE: f32 = 1.5;
 
-/// One glyph-sized run of inked columns, resampled to cells.
 #[derive(Clone, Debug)]
 pub(crate) struct Segment {
-    /// Left edge of cell column 0 in plane pixels.
     pub x: f32,
     pub cols: usize,
-    /// Ink coverage per cell (0..1), `rows × cols` row-major.
     pub cells: Vec<f32>,
-    /// Total coverage of each column.
     pub columns: Vec<f32>,
 }
 
@@ -39,7 +32,6 @@ impl Segment {
         self.cells[row * self.cols + col]
     }
 
-    /// Ink rows (first, last) of the segment, if any cell is inked.
     pub fn rows_inked(&self, rows: usize) -> Option<(usize, usize)> {
         let inked = |r: usize| (0..self.cols).any(|c| self.cell(r, c) >= 0.5);
         let first = (0..rows).find(|&r| inked(r))?;
@@ -48,16 +40,13 @@ impl Segment {
     }
 }
 
-/// A line on its grid.
 #[derive(Clone, Debug)]
 pub(crate) struct Sampled {
-    /// Plane pixels per font pixel.
     pub scale: f32,
     pub rows: usize,
     pub segments: Vec<Segment>,
 }
 
-/// Ink coverage of a padded line box.
 struct Coverage {
     bounds: Box2,
     values: Vec<f32>,
@@ -83,8 +72,6 @@ fn percentile(values: &mut [u8], fraction: f32) -> Option<u8> {
     Some(*values.select_nth_unstable(at).1)
 }
 
-/// Coverage in `0..1` from the text colour to the background, limited to the
-/// candidate's components and the pixel ring around them (their anti-aliased edges).
 fn coverage(plane: &Plane, detection: &Detection, candidate: &Candidate) -> Option<Coverage> {
     let b = candidate.bounds;
     let pad = (b.height() / 6).max(2);
@@ -138,15 +125,12 @@ fn coverage(plane: &Plane, detection: &Detection, candidate: &Candidate) -> Opti
     Some(Coverage { bounds, values })
 }
 
-/// Ink runs along one axis: sub-pixel lengths and edge positions.
 #[derive(Default)]
 struct Runs {
     lengths: Vec<f32>,
     edges: Vec<f32>,
 }
 
-/// Runs of `get(i) >= 0.5` over `0..n`, measured with partial coverage at both ends;
-/// runs touching the ends are dropped (they may be cut).
 fn runs_1d(n: usize, get: impl Fn(usize) -> f32, runs: &mut Runs, offset: f32) {
     let mut i = 0;
     while i < n {
@@ -173,8 +157,6 @@ fn runs_1d(n: usize, get: impl Fn(usize) -> f32, runs: &mut Runs, offset: f32) {
     }
 }
 
-/// `values` rounded to 1/32 pixel as `(value, count)`: far fewer terms for the period
-/// searches, which evaluate them at thousands of candidate periods.
 fn histogram(values: &[f32]) -> Vec<(f32, f32)> {
     let mut steps: Vec<i32> = values.iter().map(|v| (v * 32.0).round() as i32).collect();
     steps.sort_unstable();
@@ -193,7 +175,6 @@ fn total(values: &[(f32, f32)]) -> f32 {
     values.iter().map(|&(_, n)| n).sum::<f32>().max(1.0)
 }
 
-/// Coherence of `values` with period `s`: `(|mean of e^{2πi·v/s}|, phase in 0..s)`.
 fn coherence(values: &[(f32, f32)], s: f32) -> (f32, f32) {
     let (mut c, mut sn) = (0f32, 0f32);
     for &(v, n) in values {
@@ -205,16 +186,11 @@ fn coherence(values: &[(f32, f32)], s: f32) -> (f32, f32) {
     ((c * c + sn * sn).sqrt() / total(values), phase)
 }
 
-/// How well `values` are whole multiples of `s`: the mean of `cos(2π·v/s)` (1 when all are).
 fn alignment(values: &[(f32, f32)], s: f32) -> f32 {
     let sum: f32 = values.iter().map(|&(v, n)| n * (TAU * v / s).cos()).sum();
     sum / total(values)
 }
 
-/// The cell size of a line's run lengths: the largest period of which (nearly) every
-/// length is a whole multiple, else (text drawn by the OreUI renderer, whose glyph edges
-/// are smoothed and slightly emboldened) a period every length fits up to one common
-/// extra width.
 fn cell_size(lengths: &[f32], max: f32) -> Option<f32> {
     if lengths.len() < 3 || max < MIN_SCALE {
         return None;
@@ -223,9 +199,6 @@ fn cell_size(lengths: &[f32], max: f32) -> Option<f32> {
     period(&lengths, max, alignment).or_else(|| period(&lengths, max, emboldened))
 }
 
-/// How well `values` are whole multiples of `s` plus one shared extra width of at most a
-/// quarter cell, spanning at least two different multiples (one repeated length fits
-/// every period).
 fn emboldened(values: &[(f32, f32)], s: f32) -> f32 {
     let (r, phase) = coherence(values, s);
     let extra = if phase > s / 2.0 { phase - s } else { phase };
@@ -240,7 +213,6 @@ fn emboldened(values: &[(f32, f32)], s: f32) -> f32 {
     r
 }
 
-/// The largest strong peak of `fit` over cell sizes up to `max`.
 fn period(lengths: &[(f32, f32)], max: f32, fit: fn(&[(f32, f32)], f32) -> f32) -> Option<f32> {
     let steps = ((max - MIN_SCALE) / 0.01) as usize + 1;
     let scores: Vec<(f32, f32)> = (0..steps)
@@ -253,7 +225,6 @@ fn period(lengths: &[(f32, f32)], max: f32, fit: fn(&[(f32, f32)], f32) -> f32) 
     if best < 0.6 {
         return None;
     }
-    // Every divisor of the true size fits as well; take the largest strong peak.
     let peak = (0..scores.len()).rev().find(|&k| {
         let r = scores[k].1;
         r >= 0.88 * best
@@ -266,7 +237,6 @@ fn period(lengths: &[(f32, f32)], max: f32, fit: fn(&[(f32, f32)], f32) -> f32) 
         .max_by(|&a, &b| fit(lengths, a).total_cmp(&fit(lengths, b)))
 }
 
-/// Mean coverage of the pixels whose centres lie in the middle of a cell.
 fn sample_cell(cov: &Coverage, cx: f32, cy: f32, s: f32) -> f32 {
     let half = (0.3 * s).max(0.5);
     let range = |c: f32, n: usize| {
@@ -291,7 +261,6 @@ fn sample_cell(cov: &Coverage, cx: f32, cy: f32, s: f32) -> f32 {
     if n == 0 { 0.0 } else { sum / n as f32 }
 }
 
-/// Measure the candidate's grid and resample it into glyph segments.
 pub(crate) fn sample(
     plane: &Plane,
     detection: &Detection,
@@ -315,11 +284,9 @@ pub(crate) fn sample(
         .collect();
     let s = cell_size(&lengths, candidate.bounds.height() as f32 / 3.0)?;
     let oy = coherence(&histogram(&vertical.edges), s).1;
-    // Row 0 starts at the last grid line at or above the box top.
     let y_start = oy - (oy / s).ceil() * s;
     let rows = ((h as f32 - y_start) / s).ceil() as usize;
 
-    // Inked columns, split at gaps of at least half a cell.
     let inked: Vec<bool> = (0..w)
         .map(|x| (0..h).any(|y| cov.at(x, y) >= 0.5))
         .collect();
@@ -342,7 +309,6 @@ pub(crate) fn sample(
 
     let mut segments = Vec::new();
     for (x0, x1) in spans {
-        // The window keeps one uninked column on each side for the partial edge pixels.
         let lo = x0.saturating_sub(1);
         let hi = (x1 + 1).min(w);
         let mut runs = Runs::default();

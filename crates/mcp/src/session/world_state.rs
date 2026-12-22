@@ -1,7 +1,3 @@
-//! Native world reads through the unstable layer's `world_state` capability: entities, the
-//! player and dynamic properties straight from the game's local server, without the Bridge
-//! pack, cheats or the Beta APIs experiment.
-
 use protocol::unstable::{
     NativeEntity, NativePlayer, PropertySnapshot, PropertyTarget, PropertyValue, Request,
 };
@@ -15,19 +11,14 @@ use crate::{
 
 const CAPABILITY: &str = "world_state";
 
-/// What the native read leaves out of `entity_inspect`, which the Bridge pack answers.
 const INSPECT_NOTE: &str = "Read natively from the game's local server (the bedrock-mcp Bridge \
      pack is not active): eye, velocity, viewDirection, families and flags need the pack.";
 const LIST_NOTE: &str = "Read natively from the game's local server (the bedrock-mcp Bridge \
      pack is not active): tags need the pack. Pages come from the list read on the first call, \
      so later pages do not see entities move.";
-/// What the native player read leaves out of `player_get`, which the Bridge pack answers.
 const PLAYER_NOTE: &str = "Read natively from the game's local server (the bedrock-mcp \
      Bridge pack is not active): velocity, flags, spawnPoint and level need the pack.";
 
-/// Effect names by the game's numeric id (`MobEffectIds` in LeviLamina's
-/// `src/mc/world/effect/MobEffectIds.h`, from 1), spelled as the vanilla effect list in
-/// Mojang's bedrock-samples (`metadata/vanilladata_modules/mojang-effects.json`) names them.
 const EFFECTS: [&str; 38] = [
     "speed",
     "slowness",
@@ -69,7 +60,6 @@ const EFFECTS: [&str; 38] = [
     "freezing",
 ];
 
-/// Which entities a native list wants.
 pub struct EntityFilter<'a> {
     pub player: Option<&'a str>,
     pub radius: f64,
@@ -100,7 +90,6 @@ fn health(entity: &NativeEntity) -> Value {
     )
 }
 
-/// A list entry, shaped like the Bridge pack's.
 fn entity_entry(entity: &NativeEntity) -> Value {
     json!({
         "id": entity.id.to_string(),
@@ -112,7 +101,6 @@ fn entity_entry(entity: &NativeEntity) -> Value {
     })
 }
 
-/// `entity_inspect`'s fields that the native read knows.
 fn entity_detail(entity: &NativeEntity) -> Value {
     json!({
         "id": entity.id.to_string(),
@@ -128,7 +116,6 @@ fn entity_detail(entity: &NativeEntity) -> Value {
     })
 }
 
-/// An effect id as `minecraft:<name>`, or `effect <id>` for one the table does not know.
 fn effect_name(id: u32) -> String {
     match id
         .checked_sub(1)
@@ -139,8 +126,6 @@ fn effect_name(id: u32) -> String {
     }
 }
 
-/// `player_get`'s fields that the native player read knows, named as the Bridge pack names
-/// them; `saturation` is extra.
 pub fn player_detail(player: &NativePlayer) -> Value {
     let entity = &player.entity;
     json!({
@@ -206,7 +191,6 @@ fn properties_json(snapshot: &PropertySnapshot) -> Value {
     })
 }
 
-/// A decimal entity id, as `Entity.id` spells it.
 pub fn parse_entity_id(id: &str) -> Result<i64> {
     match id.parse() {
         Ok(id) => Ok(id),
@@ -215,14 +199,11 @@ pub fn parse_entity_id(id: &str) -> Result<i64> {
 }
 
 impl Session {
-    /// Whether the native world reads can answer now; otherwise the reason goes to `notes`.
     pub(crate) fn native_world(&mut self, notes: &mut Vec<String>) -> bool {
         self.connect_running_agent();
         self.unstable_capability(CAPABILITY, notes)
     }
 
-    /// The player `actor` names (the only player for `Actor::Me`) on the game's local
-    /// server; fails with why when the world_state capability cannot answer.
     pub(crate) fn native_player(&mut self, actor: &Actor) -> Result<NativePlayer> {
         let mut notes = Vec::new();
         if !self.native_world(&mut notes) {
@@ -235,8 +216,6 @@ impl Session {
         self.unstable.world_player(name)
     }
 
-    /// The native player read as `player_get` fields, with its notes; None, with the
-    /// reason in `notes`, when it cannot answer.
     pub(crate) fn native_player_state(
         &mut self,
         actor: &Actor,
@@ -260,9 +239,6 @@ impl Session {
         }
     }
 
-    /// `game_status`'s world block with the native player read added as `player` when the
-    /// Bridge pack did not answer it: `{...the command snapshot, player}`, or `{player}` without
-    /// the WebSocket. Left as it is when the native read cannot answer.
     pub(crate) fn with_native_player(&mut self, world: Option<Value>) -> Option<Value> {
         if world.as_ref().is_some_and(|world| world["bridge"] == true) {
             return world;
@@ -276,7 +252,6 @@ impl Session {
         Some(world)
     }
 
-    /// Entities around a player, nearest first, without that player: (entries, notes).
     pub(crate) fn native_entities(
         &mut self,
         filter: &EntityFilter<'_>,
@@ -312,7 +287,6 @@ impl Session {
         Ok((snapshot.entities.iter().map(entity_entry).collect(), notes))
     }
 
-    /// One entity by id, labelled `native`.
     pub(crate) fn native_entity(&mut self, id: &str) -> Result<Value> {
         let id = parse_entity_id(id)?;
         let snapshot = self.unstable.world_entities(Request::WorldEntities {
@@ -335,7 +309,6 @@ impl Session {
         ))
     }
 
-    /// `dynamic_properties_get`: every pack's collections on the world, a player or an entity.
     pub(crate) fn dynamic_properties_get(
         &mut self,
         target: &str,

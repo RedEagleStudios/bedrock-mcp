@@ -1,15 +1,3 @@
-//! The fight skill for the connected player: pick the nearest matching mob, walk to it along
-//! a path, then fight as a player would: keep it in reach and out of point-blank range, track
-//! where it will be with the eased camera (faster the closer it is), swing only while the
-//! crosshair is on its body, strafe side to side in between, and open with a sprint hit for
-//! knockback. When the eased view does not catch up, one mouse flick turns it the rest of the
-//! way. With `all` it moves on to the next mob until none is left, the time runs out or
-//! `max_targets` were fought.
-//!
-//! Hits and kills come from the Bridge pack's `entity_hurt` and `entity_die` events, else
-//! from the unstable layer's native health reads (single player), else only from the mob
-//! being gone from querytarget, which cannot tell a kill from a despawn.
-
 use std::{
     thread,
     time::{Duration, Instant},
@@ -34,47 +22,27 @@ use crate::{
 };
 
 const DEFAULT_FIGHT_MS: u64 = 60_000;
-/// How far around the player a fight looks for mobs by default, and at most.
 const DEFAULT_RADIUS: f64 = 24.0;
 const MAX_RADIUS: f64 = 64.0;
-/// How many mobs `all` fights by default, and at most.
 const DEFAULT_ALL_TARGETS: u32 = 16;
 const MAX_TARGETS: u32 = 64;
-/// How close, horizontally, walking brings the player before it fights.
 const ENGAGE: f64 = 2.6;
-/// Beyond this horizontal distance the player walks to the mob again.
 const CHASE: f64 = 3.6;
-/// The farthest horizontal distance a swing goes out at: the player reaches 3 blocks to the
-/// mob's body (https://minecraft.wiki/w/Interaction_range), and the body is about 0.3 blocks
-/// from its middle.
+// https://minecraft.wiki/w/Interaction_range
 const SWING_RANGE: f64 = 3.0;
-/// Closer than this the player steps back while it turns, so the mob cannot circle it at
-/// point-blank range, where the view cannot keep up.
 const KEEP_OFF: f64 = 1.5;
-/// Farther than this the player steps in, so the mob stays within reach.
 const STEP_IN: f64 = 2.8;
-/// Where along a footwork step the ground is checked, in blocks: a step back or aside never
-/// goes off a platform's edge, with room left for a mob's knockback.
 const STEP_CHECKS: [f64; 2] = [0.8, 2.0];
-/// A sprint hit needs a run-up from at least this far.
 const RUN_UP_FROM: f64 = 2.2;
-/// Time between swings: a mob ignores damage for 10 ticks after it was hurt
-/// (https://minecraft.wiki/w/Damage#Immunity), plus a tick of margin.
+// https://minecraft.wiki/w/Damage#Immunity
 const SWING_EVERY: Duration = Duration::from_millis(550);
-/// Time between sprint hits, and how long the run-up holds sprint and forward before it.
 const SPRINT_EVERY: Duration = Duration::from_millis(1500);
 const RUN_UP: Duration = Duration::from_millis(150);
-/// How long the player strafes one way before it turns to the other.
 const STRAFE_FLIP: Duration = Duration::from_millis(600);
-/// How long after a swing a native health drop still counts as its hit.
 const HIT_WINDOW: Duration = Duration::from_millis(700);
-/// How long after a mob vanished the Bridge pack's death event may still arrive.
 const DEATH_GRACE: Duration = Duration::from_millis(1000);
-/// Where on its body the aim goes, as a share of its height from the feet: the torso.
 const AIM_SHARE: f64 = 0.62;
 
-/// How tall a mob of type `kind` stands, from its collision box on the wiki's mob pages; the
-/// reads give no box, so other types count as 1.8 tall.
 fn body_height(kind: Option<&str>) -> f64 {
     match kind.map(|kind| kind.trim_start_matches("minecraft:")) {
         Some("zombie" | "husk" | "drowned" | "zombie_villager" | "zombie_villager_v2") => 1.95,
@@ -89,39 +57,21 @@ fn body_height(kind: Option<&str>) -> f64 {
     }
 }
 
-/// How far off the read view may be from the aim for a swing: sideways
-/// the crosshair must stay on the body, about this many blocks from its middle to each side,
-/// and never less than this many degrees; up or down the body is tall, so the pitch has more
-/// room. Without the pack the reads lag, so a flick waits until they show it.
 const AIM_HALF_WIDTH: f64 = 0.4;
 const AIM_YAW: f64 = 5.0;
 const AIM_PITCH: f64 = 15.0;
-/// Flicks per due swing: the flick and one correction.
 const MAX_FLICKS: u8 = 2;
-/// The longest a flick waits for the reads to show it.
 const MAX_FLICK_WAIT: Duration = Duration::from_millis(400);
-/// How long after a /tp aim the click waits: the turn reaches the client from the server, and
-/// a click before it would go along the old view.
 const TP_SETTLE: Duration = Duration::from_millis(100);
-/// How long after an exact aim (/tp or the pack's) the eased steps wait: until the reads show
-/// the new view.
 const EXACT_QUIET: Duration = Duration::from_millis(400);
-/// How long the fight keeps looking when no mob matches, before it ends: a mob summoned
-/// right before the fight may not show in the reads yet.
 const PICK_GRACE: Duration = Duration::from_millis(1500);
-/// The most other mobs whose health is read to count hits that went to them.
 const MAX_OTHERS: usize = 8;
-/// The most events one poll handles.
 const EVENT_BATCH: usize = 64;
 
-/// How far one read-lag probe turns, in mouse counts, how many go out (alternately left and
-/// right, so the view ends where it was), and how long each waits for the read to show it.
 const LAG_COUNTS: f64 = 40.0;
 const LAG_SAMPLES: usize = 4;
 const LAG_LIMIT: Duration = Duration::from_millis(500);
 
-/// How long the native view read takes to show a mouse turn: the median of a few small turns
-/// timed from the motion to the first read that shows it. `None` when fewer than two showed.
 fn measure_lag(game: &mut dyn Game, reader: &mut PoseReader) -> Option<Duration> {
     let mut samples = Vec::new();
     for sample in 0..LAG_SAMPLES {
@@ -148,7 +98,6 @@ fn measure_lag(game: &mut dyn Game, reader: &mut PoseReader) -> Option<Duration>
     median(samples)
 }
 
-/// The middle of `samples`, or `None` with fewer than two.
 fn median(mut samples: Vec<Duration>) -> Option<Duration> {
     if samples.len() < 2 {
         return None;
@@ -157,22 +106,16 @@ fn median(mut samples: Vec<Duration>) -> Option<Duration> {
     Some(samples[samples.len() / 2])
 }
 
-/// How long a flick waits for the reads to show the view on the aim: twice the read lag, at
-/// most [`MAX_FLICK_WAIT`].
 fn flick_wait(read_lag: Duration) -> Duration {
     (read_lag * 2).min(MAX_FLICK_WAIT)
 }
 
-/// A mouse flick toward a mob whose result the reads may not show yet.
 #[derive(Clone, Copy)]
 struct Flick {
     sent: Instant,
-    /// Flicks sent for this swing so far.
     count: u8,
 }
 
-/// The forward key for a mob `gap` blocks away: back off inside [`KEEP_OFF`], step in beyond
-/// [`STEP_IN`], else stand.
 fn forward_for(gap: f64) -> f64 {
     if gap < KEEP_OFF {
         -1.0
@@ -183,9 +126,6 @@ fn forward_for(gap: f64) -> f64 {
     }
 }
 
-/// Whether a view at `yaw` and `pitch` is close enough to `aim` (yaw, pitch) for a swing at
-/// a mob `gap` blocks away: within its body sideways (see [`AIM_HALF_WIDTH`]) and
-/// [`AIM_PITCH`] up or down.
 fn on_aim(yaw: f64, pitch: f64, aim: (f64, f64), gap: f64) -> bool {
     let room = AIM_HALF_WIDTH.atan2(gap.max(0.1)).to_degrees().max(AIM_YAW);
     let off_yaw = shortest_turn(yaw, aim.0).abs();
@@ -207,18 +147,14 @@ pub struct Fight {
     pub aim: AimMode,
 }
 
-/// How the fight aims without the Bridge pack (with it, the pack's exact aim always does).
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AimMode {
-    /// /tp to the torso right before the click: accurate, and each one prints a chat line.
     #[default]
     Tp,
-    /// Mouse flicks, waiting for the lagging reads to show them: quiet, and less accurate.
     Mouse,
 }
 
-/// Which mobs a fight takes on.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wanted {
     Id(String),
@@ -227,8 +163,6 @@ pub enum Wanted {
 }
 
 impl Wanted {
-    /// An entity id (digits, maybe with a minus), a type id (with a colon) or a family name;
-    /// without a target, the monster family.
     pub fn parse(target: Option<&str>) -> Result<Self> {
         let target = target.unwrap_or("monster").trim();
         let allowed = |char: char| char.is_ascii_alphanumeric() || "_:.-".contains(char);
@@ -248,7 +182,6 @@ impl Wanted {
         })
     }
 
-    /// The querytarget selector of the matching mobs within `radius` of the player.
     fn selector(&self, radius: f64) -> String {
         let r = number(radius);
         match self {
@@ -285,21 +218,16 @@ impl Fight {
     }
 }
 
-/// A mob as one read saw it.
 #[derive(Clone, Debug)]
 struct Foe {
     id: String,
     kind: Option<String>,
     feet: [f64; 3],
-    /// Current and maximum health, when the read gives them.
     health: Option<[f64; 2]>,
 }
 
-/// How a kill showed.
 #[derive(Clone, Debug)]
 struct Kill {
-    /// bridge (entity_die), native (health 0 or gone after a read) or command (gone from
-    /// querytarget: not a confirmation).
     source: &'static str,
     seen: &'static str,
     tick: Option<u64>,
@@ -311,29 +239,19 @@ impl Kill {
     }
 }
 
-/// One mob the fight took on.
 struct Engagement {
     foe: Foe,
     started: Instant,
     swings: u32,
     sprint_swings: u32,
     hits: u32,
-    /// A swing whose native health drop is still awaited: when, and the health before it.
     pending: Option<(Instant, f64)>,
     killed: Option<(Kill, Instant)>,
-    /// When the mob was last missing from the reads.
     vanished: Option<Instant>,
-    /// Why the fight left it alive.
     left: Option<(&'static str, String)>,
     walking: bool,
-    /// Swings whose native read saw no health drop: a hit on armor, during the mob's hurt
-    /// immunity, or a miss.
     no_damage: u32,
-    /// Swings that went out with the view still off the aim after a flick and its
-    /// correction.
     off_aim: u32,
-    /// Time spent walking to the mob, with a swing due but waiting for its aim, and waiting
-    /// out the swing cadence; and the fight's ticks with the mob.
     phases: [Duration; 3],
     ticks: u32,
     last_tick: Option<Instant>,
@@ -405,7 +323,6 @@ impl Engagement {
     }
 }
 
-/// Where hits and deaths come from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Reads {
     Bridge,
@@ -423,21 +340,17 @@ impl Reads {
     }
 }
 
-/// The movement keys a fight holds.
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Keys {
     forward: f64,
     strafe: f64,
     sprint: bool,
-    /// Held near an edge: a sneaking player does not walk or get pushed off a block's edge.
     sneak: bool,
 }
 
-/// A fight while it runs; see the module docs.
 pub struct Fighter {
     world: World,
     reads: Reads,
-    /// The player's name, which the Bridge pack's events name as the attacker.
     name: Option<String>,
     wanted: Wanted,
     radius: f64,
@@ -446,8 +359,6 @@ pub struct Fighter {
     deadline: Instant,
     walker: Walker,
     cursor: Option<EventCursor>,
-    /// With native reads: follows each mob fought and adds its hurts and death to the event
-    /// stream as `native` events, as a sequence does for the mobs its steps target.
     tracker: Tracker,
     done: Vec<Engagement>,
     current: Option<Engagement>,
@@ -458,29 +369,20 @@ pub struct Fighter {
     strafe: f64,
     strafed: Instant,
     next: Instant,
-    /// Mouse flicks that turned the view the rest of the way onto a mob.
     flicks: u32,
-    /// Swings aimed with a look command because mouse motion does not turn the view.
     look_aims: u32,
     aim_mode: AimMode,
-    /// A flick the reads may not show yet, while a due swing waits for the view.
     flick: Option<Flick>,
-    /// When the last /tp aim went out, while its click waits for [`TP_SETTLE`].
     teleported: Option<Instant>,
-    /// When the last exact aim (/tp or the pack's) went out.
     exact_at: Option<Instant>,
-    /// Since when no mob matched.
     empty_since: Option<Instant>,
-    /// Hits on other mobs than the one fought: a crowd in the way of the swing.
     stray_hits: u32,
-    /// The other mobs the fight picked from, with their last read health, for `stray_hits`.
     others: Vec<(String, f64)>,
     ended: Option<&'static str>,
     notes: Vec<String>,
 }
 
 impl Fighter {
-    /// Check the arguments and read what the fight needs before its first step.
     pub fn start(game: &mut dyn Game, args: &Fight) -> Result<Self> {
         let (wanted, timeout, most, radius) = args.check()?;
         let world = game.world()?;
@@ -563,8 +465,6 @@ impl Fighter {
         })
     }
 
-    /// One tick of the fight; the outcome once it ended. On an error the keys are let go
-    /// before it is returned.
     pub fn poll(&mut self, game: &mut dyn Game) -> Result<Option<Outcome>> {
         if Instant::now() < self.next {
             return Ok(None);
@@ -583,7 +483,6 @@ impl Fighter {
         }
     }
 
-    /// One tick; true once the fight is over.
     fn tick(&mut self, game: &mut dyn Game) -> Result<bool> {
         self.drain_events(game)?;
         if self.reads == Reads::Native {
@@ -641,13 +540,10 @@ impl Fighter {
         Ok(false)
     }
 
-    /// The nearest matching mob not fought yet, or `None`.
     fn pick(&mut self, game: &mut dyn Game, pose: Pose) -> Result<Option<Foe>> {
         let mut foes = match self.wanted.clone() {
             Wanted::Id(id) => self.locate(game, &id)?.into_iter().collect(),
             Wanted::Type(kind) if self.reads == Reads::Native => {
-                // The native list can leave out mobs querytarget finds (seen with freshly
-                // summoned ones), so both count.
                 let mut foes = self.native_foes(game, Some(&kind))?;
                 for foe in self.command_foes().unwrap_or_default() {
                     if !foes.iter().any(|known| known.id == foe.id) {
@@ -661,7 +557,6 @@ impl Fighter {
         foes.retain(|foe| !self.done.iter().any(|done| done.foe.id == foe.id));
         foes.sort_by(|a, b| flat(a.feet, pose.feet).total_cmp(&flat(b.feet, pose.feet)));
         if self.reads == Reads::Native {
-            // The others' health, to count swings that hit them instead.
             self.others = foes
                 .iter()
                 .skip(1)
@@ -686,8 +581,6 @@ impl Fighter {
             .collect())
     }
 
-    /// Mobs from querytarget; without the Bridge pack's or a native read's type, a family's
-    /// mobs have none.
     fn command_foes(&self) -> Result<Vec<Foe>> {
         let kind = match &self.wanted {
             Wanted::Type(kind) => Some(kind.clone()),
@@ -706,7 +599,6 @@ impl Fighter {
             .collect())
     }
 
-    /// Mob `id` now, or `None` when it is gone.
     fn locate(&mut self, game: &mut dyn Game, id: &str) -> Result<Option<Foe>> {
         match self.reads {
             Reads::Bridge => {
@@ -739,8 +631,6 @@ impl Fighter {
                 if listed.is_some() {
                     return Ok(listed);
                 }
-                // Missing from the list is not gone: the read by id decides, and querytarget
-                // gives the place.
                 let vitals = match game.native_entity(id) {
                     NativeRead::Read { entity: None, .. } => return Ok(None),
                     NativeRead::Read {
@@ -778,7 +668,6 @@ impl Fighter {
         }
     }
 
-    /// The Bridge pack's hurt and death events since the last poll, for the current mob.
     fn drain_events(&mut self, game: &mut dyn Game) -> Result<()> {
         let Some(cursor) = &mut self.cursor else {
             return Ok(());
@@ -816,8 +705,6 @@ impl Fighter {
         Ok(())
     }
 
-    /// Read the other mobs' health while a swing may still land, and count each drop as a
-    /// hit that went to them instead of the mob fought.
     fn watch_others(&mut self, game: &mut dyn Game) {
         if self.last_swing.is_none_or(|at| at.elapsed() > HIT_WINDOW) {
             return;
@@ -846,9 +733,6 @@ impl Fighter {
         }
     }
 
-    /// The current mob was missing from a read: with native reads after a read showed it, a
-    /// kill; with the Bridge pack a kill once its death event came, else after a grace a
-    /// mob that went away; with commands only, gone without confirmation.
     fn vanished(&mut self) {
         let Some(engaged) = &mut self.current else {
             return;
@@ -889,14 +773,10 @@ impl Fighter {
         }
     }
 
-    /// Walk to the mob, or fight it when it is close: face it, keep the distance, strafe
-    /// between swings, swing when its immunity wore off.
     fn engage(&mut self, game: &mut dyn Game, pose: Pose, foe: Foe) -> Result<()> {
         let engaged = self.current.as_mut().expect("engage needs a mob");
         engaged.vanished = None;
         if let Some([current, _]) = foe.health {
-            // Each drop since the last read is a hit (the reads come about once a tick, and
-            // the mob's hurt immunity keeps two hits at least 10 ticks apart).
             let dropped = engaged
                 .foe
                 .health
@@ -925,8 +805,6 @@ impl Fighter {
         }
         let height = body_height(engaged.foe.kind.as_deref());
         engaged.foe.feet = foe.feet;
-        // A read without health (a native read that failed this tick) keeps the last known
-        // one, so the next drop is still measured against it.
         if foe.health.is_some() {
             engaged.foe.health = foe.health;
         }
@@ -934,8 +812,6 @@ impl Fighter {
         let walking = engaged.walking;
         let ready = self.last_swing.is_none_or(|at| at.elapsed() >= SWING_EVERY);
         let chasing = gap > CHASE || (walking && gap > ENGAGE);
-        // Where this tick's time goes: walking to the mob, a due swing waiting for its aim,
-        // or the swing cadence.
         let now = Instant::now();
         let spent = engaged
             .last_tick
@@ -957,12 +833,8 @@ impl Fighter {
             self.walker.release(game)?;
             self.current.as_mut().expect("engaged").walking = false;
         }
-        // Aim at the torso where the latest read shows the mob.
         let aim = [foe.feet[0], foe.feet[1] + height * AIM_SHARE, foe.feet[2]];
         let (yaw, pitch) = facing(pose.eye(), aim);
-        // Between swings the view follows the mob in eased steps. While a flick waits for the
-        // reads to show it, or right after an exact aim the reads do not show yet, steps from
-        // those reads would turn the view away again.
         let exact_recent = self.exact_at.is_some_and(|at| at.elapsed() < EXACT_QUIET);
         if self.flick.is_none() && !exact_recent {
             self.walker
@@ -971,7 +843,6 @@ impl Fighter {
         }
         if let Some(since) = self.run_up {
             if gap < KEEP_OFF {
-                // Too close for a run-up: back off and swing as usual.
                 self.run_up = None;
             } else {
                 if (since.elapsed() >= RUN_UP || gap <= RUN_UP_FROM)
@@ -1008,7 +879,6 @@ impl Fighter {
         self.set_keys(game, keys)
     }
 
-    /// Walk toward the mob along a path.
     fn chase(&mut self, game: &mut dyn Game, pose: Pose, foe: Foe) -> Result<()> {
         let engaged = self.current.as_mut().expect("chase needs a mob");
         if !engaged.walking {
@@ -1035,10 +905,6 @@ impl Fighter {
         Ok(())
     }
 
-    /// Click key.attack at the mob once the view is on it: the read view within the body's
-    /// angle of the aim (see [`on_aim`]). When it is off, the Bridge pack's exact aim turns
-    /// it and the click follows if its new sight shows the mob; without the pack a mouse
-    /// flick turns it (see [`Fighter::mouse_aim`]). False when no click went out.
     fn swing(
         &mut self,
         game: &mut dyn Game,
@@ -1074,7 +940,6 @@ impl Fighter {
         if self.reads == Reads::Native
             && let Some([current, _]) = foe.health
         {
-            // The swing before saw no drop by now: it did no damage.
             if engaged.pending.is_some() {
                 engaged.no_damage += 1;
             }
@@ -1087,9 +952,6 @@ impl Fighter {
         Ok(true)
     }
 
-    /// With the Bridge pack: the read view is current, so an angle check against the aim
-    /// decides. When it is off, the pack's exact aim turns the view on the server (no chat),
-    /// and the click follows once the client took the turn, as with /tp.
     fn pack_aim(&mut self, pose: Pose, pitch: f64, foe: &Foe, aim: (f64, f64)) -> Result<bool> {
         if let Some(settled) = self.settled() {
             return Ok(settled);
@@ -1104,8 +966,6 @@ impl Fighter {
         Ok(false)
     }
 
-    /// After an exact aim: `Some(true)` once the client had [`TP_SETTLE`] to take the turn,
-    /// `Some(false)` before, `None` without one in flight.
     fn settled(&mut self) -> Option<bool> {
         let at = self.teleported?;
         if at.elapsed() < TP_SETTLE {
@@ -1115,8 +975,6 @@ impl Fighter {
         Some(true)
     }
 
-    /// An exact aim (/tp or the pack's) to `pitch` went out: the click waits for it, and the
-    /// eased steps leave the view alone until the reads show it.
     fn aimed_exactly(&mut self, pitch: f64) {
         self.walker.camera.snapped(pitch);
         self.look_aims += 1;
@@ -1124,8 +982,6 @@ impl Fighter {
         self.exact_at = self.teleported;
     }
 
-    /// Without the pack, with `aim: "tp"`: when the read view is off the aim, /tp turns it to
-    /// the torso on the server, and the click follows once the client took the turn.
     fn tp_aim(&mut self, pose: Pose, pitch: f64, foe: &Foe, aim: (f64, f64)) -> Result<bool> {
         if let Some(settled) = self.settled() {
             return Ok(settled);
@@ -1138,12 +994,6 @@ impl Fighter {
         Ok(false)
     }
 
-    /// Without the pack: whether the click may go out. When the read view is off the aim, one
-    /// mouse flick at the measured sensitivity turns the rest of the way; the reads are then
-    /// watched until they show the view on the aim, at most [`flick_wait`] after the flick.
-    /// Still off, one correction flick goes out and is watched the same way, and then the
-    /// click goes out regardless, counted as `off_aim`. Only when mouse motion does not turn
-    /// the view does /tp aim (it shows in chat).
     fn mouse_aim(
         &mut self,
         game: &mut dyn Game,
@@ -1191,11 +1041,8 @@ impl Fighter {
         }
     }
 
-    /// The footwork keys for `forward` and the current strafe, kept on solid ground: a step
-    /// that would leave the ground (off a platform's edge) strafes the other way, or stands.
     fn on_ground(&mut self, pose: Pose, forward: f64) -> Keys {
         let yaw = pose.yaw.to_radians();
-        // Bedrock yaw 0 faces +z; the player's right is then -x.
         let (ahead, right) = ([-yaw.sin(), yaw.cos()], [-yaw.cos(), -yaw.sin()]);
         let lands = |walker: &mut Walker, forward: f64, strafe: f64| {
             let (x, z) = (
@@ -1215,8 +1062,6 @@ impl Fighter {
                 ])
             })
         };
-        // With an edge behind, mobs crowding in push the player over it: lean into them, and
-        // sneak while any edge is near, which keeps the player on the block.
         let back = lands(&mut self.walker, -1.0, 0.0);
         let sneak =
             !back || !lands(&mut self.walker, 0.0, 1.0) || !lands(&mut self.walker, 0.0, -1.0);
@@ -1243,7 +1088,6 @@ impl Fighter {
         }
     }
 
-    /// Hold the movement keys `keys` asks for, sending only a change.
     fn set_keys(&mut self, game: &mut dyn Game, keys: Keys) -> Result<()> {
         if keys == self.keys {
             return Ok(());
@@ -1262,7 +1106,6 @@ impl Fighter {
         })
     }
 
-    /// The current mob is done: killed, or left.
     fn finish_current(&mut self, game: &mut dyn Game) -> Result<()> {
         if let Some(engaged) = self.current.take() {
             if engaged.walking {
@@ -1274,7 +1117,6 @@ impl Fighter {
         self.set_keys(game, Keys::default())
     }
 
-    /// Let go of every key the fight holds.
     fn let_go(&mut self, game: &mut dyn Game) -> Result<()> {
         self.walker.release(game)?;
         self.set_keys(game, Keys::default())
@@ -1378,7 +1220,6 @@ fn health_of(value: &Value) -> Option<[f64; 2]> {
     Some([value["current"].as_f64()?, value["max"].as_f64()?])
 }
 
-/// A mob from a native list entry.
 fn foe_of(entry: &Value) -> Option<Foe> {
     Some(Foe {
         id: entry["id"].as_str()?.to_owned(),
@@ -1410,12 +1251,10 @@ mod tests {
 
     #[test]
     fn with_the_pack_a_swing_needs_the_read_view_within_the_body_angle() {
-        // At 2 blocks the body spans about 11 degrees each side; never less than 5.
         assert!(on_aim(10.0, 20.0, (0.0, 20.0), 2.0));
         assert!(!on_aim(13.0, 20.0, (0.0, 20.0), 2.0));
         assert!(!on_aim(6.0, 20.0, (0.0, 20.0), 10.0));
         assert!(on_aim(4.0, 20.0, (0.0, 20.0), 10.0));
-        // The pitch has 15 degrees of room, across the 180 seam too.
         assert!(!on_aim(0.0, 40.0, (0.0, 20.0), 2.0));
         assert!(on_aim(179.0, 20.0, (-179.0, 20.0), 2.0));
     }
@@ -1431,8 +1270,6 @@ mod tests {
     fn the_aim_is_the_torso_of_the_mob() {
         let eye = [0.0, 1.62, 0.0];
         let height = body_height(Some("minecraft:zombie"));
-        // About 1.2 of the zombie's 1.95 blocks, a little below the player's eyes: the view
-        // looks slightly down.
         let torso = [0.0, height * AIM_SHARE, 2.0];
         assert!((torso[1] - 1.21).abs() < 0.01);
         let (_, pitch) = facing(eye, torso);

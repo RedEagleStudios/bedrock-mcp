@@ -1,9 +1,3 @@
-//! JSON as the game reads pack files: `//` and `/* */` comments and trailing commas allowed,
-//! with the line and column of every key and value kept for diagnostics. serde_json accepts
-//! neither comments nor trailing commas and drops positions, so this is a small parser of its
-//! own rather than a new dependency.
-
-/// A 1-based line and column; the column counts characters, not bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pos {
     pub line: u32,
@@ -13,23 +7,19 @@ pub struct Pos {
 #[derive(Debug)]
 pub enum Value {
     Null,
-    /// `true` or `false`: no check needs to know which.
     Bool,
-    /// The number as written.
     Number(String),
     String(String),
     Array(Vec<Node>),
     Object(Vec<Member>),
 }
 
-/// A value and where it starts.
 #[derive(Debug)]
 pub struct Node {
     pub pos: Pos,
     pub value: Value,
 }
 
-/// One `key: value` of an object, in file order; duplicate keys are all kept.
 #[derive(Debug)]
 pub struct Member {
     pub key: String,
@@ -44,7 +34,6 @@ pub struct SyntaxError {
 }
 
 impl Node {
-    /// The value of `key`; the last one when the key repeats, as the game reads it.
     pub fn get(&self, key: &str) -> Option<&Node> {
         self.members()
             .iter()
@@ -53,7 +42,6 @@ impl Node {
             .map(|member| &member.value)
     }
 
-    /// The node at a path of keys.
     pub fn at(&self, keys: &[&str]) -> Option<&Node> {
         keys.iter().try_fold(self, |node, key| node.get(key))
     }
@@ -65,7 +53,6 @@ impl Node {
         }
     }
 
-    /// An object's members; empty for anything else.
     pub fn members(&self) -> &[Member] {
         match &self.value {
             Value::Object(members) => members,
@@ -73,7 +60,6 @@ impl Node {
         }
     }
 
-    /// An array's items; empty for anything else.
     pub fn items(&self) -> &[Node] {
         match &self.value {
             Value::Array(items) => items,
@@ -82,10 +68,8 @@ impl Node {
     }
 }
 
-/// Nesting deeper than this is an error, so a hostile file cannot overflow the stack.
 const MAX_DEPTH: usize = 256;
 
-/// Parse one JSON document.
 pub fn parse(text: &str) -> Result<Node, SyntaxError> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut parser = Parser {
@@ -120,7 +104,6 @@ impl Parser<'_> {
         self.bytes.get(self.at).copied()
     }
 
-    /// Step over one byte, counting a column per character (UTF-8 continuation bytes add none).
     fn bump(&mut self) {
         let Some(&byte) = self.bytes.get(self.at) else {
             return;
@@ -143,7 +126,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Skip whitespace and comments.
     fn skip_blank(&mut self) -> Result<(), SyntaxError> {
         loop {
             match (self.peek(), self.bytes.get(self.at + 1)) {
@@ -215,7 +197,6 @@ impl Parser<'_> {
         Value::Number(String::from_utf8_lossy(&self.bytes[start..self.at]).into_owned())
     }
 
-    /// Items or members up to `close`, allowing a trailing comma.
     fn list(
         &mut self,
         close: u8,
@@ -297,7 +278,6 @@ impl Parser<'_> {
         }
     }
 
-    /// The character after a backslash, appended to `bytes` as UTF-8.
     fn escape(&mut self, bytes: &mut Vec<u8>) -> Result<(), SyntaxError> {
         let simple = match self.peek() {
             Some(b'"') => '"',
@@ -311,7 +291,6 @@ impl Parser<'_> {
             Some(b'u') => {
                 self.bump();
                 let mut code = self.hex4()?;
-                // A high surrogate followed by `\uDC00`-`\uDFFF` encodes one character.
                 if (0xD800..0xDC00).contains(&code) && self.bytes[self.at..].starts_with(b"\\u") {
                     self.bump();
                     self.bump();
@@ -360,7 +339,6 @@ mod tests {
         assert_eq!((a.key.as_str(), a.key_pos), ("a", pos(2, 3)));
         assert_eq!(a.value.pos, pos(2, 8));
         assert_eq!(a.value.items()[1].pos, pos(2, 12));
-        // Columns count characters, so the multi-byte key shifts nothing after it.
         let b = root.at(&["é", "b"]).unwrap();
         assert_eq!(b.pos, pos(3, 14));
     }

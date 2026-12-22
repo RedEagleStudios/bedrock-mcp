@@ -1,6 +1,3 @@
-//! Molang evaluation with npm `molangjs`, run by Node.js or Bun. molangjs evaluates
-//! leniently: it does not check names or syntax, so a result is never proof of validity.
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -20,11 +17,8 @@ pub const PINNED: &str = "1.7.1";
 const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_STEPS: u32 = 1000;
 
-/// Always part of the reply: what a molangjs result does and does not show.
 pub const LENIENT_NOTE: &str = "molangjs evaluates leniently: unknown names become 0 and malformed syntax is not reported, so this result is not proof the expression is valid. The game reports Molang errors in the content log when it loads the pack; read them with content_log_read.";
 
-/// Reads `{module, expression, use_radians, runs: [{variables}]}` from stdin and prints one
-/// `{value}` or `{error}` per run. A fresh parser per run keeps `v.` assignments apart.
 const RUNNER: &str = r#"import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 const request = JSON.parse(readFileSync(0, 'utf8'));
@@ -42,7 +36,6 @@ const results = request.runs.map(({ variables }) => {
 process.stdout.write(JSON.stringify(results));
 "#;
 
-/// molangjs's own `math.` functions (1.7.1) and the `query.` functions it implements.
 const BUILTINS: &[&str] = &[
     "math.pi",
     "math.abs",
@@ -136,7 +129,6 @@ pub struct Eval {
     pub use_radians: bool,
 }
 
-/// A name as molangjs looks it up: lower case, with `q.`/`v.`/`t.`/`c.` spelled out.
 pub fn normalize(name: &str) -> String {
     let name = name.trim().to_lowercase();
     match name.split_once('.') {
@@ -148,7 +140,6 @@ pub fn normalize(name: &str) -> String {
     }
 }
 
-/// The sweep's input values: `steps` evenly spaced values from `from` to `to`, inclusive.
 fn sweep_inputs(sweep: &Sweep) -> Result<Vec<f64>> {
     if !(2..=MAX_STEPS).contains(&sweep.steps) {
         bail!("sweep.steps is the number of values, from 2 to {MAX_STEPS}.");
@@ -162,10 +153,8 @@ fn sweep_inputs(sweep: &Sweep) -> Result<Vec<f64>> {
         .collect())
 }
 
-/// One evaluation: its sweep input, if any, and its variables keyed as molangjs reads them.
 pub type Run = (Option<f64>, BTreeMap<String, Value>);
 
-/// The variables of each run, keyed as molangjs looks them up, and each run's sweep input.
 pub fn runs(request: &Eval) -> Result<Vec<Run>> {
     if request.expression.trim().is_empty() {
         bail!("expression is empty.");
@@ -191,8 +180,6 @@ pub fn runs(request: &Eval) -> Result<Vec<Run>> {
         .collect())
 }
 
-/// The names with a known prefix that `expression` reads but neither assigns, the caller
-/// supplied, nor molangjs implements; molangjs evaluated each of them as 0.
 pub fn unsupplied(expression: &str, supplied: &BTreeSet<String>) -> Vec<String> {
     let text = expression.to_ascii_lowercase();
     let bytes = text.as_bytes();
@@ -247,7 +234,6 @@ pub fn unsupplied(expression: &str, supplied: &BTreeSet<String>) -> Vec<String> 
         .collect()
 }
 
-/// The runner's output: one `{value}` or `{error}` per run.
 pub fn parse_results(ran: &Ran, count: usize) -> Result<Vec<Value>> {
     if ran.code != Some(0) {
         bail!(
@@ -276,7 +262,6 @@ pub fn parse_results(ran: &Ran, count: usize) -> Result<Vec<Value>> {
     Ok(results)
 }
 
-/// Node.js on PATH, else Bun.
 fn runtime() -> Result<std::path::PathBuf> {
     which("node").or_else(|| which("bun")).ok_or_else(|| {
         Error::msg("molang_eval needs Node.js or Bun on PATH to run molangjs; neither was found.")
@@ -410,7 +395,6 @@ mod tests {
             ),
             ["query.not_a_real_query", "math.sinn", "v.z", "c.w"]
         );
-        // String literals, plain numbers and other identifiers are not names.
         assert!(
             unsupplied(
                 "query.is_item_name_any('slot.weapon.mainhand', 0, 'x:y') + 1.5",

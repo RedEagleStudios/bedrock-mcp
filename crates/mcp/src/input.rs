@@ -1,5 +1,3 @@
-//! Turns MCP `input_send` requests into agent requests and tracks held controls.
-
 use std::time::Duration;
 
 use protocol::{Request, mouse};
@@ -13,16 +11,11 @@ use crate::{
     world::World,
 };
 
-/// GameInput reports one wheel notch as 120 units.
 pub const WHEEL_NOTCH: i64 = 120;
-/// Frames to wait after opening chat before typing.
 const CHAT_OPEN_FRAMES: u64 = 10;
-/// At high frame rates the chat field can still be opening after ten frames.
 const CHAT_OPEN_MIN: Duration = Duration::from_millis(400);
-/// Frames between typing a chat line and pressing Enter, and how long Enter stays down.
 const CHAT_SUBMIT_DELAY_FRAMES: u64 = 3;
 const CHAT_ENTER_FRAMES: u64 = 5;
-/// How long a moved pointer hovers before a mouse button goes down.
 pub const HOVER_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -97,7 +90,6 @@ pub struct MouseMotion {
     pub y: f64,
 }
 
-/// Distinguishes an absent field from an explicit `null`.
 fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<Option<T>>, D::Error> {
@@ -136,17 +128,13 @@ pub struct InputRequest {
     pub release_control: bool,
 }
 
-/// What applying input needs besides the agent.
 pub struct InputEnv<'a> {
     pub bindings: &'a Bindings,
-    /// Physical pixels per logical pixel of the game window.
     pub scale: &'a dyn Fn() -> Result<f64>,
-    /// The WebSocket world, for `look`.
     pub world: Option<&'a World>,
     pub clock: &'a dyn Clock,
 }
 
-/// Wait until the game has read the mouse `frames` more times (it reads once per frame).
 pub fn wait_frames(agent: &mut dyn Agent, clock: &dyn Clock, frames: u64) -> Result<()> {
     if frames == 0 {
         return Ok(());
@@ -164,7 +152,6 @@ pub fn wait_frames(agent: &mut dyn Agent, clock: &dyn Clock, frames: u64) -> Res
     Ok(())
 }
 
-/// Held controls, by name, in the order they were pressed.
 #[derive(Debug, Default)]
 pub struct Controller {
     held: Vec<Control>,
@@ -213,7 +200,6 @@ impl Controller {
         Ok(())
     }
 
-    /// Press `controls` for `frames` frames, then release them.
     pub fn press(
         &mut self,
         agent: &mut dyn Agent,
@@ -226,8 +212,6 @@ impl Controller {
         self.set(agent, controls, false)
     }
 
-    /// Apply one request in a fixed order: release_all, pointer/cursor, release, movement,
-    /// hold, hotbar, press, look, mouse, wheel/scroll, text, hold_ms, release_control.
     pub fn apply(
         &mut self,
         agent: &mut dyn Agent,
@@ -312,7 +296,6 @@ impl Controller {
                 .chain(&press)
                 .any(|control| matches!(control.kind, Kind::Button(_)));
             if pointer.is_some() && clicks {
-                // Some screens (pause menu, world list) ignore a click before they saw the hover.
                 env.clock.sleep(HOVER_DELAY);
             }
         }
@@ -382,9 +365,6 @@ impl Controller {
         Ok(())
     }
 
-    /// Scroll; positive y scrolls up. Lines are whole notches, one per frame, because the
-    /// game turns each reading's wheel change into at most one notch. Raw values go out in
-    /// one reading as GameInput wheel units.
     fn wheel(
         &mut self,
         agent: &mut dyn Agent,
@@ -411,8 +391,6 @@ impl Controller {
         Ok(())
     }
 
-    /// Open chat with the first `key.chat` binding, clear the stray character the chat key
-    /// can leave, type `text` and send it.
     pub fn send_chat(
         &mut self,
         agent: &mut dyn Agent,
@@ -428,7 +406,6 @@ impl Controller {
         let backspace = keys::resolve("Backspace", bindings)?;
         self.press(agent, clock, &[backspace], 1)?;
         type_text(agent, text)?;
-        // An Enter right after typing is dropped; let the field take the text first.
         wait_frames(agent, clock, CHAT_SUBMIT_DELAY_FRAMES)?;
         let enter = keys::resolve("Enter", bindings)?;
         self.press(agent, clock, &[enter], CHAT_ENTER_FRAMES)
@@ -439,7 +416,6 @@ impl Controller {
         agent.send(Request::Reset)
     }
 
-    /// Forget held controls without telling the agent (its connection is gone).
     pub fn forget(&mut self) {
         self.held.clear();
     }

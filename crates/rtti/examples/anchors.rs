@@ -1,10 +1,3 @@
-//! `cargo run --release -p rtti --example anchors -- <exe>...`
-//!
-//! Resolves every anchor rule in each executable. Where the executable has
-//! RTTI for a class, it checks that anchors found the same vtable; elsewhere
-//! it reports whether exactly one vtable matched. Exits non-zero if a rule
-//! disagrees with RTTI or matched more than one vtable.
-
 use std::collections::HashMap;
 
 use rtti::anchors::{Outcome, RULES, resolve};

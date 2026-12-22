@@ -1,8 +1,3 @@
-//! Bringing edited packs into the game before `/reload all`: an rgl project's pack folders,
-//! and copying pack folders over the development pack folder the game already loaded them
-//! from, matched by manifest uuid. The game finds new pack folders only when it starts, so a
-//! pack it has never seen is refused instead of copied.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -17,7 +12,6 @@ use crate::{
     packs::{self, Kind},
 };
 
-/// The pack folders an rgl (Regolith format) project's `config.json` names.
 pub fn project_packs(project: &Path) -> Result<Vec<(Kind, PathBuf)>> {
     let path = project.join("config.json");
     let text = fs::read(&path).map_err(|error| {
@@ -48,7 +42,6 @@ pub fn project_packs(project: &Path) -> Result<Vec<(Kind, PathBuf)>> {
     Ok(found)
 }
 
-/// One pack brought into the game.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Target {
     #[serde(serialize_with = "kind_name")]
@@ -56,14 +49,10 @@ pub struct Target {
     pub name: String,
     pub uuid: String,
     pub source: PathBuf,
-    /// The development folder the game loads it from.
     pub installed: PathBuf,
-    /// `copied`, `in_place` when the source is that folder, or `rgl` when rgl exported it.
     pub method: &'static str,
 }
 
-/// The development folder holding each pack's uuid. Fails, saying a restart is needed, when
-/// the game has never seen one of them, and when two folders hold the same uuid.
 pub fn match_installed(shared: &Path, given: &[UserPack]) -> Result<Vec<Target>> {
     let mut targets = Vec::new();
     let mut unknown = Vec::new();
@@ -124,8 +113,6 @@ fn kind_name<S: serde::Serializer>(
     })
 }
 
-/// Replace each installed folder with a copy of its source. The copy goes to a sibling
-/// folder first, so a failed copy leaves the installed pack as it was.
 pub fn copy_all(targets: &[Target]) -> Result<()> {
     for target in targets.iter().filter(|target| target.method == "copied") {
         let name = target

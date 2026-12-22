@@ -1,6 +1,3 @@
-//! `player_render_get` and `perf_get`: the unstable layer's player_render and perf
-//! capabilities.
-
 use protocol::unstable::{AnimationComponent, Perf};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,7 +8,6 @@ use crate::{
     error::{Result, bail},
 };
 
-/// Frames longer than this count as long frames unless the caller sets another bound.
 const LONG_FRAME_MS: f64 = 50.0;
 const DEFAULT_RECENT: usize = 16;
 const MAX_RECENT: usize = 256;
@@ -67,8 +63,6 @@ impl Session {
         Ok(perf_json(&perf, &args))
     }
 
-    /// The local player's unique id when the WebSocket is already connected: from the Bridge
-    /// pack, else `/querytarget`. Never connects; the DLL then uses the id it learned itself.
     fn local_actor(&self) -> Option<i64> {
         let world = self.world().ok()?;
         if !world.connected() {
@@ -97,14 +91,11 @@ fn group_name(group: u32) -> &'static str {
     }
 }
 
-/// One component with its group named and how many frames its last update lags `frame`.
 fn component_json(component: &AnimationComponent, frame: i64) -> Value {
     let mut value = json!(component);
     value["group"] = json!(group_name(component.group));
-    // 64-bit ids lose precision as JSON numbers.
     value["owner"] = json!(format!("{:#018x}", component.owner));
     value["id"] = json!(format!("{:#x}", component.id));
-    // A component the game never updated holds frame -1; it lags nothing yet.
     value["frames_behind"] =
         json!((component.last_update_frame >= 0).then(|| frame - component.last_update_frame));
     value["applied"] = json!(component.applied);
@@ -116,7 +107,6 @@ fn component_json(component: &AnimationComponent, frame: i64) -> Value {
     value
 }
 
-/// Summary of `values` in milliseconds; null when there are none.
 fn stats(values: &[f32], long_frame_ms: Option<f64>) -> Value {
     if values.is_empty() {
         return Value::Null;
@@ -208,7 +198,6 @@ mod tests {
         assert_eq!(all["frame_ms"]["long"], 5);
         assert_eq!(all["recent"]["frame_ms"], json!([98.0, 99.0, 100.0]));
         assert_eq!(all["game_update_ms"], Value::Null);
-        // Ages 0..=9 are the last ten samples, 91 to 100.
         let recent = perf_json(
             &perf,
             &PerfArgs {

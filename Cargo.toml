@@ -23,8 +23,6 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
-# The agent runs inside Minecraft: a panic there must not unwind into game
-# code, and a small DLL loads faster.
 [profile.release]
 panic = "abort"
 lto = true
@@ -34,16 +32,12 @@ strip = true
 [profile.dev]
 panic = "abort"
 
-# Development builds stay incremental, but dependencies and OCR, which the server runs on
-# every capture, are optimized once so the debug server still reads text quickly.
 [profile.dev.package."*"]
 opt-level = 2
 
 [profile.dev.package.ocr]
 opt-level = 2
 
-# An optimized build for testing performance without the release profile's whole-program
-# optimization: `cargo build --profile fast`. Ship with `--release`.
 [profile.fast]
 inherits = "release"
 lto = false

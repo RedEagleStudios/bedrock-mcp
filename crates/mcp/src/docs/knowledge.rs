@@ -1,8 +1,3 @@
-//! Component, command and Molang reference from the metadata in a bedrock-samples release:
-//! `json_schemas/` (each component's schema with descriptions and defaults),
-//! `command_modules/mojang-commands.json` and `molang_modules/mojang-molang-queries.json`,
-//! plus the vanilla files that use a component.
-
 use std::{
     collections::HashMap,
     fs,
@@ -23,27 +18,19 @@ use crate::{
 
 const MAX_MATCHES: usize = 20;
 const MAX_EXAMPLES: usize = 15;
-/// Vanilla files read at most when looking for examples.
 const MAX_VANILLA_FILES: usize = 5000;
-/// `$ref`s followed at most from one schema node.
 const MAX_REF_HOPS: usize = 8;
-/// How deep `oneOf`/`anyOf` alternatives are followed for a component's shapes.
 const MAX_FORM_DEPTH: usize = 3;
 const MAX_LISTED: usize = 40;
 const MAX_ENUM_VALUES: usize = 60;
 const COMMANDS: &str = "command_modules/mojang-commands.json";
 const MOLANG: &str = "molang_modules/mojang-molang-queries.json";
 
-/// A file type whose components the metadata documents.
 struct Kind {
     name: &'static str,
-    /// The schema folder under `json_schemas/`, which holds one folder per format version.
     folder: &'static str,
-    /// The file in a version folder that lists the components.
     index: &'static str,
-    /// The rockide document id of the same file type.
     rockide: &'static str,
-    /// The vanilla folder in the release with files of this type, if it is kept.
     vanilla: Option<&'static str>,
 }
 
@@ -96,7 +83,6 @@ pub fn kind_names() -> Vec<&'static str> {
     KINDS.iter().map(|kind| kind.name).collect()
 }
 
-/// `%20` and other percent escapes decoded, as `$ref`s write file names.
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -120,7 +106,6 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The schema files of one release, each parsed once per request.
 struct Schemas {
     root: PathBuf,
     files: HashMap<PathBuf, Option<Value>>,
@@ -141,7 +126,6 @@ impl Schemas {
             .as_ref()
     }
 
-    /// The file and node a `$ref` in `from` points to, kept inside the schema tree.
     fn target(&self, from: &Path, reference: &str) -> Option<(PathBuf, String)> {
         let (file, pointer) = reference.split_once('#').unwrap_or((reference, ""));
         let path = if file.is_empty() {
@@ -164,7 +148,6 @@ impl Schemas {
             .then(|| (path, percent_decode(pointer)))
     }
 
-    /// `node` (read from `file`) with its `$ref`s followed: the final node and its file.
     fn follow(&mut self, file: &Path, node: &Value) -> (PathBuf, Value) {
         let mut current = (file.to_owned(), node.clone());
         for _ in 0..MAX_REF_HOPS {
@@ -186,7 +169,6 @@ impl Schemas {
         current
     }
 
-    /// A short name for the type of `node`.
     fn type_label(&mut self, file: &Path, node: &Value) -> String {
         if node.get("$ref").is_some() {
             let (path, target) = self.follow(file, node);
@@ -229,7 +211,6 @@ impl Schemas {
         }
     }
 
-    /// One property of a component.
     fn property(&mut self, file: &Path, name: &str, node: &Value) -> Value {
         let (target_file, target) = self.follow(file, node);
         let mut property = json!({ "name": name, "type": self.type_label(file, node) });
@@ -254,7 +235,6 @@ impl Schemas {
         property
     }
 
-    /// The property names of an object node, or of its object alternatives.
     fn object_fields(&mut self, file: &Path, node: &Value) -> Vec<String> {
         let mut names: Vec<String> = node["properties"]
             .as_object()
@@ -276,8 +256,6 @@ impl Schemas {
         names
     }
 
-    /// The shapes a component's value takes (`boolean`, `object`, ...) and the properties
-    /// of its object shapes, in their documented order.
     fn forms(
         &mut self,
         file: &Path,
@@ -325,7 +303,6 @@ impl Schemas {
     }
 }
 
-/// The newest version folder of `kind` that has its component list.
 fn index_file(root: &Path, kind: &Kind) -> Option<PathBuf> {
     let folder = root.join(kind.folder);
     let mut versions: Vec<(Vec<u32>, PathBuf)> = fs::read_dir(&folder)
@@ -346,7 +323,6 @@ fn index_file(root: &Path, kind: &Kind) -> Option<PathBuf> {
     versions.pop().map(|(_, index)| index)
 }
 
-/// `minecraft:` is assumed when no namespace is given.
 fn component_name(name: &str) -> String {
     let name = name.trim().to_lowercase();
     if name.contains(':') {
@@ -356,7 +332,6 @@ fn component_name(name: &str) -> String {
     }
 }
 
-/// Edit distance, for typos in names.
 pub(super) fn distance(a: &str, b: &str) -> usize {
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -374,12 +349,10 @@ pub(super) fn distance(a: &str, b: &str) -> usize {
     row[b.len()]
 }
 
-/// Whether `candidate` is close to `wanted`: one contains the other, or a small typo.
 fn close(candidate: &str, wanted: &str) -> bool {
     candidate.contains(wanted) || (wanted.len() >= 4 && distance(candidate, wanted) <= 2)
 }
 
-/// The vanilla files of `kind` that mention `name` as a JSON key or value.
 fn vanilla_examples(dir: &Path, kind: &Kind, name: &str) -> Value {
     let Some(folder) = kind.vanilla else {
         return Value::Null;
@@ -420,7 +393,6 @@ pub struct ComponentRequest {
     pub kind: Option<String>,
 }
 
-/// Looks a component up in rockide/schemas: its schema id and schema.
 pub type Rockide<'a> = &'a dyn Fn(&str, &str) -> Result<Value>;
 
 fn rockide_schema(kind: &str, component: &str) -> Result<Value> {
@@ -432,7 +404,6 @@ fn rockide_schema(kind: &str, component: &str) -> Result<Value> {
     })
 }
 
-/// Properties from a rockide schema, for components Mojang's metadata gives no shape.
 fn rockide_properties(schema: &Value) -> Vec<Value> {
     schema["properties"]
         .as_object()
@@ -583,7 +554,6 @@ pub fn component(install: &Install, request: &ComponentRequest) -> Result<Value>
     component_reply(&samples, request, &rockide_schema)
 }
 
-/// A metadata file of the release, parsed.
 fn read_metadata(samples: &Samples, file: &str) -> Result<Value> {
     let path = samples.metadata().join(file);
     let bytes = fs::read(&path)
@@ -598,7 +568,6 @@ pub struct NameRequest {
     pub name: String,
 }
 
-/// The values of the command enum `ty` names (`AIMASSISTACTIONSET` is `AimAssistActionSet`).
 fn enum_values(enums: &[Value], ty: &str) -> Option<Vec<Value>> {
     let found = enums.iter().find(|item| {
         item["name"]
@@ -633,7 +602,6 @@ fn command_detail(command: &Value, enums: &[Value]) -> Value {
                     let (open, close) = if optional { ('[', ']') } else { ('<', '>') };
                     usage.push_str(&format!(" {open}{param_name}: {ty}{close}"));
                     let mut entry = json!({ "name": param_name, "type": ty, "optional": optional });
-                    // Long lists (every item or block id) are counted, not listed.
                     match enum_values(enums, ty) {
                         Some(values) if values.len() > MAX_ENUM_VALUES => {
                             entry["value_count"] = values.len().into();
@@ -709,7 +677,6 @@ pub fn command(install: &Install, request: &NameRequest) -> Result<Value> {
     command_reply(&samples::open(install)?, request)
 }
 
-/// `q.health` and `health` both name `query.health`; `abs` names `math.abs`.
 fn molang_names(name: &str) -> Vec<String> {
     let name = name.trim().to_lowercase();
     match name.split_once('.') {
@@ -788,8 +755,6 @@ mod tests {
         fs::write(path, value.to_string()).unwrap();
     }
 
-    /// A release with a tempt-like entity component, a health-like one with no schema, an
-    /// item component with two shapes, two commands and Molang entries.
     fn fixture() -> (TestDir, Samples) {
         let temp = TestDir::new("knowledge");
         let root = temp.path();

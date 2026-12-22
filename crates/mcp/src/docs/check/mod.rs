@@ -1,8 +1,3 @@
-//! `pack_check`: static reference checks over an add-on's behavior and resource packs. Every
-//! texture, function, loot table, item, block, entity, model, animation, sound or pack a file
-//! names must exist in the add-on or in vanilla; each one that does not becomes a diagnostic
-//! with its file, line and column.
-
 mod commands;
 mod rules;
 #[cfg(test)]
@@ -28,12 +23,9 @@ use crate::error::{Result, bail};
 use tree::Tree;
 use vanilla::Vanilla;
 
-/// The `source` of every diagnostic this module reports.
 const SOURCE: &str = "references";
-/// Diagnostics a reply lists at most; counts still cover all of them.
 const MAX_DIAGNOSTICS: usize = 1000;
 
-/// What a reference names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
     Item,
@@ -45,14 +37,11 @@ pub enum Kind {
     BehaviorAnimation,
     TerrainTexture,
     ItemTexture,
-    /// An image file by its path without extension.
     Texture,
     Geometry,
     RenderController,
     Animation,
-    /// A sound definition (`mob.zombie.say`).
     Sound,
-    /// A sound file by its path without extension.
     SoundFile,
     Particle,
 }
@@ -95,7 +84,6 @@ impl Kind {
         }
     }
 
-    /// Where the add-on defines this kind, for messages.
     fn home(self) -> &'static str {
         match self {
             Self::Item => "BP items/, blocks/",
@@ -117,7 +105,6 @@ impl Kind {
         }
     }
 
-    /// The pack type that defines this kind.
     fn pack(self) -> PackKind {
         match self {
             Self::Item
@@ -131,10 +118,6 @@ impl Kind {
         }
     }
 
-    /// The name as definitions and references are compared: identifiers get the default
-    /// `minecraft:` namespace and lose an item's data value (`minecraft:dye:4`) or an entity's
-    /// spawn event (`minecraft:zombie<minecraft:as_baby>`); paths use `/`, lose a leading `/`
-    /// and file extensions the game adds itself.
     pub fn normalize(self, name: &str) -> String {
         let name = name.trim();
         match self {
@@ -224,10 +207,8 @@ impl Severity {
     }
 }
 
-/// One problem, at a place in a pack file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Diagnostic {
-    /// Relative to the checked folder, starting with the pack's label (`BP/items/gem.json`).
     pub file: String,
     pub line: Option<u32>,
     pub column: Option<u32>,
@@ -253,7 +234,6 @@ impl Diagnostic {
     }
 }
 
-/// `BP/file.json:12:5: error rule: message`, the form compilers print.
 impl fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.file)?;
@@ -270,24 +250,18 @@ impl fmt::Display for Diagnostic {
     }
 }
 
-/// A pack found in the tree.
 #[derive(Debug)]
 pub struct Pack {
     pub kind: PackKind,
-    /// The pack's folder in the tree: empty, or ending with `/`.
     pub folder: String,
-    /// What diagnostics put before the pack-relative path: `BP`, or `BP/<folder>` when there
-    /// are several behavior packs.
     pub label: String,
     pub name: String,
     uuid: Option<String>,
     version: Option<String>,
 }
 
-/// A parsed pack file.
 pub struct Doc<'a> {
     pub pack: usize,
-    /// Relative to the pack folder.
     pub path: &'a str,
     pub content: Content<'a>,
 }
@@ -297,7 +271,6 @@ pub enum Content<'a> {
     Function(&'a str),
 }
 
-/// A name a file refers to, before it is resolved.
 #[derive(Debug, PartialEq)]
 pub struct Reference {
     pub kind: Kind,
@@ -305,12 +278,10 @@ pub struct Reference {
     pub pos: Pos,
 }
 
-/// The result of one check.
 pub struct Report {
     pub packs: Vec<Pack>,
     pub diagnostics: Vec<Diagnostic>,
     pub files_scanned: usize,
-    /// The vanilla data release the names were checked against.
     pub vanilla: Option<String>,
     pub notes: Vec<String>,
 }
@@ -324,7 +295,6 @@ impl Report {
     }
 }
 
-/// Check every pack in `tree`, resolving names against the add-on and `vanilla`.
 pub fn check(tree: &Tree, vanilla: Option<&Vanilla>) -> Report {
     let mut diagnostics = Vec::new();
     let mut notes = Vec::new();
@@ -401,7 +371,6 @@ pub fn check(tree: &Tree, vanilla: Option<&Vanilla>) -> Report {
     }
 }
 
-/// Everything the add-on defines, by kind, normalized.
 type Defined = HashMap<Kind, HashSet<String>>;
 
 fn define(tree: &Tree, packs: &[Pack], docs: &[Doc]) -> Defined {
@@ -429,8 +398,6 @@ fn define(tree: &Tree, packs: &[Pack], docs: &[Doc]) -> Defined {
     defined
 }
 
-/// The diagnostic for `reference` when it names nothing in the add-on or vanilla. Without
-/// vanilla data, a name that may be vanilla is only a warning.
 fn resolve(
     reference: &Reference,
     file: &str,
@@ -471,10 +438,6 @@ fn resolve(
     })
 }
 
-/// Whether the vanilla lists may miss a real vanilla `name`: they hold current item, block
-/// and entity identifiers but not the legacy ones the game still accepts (`minecraft:dye`)
-/// or built-ins (`minecraft:leash_knot`), and only the sound files the public vanilla
-/// pack ships, not music and other sounds the game ships apart.
 fn vanilla_incomplete(kind: Kind, name: &str) -> bool {
     match kind {
         Kind::Item | Kind::Block | Kind::Entity => name.starts_with("minecraft:"),
@@ -483,8 +446,6 @@ fn vanilla_incomplete(kind: Kind, name: &str) -> bool {
     }
 }
 
-/// Whether vanilla could define `name`: never a function, and never an identifier in a
-/// namespace other than `minecraft`.
 fn may_be_vanilla(kind: Kind, name: &str) -> bool {
     match kind {
         Kind::Function => false,
@@ -495,7 +456,6 @@ fn may_be_vanilla(kind: Kind, name: &str) -> bool {
     }
 }
 
-/// `[1, 2, 0]` or `"1.2.0"` as `1.2.0`.
 fn version_text(node: &Node) -> Option<String> {
     match &node.value {
         jsonpos::Value::String(text) => Some(text.clone()),
@@ -511,9 +471,6 @@ fn version_text(node: &Node) -> Option<String> {
     }
 }
 
-/// `manifest-dependency-missing` for each pack dependency that is not among `packs` (a
-/// warning: it may be installed on its own) or is there with another version (an error).
-/// Script module dependencies (`module_name`) are the game's and are not checked.
 fn dependencies(manifest: &Node, file: &str, packs: &[Pack]) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     for dependency in manifest.get("dependencies").map_or(&[][..], Node::items) {
@@ -568,8 +525,6 @@ pub struct Check {
     pub path: PathBuf,
 }
 
-/// The vanilla names of the pinned rockide/schemas release, downloaded on first use, or
-/// None with the reason in `notes`.
 fn load_vanilla(notes: &mut Vec<String>) -> Option<Vanilla> {
     let loaded = schemas::release_dir().and_then(|(dir, note)| {
         notes.extend(note);
@@ -584,7 +539,6 @@ fn load_vanilla(notes: &mut Vec<String>) -> Option<Vanilla> {
     }
 }
 
-/// Check the packs at `path` against the pinned vanilla data; fails when there are none.
 fn check_path(path: &Path) -> Result<Report> {
     let tree = Tree::load(path)?;
     let mut notes = tree.notes.clone();
@@ -601,7 +555,6 @@ fn check_path(path: &Path) -> Result<Report> {
     Ok(report)
 }
 
-/// The `pack_check` tool.
 pub fn run(request: &Check) -> Result<Value> {
     let report = check_path(&request.path)?;
     let counts: BTreeMap<&str, usize> = [Severity::Error, Severity::Warning, Severity::Info]
@@ -629,9 +582,6 @@ pub fn run(request: &Check) -> Result<Value> {
     Ok(result)
 }
 
-/// `bedrock-mcp check <path>`: each diagnostic on stdout as `file:line:column: severity
-/// rule: message`, notes and a summary on stderr. The exit status is 1 when there are
-/// errors and 2 when the check could not run.
 pub fn cli(path: Option<OsString>) -> i32 {
     let Some(path) = path else {
         eprintln!(

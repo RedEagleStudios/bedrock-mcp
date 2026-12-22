@@ -1,14 +1,9 @@
-//! UI control trees from the unstable layer's `ui_tree` capability: scaling to logical window
-//! pixels, the views `ui_tree` returns, and finding the button `ui_click` wants.
-
 use protocol::unstable::{UiNode, UiScreen};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::screen_text::{Match, Region};
 
-/// Logical window pixels per UI unit. The root control covers the whole window, so the
-/// window's logical size over the root's size in UI units gives the GUI scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scale {
     pub x: f64,
@@ -24,7 +19,6 @@ impl Scale {
         })
     }
 
-    /// A UI rectangle in logical window pixels, to a tenth of a pixel.
     pub fn rect(self, [x, y, width, height]: [f32; 4]) -> [f64; 4] {
         let round = |value: f64| (value * 10.0).round() / 10.0;
         [
@@ -40,7 +34,6 @@ impl Scale {
     }
 }
 
-/// Text without the game's `§` formatting codes, with runs of white space as one space.
 pub fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut characters = text.chars();
@@ -62,7 +55,6 @@ fn clickable(node: &UiNode) -> bool {
     has(node, "ButtonComponent") || has(node, "ToggleComponent")
 }
 
-/// What a control is for, by its components; None for layout-only controls.
 fn kind(node: &UiNode) -> Option<&'static str> {
     [
         ("ToggleComponent", "toggle"),
@@ -94,14 +86,8 @@ fn inside([x, y]: [f32; 2], rect: [f32; 4]) -> bool {
     x >= rect[0] && y >= rect[1] && x <= rect[0] + rect[2] && y <= rect[1] + rect[3]
 }
 
-/// The share of a control's height that may lie outside its scroll view's visible part
-/// when `ui_click` clicks it: a list that stops scrolling with a button half cut off at the
-/// edge would otherwise take the click on its frame or the next row.
 const CLICK_MARGIN: f32 = 0.25;
 
-/// Whether a control at `rect` shows enough of itself inside `clip` to be clicked: its
-/// centre lies inside and at most [`CLICK_MARGIN`] of its height (or of the view's height,
-/// for a control taller than the view) is cut off.
 fn shows(rect: [f32; 4], clip: [f32; 4]) -> bool {
     clip[2] > 0.0
         && clip[3] > 0.0
@@ -109,17 +95,10 @@ fn shows(rect: [f32; 4], clip: [f32; 4]) -> bool {
         && intersect(rect, clip)[3] >= (1.0 - CLICK_MARGIN) * rect[3].min(clip[3])
 }
 
-/// Derived facts about one screen's nodes, indexed like [`UiScreen::nodes`].
 struct Layout {
-    /// The part of the screen each node may draw in: its ancestors' clipping rectangles
-    /// (scroll view ports clip their content) intersected with the root.
     clip: Vec<[f32; 4]>,
-    /// One past the last node of each node's subtree.
     end: Vec<usize>,
-    /// The texts of each button or toggle, in order: inside it, or drawn over it (a
-    /// settings row draws its label beside the toggle, inside the toggle's rectangle).
     labels: Vec<Vec<String>>,
-    /// Text nodes that label a button or toggle.
     owned: Vec<bool>,
 }
 
@@ -173,9 +152,6 @@ impl Layout {
                 nodes[*at].parent.map(|parent| parent as usize)
             })
             .find(|at| clickable(&nodes[*at]));
-            // A label beside its toggle shows inside the toggle's rectangle and scrolls with
-            // it, so both have the same clip; text from another list or a header that
-            // happens to lie over a control does not.
             let point = centre(node.rect);
             let owner = ancestor.or_else(|| {
                 clickables
@@ -202,18 +178,14 @@ fn area(rect: [f32; 4]) -> f32 {
     rect[2] * rect[3]
 }
 
-/// How `ui_tree` shows a screen.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum View {
-    /// Buttons, toggles, text boxes, sliders, dropdowns, scroll views and free text.
     #[default]
     Controls,
-    /// Every control read, nested.
     Tree,
 }
 
-/// One screen as `ui_tree` returns it.
 pub fn screen_json(screen: &UiScreen, scale: Option<Scale>, view: View) -> Value {
     let rect = |rect: [f32; 4]| match scale {
         Some(scale) => json!(scale.rect(rect)),
@@ -233,7 +205,6 @@ pub fn screen_json(screen: &UiScreen, scale: Option<Scale>, view: View) -> Value
                     if node.rect[2] <= 0.0 || node.rect[3] <= 0.0 {
                         return None;
                     }
-                    // A button shows its labels; other controls only their own text.
                     let label = if clickable(node) {
                         layout.labels[index].join(" ")
                     } else {
@@ -324,28 +295,22 @@ fn tree_json(
     Some(out)
 }
 
-/// A button or toggle whose label matches, found in one of the screens.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     pub screen: usize,
     pub node: usize,
     pub label: String,
     pub how: Match,
-    /// UI units.
     pub rect: [f32; 4],
-    /// The part of the screen the control may draw in, in UI units.
     pub clip: [f32; 4],
     pub enabled: bool,
 }
 
 impl Target {
-    /// Whether the control shows inside its scroll view's visible part, all of it or all
-    /// but a margin, so a click on its centre lands on it.
     pub fn shown(&self) -> bool {
         shows(self.rect, self.clip)
     }
 
-    /// Where to wheel to bring it into view, in UI units, and whether it lies below.
     pub fn scroll_at(&self) -> ([f32; 2], bool) {
         (
             centre(self.clip),
@@ -354,9 +319,6 @@ impl Target {
     }
 }
 
-/// Visible buttons and toggles labelled `text`, best first: an exact label before one that
-/// contains it (unless `exact`), then enabled ones, then the innermost (smallest).
-/// `keep` filters by the target's rectangle in UI units.
 pub fn candidates(
     screens: &[UiScreen],
     text: &str,
@@ -412,7 +374,6 @@ pub fn candidates(
     found
 }
 
-/// Whether a UI rectangle's centre, scaled, lies in `region` (logical window pixels).
 pub fn in_region(region: &Region, scale: Scale, rect: [f32; 4]) -> bool {
     let (x, y) = scale.point(centre(rect));
     x >= region.x && y >= region.y && x <= region.x + region.width && y <= region.y + region.height
@@ -455,8 +416,6 @@ mod tests {
         }
     }
 
-    /// A 500×250 screen with a form: a scroll view port that shows y 50..150 and three
-    /// buttons stacked 40 units apart, the last one below the port.
     fn form() -> UiScreen {
         let mut port = node(Some(1), "scroll_view_port", [100.0, 50.0, 300.0, 100.0]);
         port.clips = true;
@@ -538,14 +497,11 @@ mod tests {
             clip: port,
             enabled: true,
         };
-        // Centre inside, a third of the button below the port: scroll further.
         assert!(!at(130.0).shown());
         assert!(at(130.0).scroll_at().1);
-        // A sixth cut off is within the margin; at the top edge too.
         assert!(at(125.0).shown());
         assert!(at(45.0).shown());
         assert!(!at(40.0).shown());
-        // A control taller than the port counts against the port's height.
         let tall = Target {
             rect: [100.0, 40.0, 300.0, 120.0],
             ..at(0.0)
@@ -619,7 +575,6 @@ mod tests {
     #[test]
     fn a_header_over_a_scrolled_button_does_not_name_it() {
         let mut screen = form();
-        // Scrolled up past the port's top edge, under the "Forms" header.
         screen
             .nodes
             .push(button(2, "hidden_row", [100.0, 0.0, 300.0, 30.0]));

@@ -1,8 +1,3 @@
-//! Client worlds under `com.mojang/minecraftWorlds`: one folder per world, named by an id,
-//! with the display name in `levelname.txt` and the applied packs in
-//! `world_behavior_packs.json` / `world_resource_packs.json`. The game keeps worlds in the
-//! shared `Users/Shared` folder, and new ones in the signed-in user's `Users/<id>` folder.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -17,27 +12,20 @@ use crate::{
 
 const WORLDS: &str = "minecraftWorlds";
 
-/// One world folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldFolder {
-    /// The folder name, the world's id.
     pub folder: String,
-    /// The name the world list shows.
     pub name: String,
     pub path: PathBuf,
-    /// When the world was last played (`LastPlayed` in `level.dat`, seconds since 1970), the
-    /// order of the game's world list, most recent first.
     pub last_played: Option<i64>,
 }
 
 impl WorldFolder {
-    /// When the world was last played, as UTC text such as `2026-11-09 04:39 UTC`.
     pub fn last_played_utc(&self) -> Option<String> {
         self.last_played.map(utc_text)
     }
 }
 
-/// `LastPlayed` from a world's `level.dat`.
 fn read_last_played(path: &Path) -> Option<i64> {
     let level = LevelDat::parse(&fs::read(path.join("level.dat")).ok()?).ok()?;
     match level.root.get("LastPlayed")? {
@@ -46,10 +34,8 @@ fn read_last_played(path: &Path) -> Option<i64> {
     }
 }
 
-/// Seconds since 1970 as UTC text, `YYYY-MM-DD HH:MM UTC`.
 fn utc_text(seconds: i64) -> String {
     let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    // Days to a civil date (Howard Hinnant's days_from_civil, inverted).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -66,10 +52,8 @@ fn utc_text(seconds: i64) -> String {
     )
 }
 
-/// The `minecraftWorlds` folders: the shared one, then each user's beside it.
 fn world_dirs(shared: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![shared.join(WORLDS)];
-    // `shared` is `Users/Shared/games/com.mojang`.
     let users = shared
         .parent()
         .and_then(Path::parent)
@@ -87,7 +71,6 @@ fn world_dirs(shared: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// Every world, by name.
 pub fn list(shared: &Path) -> Vec<WorldFolder> {
     let mut worlds: Vec<WorldFolder> = world_dirs(shared)
         .iter()
@@ -111,8 +94,6 @@ pub fn list(shared: &Path) -> Vec<WorldFolder> {
     worlds
 }
 
-/// The worlds named `name` (ignoring case), most recently played first: the order the code
-/// assumes the game's world list shows them in.
 pub fn namesakes(worlds: &[WorldFolder], name: &str) -> Vec<WorldFolder> {
     let mut named: Vec<WorldFolder> = worlds
         .iter()
@@ -123,9 +104,6 @@ pub fn namesakes(worlds: &[WorldFolder], name: &str) -> Vec<WorldFolder> {
     named
 }
 
-/// The world whose folder id is `key`, or else every world named `key` (ignoring case), most
-/// recently played first. Fails, listing the worlds, when none matches, and when several
-/// world folders hold a world with that id.
 pub fn matching(shared: &Path, key: &str) -> Result<Vec<WorldFolder>> {
     let worlds = list(shared);
     let by_id: Vec<&WorldFolder> = worlds.iter().filter(|world| world.folder == key).collect();
@@ -156,9 +134,6 @@ pub fn matching(shared: &Path, key: &str) -> Result<Vec<WorldFolder>> {
     Ok(named)
 }
 
-/// The world whose folder id is `key`, or else the one named `key` (ignoring case). A name
-/// that several worlds share fails, listing their folder ids: only a folder id tells them
-/// apart.
 pub fn find(shared: &Path, key: &str) -> Result<WorldFolder> {
     let mut matched = matching(shared, key)?;
     if matched.len() == 1 {
@@ -182,16 +157,12 @@ pub fn find(shared: &Path, key: &str) -> Result<WorldFolder> {
     )
 }
 
-/// The packs of `kind` a world can apply: its own (location "world") first, then the
-/// installed ones.
 pub fn available_packs(shared: &Path, world: &WorldFolder, kind: Kind) -> Vec<Pack> {
     let mut available = packs::packs_in(&world.path.join(kind.world_dir()), "world", kind);
     available.extend(packs::installed_packs(shared, kind));
     available
 }
 
-/// The pack a reference names: a pack uuid, a pack folder name, or a manifest name (ignoring
-/// case), in that order.
 pub fn resolve<'a>(available: &'a [Pack], reference: &str) -> Result<&'a Pack> {
     let reference = reference.trim();
     let by = |matches: &dyn Fn(&Pack) -> bool| {
@@ -205,7 +176,6 @@ pub fn resolve<'a>(available: &'a [Pack], reference: &str) -> Result<&'a Pack> {
         by(&|pack| pack.folder == reference),
         by(&|pack| pack.name.eq_ignore_ascii_case(reference)),
     ] {
-        // The same pack may be installed twice (development and regular); the first wins.
         if let Some(first) = candidates.first() {
             if candidates.iter().all(|pack| pack.uuid == first.uuid) {
                 return Ok(first);
@@ -223,7 +193,6 @@ pub fn resolve<'a>(available: &'a [Pack], reference: &str) -> Result<&'a Pack> {
     bail!("No pack matches {reference:?}; pass a pack uuid, folder name or manifest name.")
 }
 
-/// The list entry that applies `pack`.
 pub fn entry(pack: &Pack) -> GlobalPack {
     GlobalPack {
         pack_id: pack.uuid.clone(),
@@ -231,8 +200,6 @@ pub fn entry(pack: &Pack) -> GlobalPack {
     }
 }
 
-/// When a world folder's files were last written: the folder's own files and those one level
-/// down (the world database). Opening a world writes some of them at once.
 fn last_written(path: &Path) -> Option<SystemTime> {
     let modified = |path: &Path| fs::metadata(path).and_then(|meta| meta.modified()).ok();
     let entries = |path: &Path| -> Vec<PathBuf> {
@@ -257,10 +224,6 @@ fn last_written(path: &Path) -> Option<SystemTime> {
         .max()
 }
 
-/// The world folders a click on a world's name may open (every world of that name: the menus
-/// show no folder id), with when each was last written. The code expects the game to write a
-/// local world's files as soon as it starts loading it, and treats a join that writes none of
-/// them as another host's game.
 #[derive(Debug)]
 pub struct Written(Vec<(PathBuf, Option<SystemTime>)>);
 
@@ -278,12 +241,10 @@ impl Written {
         )
     }
 
-    /// Whether any of the folders was written since the snapshot.
     pub fn changed(&self) -> bool {
         self.changed_paths().next().is_some()
     }
 
-    /// The folders written since the snapshot.
     pub fn changed_paths(&self) -> impl Iterator<Item = &Path> {
         self.0
             .iter()
@@ -292,13 +253,11 @@ impl Written {
     }
 }
 
-/// World folders for tests.
 #[cfg(test)]
 pub mod fake {
     use super::*;
     use crate::nbt::Compound;
 
-    /// A world folder named `folder` showing `name`, last played at `last_played`.
     pub fn world(shared: &Path, folder: &str, name: &str, last_played: Option<i64>) -> PathBuf {
         let path = shared.join(WORLDS).join(folder);
         fs::create_dir_all(&path).unwrap();
@@ -364,10 +323,8 @@ mod tests {
         fake::world(dir.path(), "def=", "Twin", Some(1_762_662_000));
         fake::world(dir.path(), "ghi=", "twin", Some(1_762_000_000));
         assert_eq!(find(dir.path(), "my world").unwrap().folder, "abc=");
-        // A folder id always names one world, even one whose name another world shares.
         assert_eq!(find(dir.path(), "def=").unwrap().name, "Twin");
         assert_eq!(find(dir.path(), "ghi=").unwrap().name, "twin");
-        // A shared name fails and lists each folder with when it was last played.
         let twins = find(dir.path(), "Twin").unwrap_err().to_string();
         assert!(
             twins.contains("def= (last played 2025-11-09 04:20 UTC)")

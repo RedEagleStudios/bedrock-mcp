@@ -1,13 +1,6 @@
-//! Where pack files define names and where they refer to them. The places follow the file
-//! formats in Microsoft Learn's add-on reference and the public vanilla packs
-//! (bedrock-samples).
-
 use super::{Content, Doc, Kind, PackKind, Reference, commands};
 use crate::docs::jsonpos::{Node, Value};
 
-/// A file names `kind` at `path` below a component (a key found at any depth, so component
-/// groups and permutations count too). `*` steps into every member; an array on the way is
-/// stepped through item by item.
 struct Field {
     component: &'static str,
     path: &'static [&'static str],
@@ -17,7 +10,6 @@ struct Field {
 #[derive(Clone, Copy)]
 enum Target {
     Name(Kind),
-    /// A slash command, as in `run_command` or `queue_command`.
     Command,
 }
 
@@ -29,7 +21,6 @@ const fn field(component: &'static str, path: &'static [&'static str], kind: Kin
     }
 }
 
-/// Event responses that run commands, in items, blocks and entities.
 const COMMANDS: &[Field] = &[
     Field {
         component: "run_command",
@@ -43,8 +34,6 @@ const COMMANDS: &[Field] = &[
     },
 ];
 
-/// An item's icon: an item_texture.json key, alone or per variant. RP items (format 1.10)
-/// use the same component.
 const ICON_FIELDS: &[Field] = &[
     field("minecraft:icon", &[], Kind::ItemTexture),
     field("minecraft:icon", &["texture"], Kind::ItemTexture),
@@ -156,7 +145,6 @@ const RECIPE_FIELDS: &[Field] = &[
         &["output"],
         Kind::Item,
     ),
-    // A brewing mix's input and output are potion types, not items.
     field("minecraft:recipe_brewing_mix", &["reagent"], Kind::Item),
     field(
         "minecraft:recipe_smithing_transform",
@@ -194,7 +182,6 @@ const SPAWN_RULE_FIELDS: &[Field] = &[
     field("minecraft:permute_type", &["entity_type"], Kind::Entity),
 ];
 
-/// What a client entity (`entity/`) or attachable describes, below `description`.
 const CLIENT_FIELDS: &[Field] = &[
     field("textures", &["*"], Kind::Texture),
     field("geometry", &["*"], Kind::Geometry),
@@ -204,7 +191,6 @@ const CLIENT_FIELDS: &[Field] = &[
     field("spawn_egg", &["texture"], Kind::ItemTexture),
 ];
 
-/// The names `doc` refers to.
 pub fn references(pack: PackKind, doc: &Doc) -> Vec<Reference> {
     let mut found = Vec::new();
     match &doc.content {
@@ -312,7 +298,6 @@ fn resource(path: &str, node: &Node, found: &mut Vec<Reference>) {
                 "basic_render_parameters",
                 "texture",
             ]);
-            // `atlas.terrain` and `atlas.items` name the game's texture atlases, not files.
             if !texture
                 .and_then(Node::as_str)
                 .is_some_and(|name| name.starts_with("atlas."))
@@ -324,10 +309,6 @@ fn resource(path: &str, node: &Node, found: &mut Vec<Reference>) {
     }
 }
 
-/// A client entity's or attachable's description: its textures, models, render
-/// controllers, animations, sounds and particles, and for a client entity the entity it
-/// draws. An attachable's identifier is not checked: vanilla ones such as
-/// `minecraft:diamond_boots.player` name no item.
 fn client_description(node: &Node, found: &mut Vec<Reference>) {
     for root in ["minecraft:client_entity", "minecraft:attachable"] {
         let Some(description) = node.at(&[root, "description"]) else {
@@ -349,7 +330,6 @@ fn client_description(node: &Node, found: &mut Vec<Reference>) {
                 Value::String(name) => {
                     found.push(reference(Kind::RenderController, name, controller))
                 }
-                // `{"controller.render.x": "<condition>"}`
                 Value::Object(members) => {
                     for member in members {
                         found.push(Reference {
@@ -365,7 +345,6 @@ fn client_description(node: &Node, found: &mut Vec<Reference>) {
     }
 }
 
-/// `sounds.json`: every `sound` field, and `events` whose value is the sound itself.
 fn sound_events(node: &Node, found: &mut Vec<Reference>) {
     for member in node.members() {
         match (member.key.as_str(), &member.value.value) {
@@ -384,8 +363,6 @@ fn sound_events(node: &Node, found: &mut Vec<Reference>) {
     }
 }
 
-/// The paths of a terrain_texture.json or item_texture.json entry: a path, a list of paths
-/// or `{path}` objects, or one `{path, variations: [{path}]}`.
 fn texture_paths(node: Option<&Node>, found: &mut Vec<Reference>) {
     let Some(node) = node else { return };
     match &node.value {
@@ -401,7 +378,6 @@ fn texture_paths(node: Option<&Node>, found: &mut Vec<Reference>) {
     }
 }
 
-/// Loot entries at any depth: `type: item` names an item, `type: loot_table` a table.
 fn loot_entries(node: &Node, found: &mut Vec<Reference>) {
     let kind = match node.get("type").and_then(Node::as_str) {
         Some("item") => Some(Kind::Item),
@@ -416,7 +392,6 @@ fn loot_entries(node: &Node, found: &mut Vec<Reference>) {
     }
 }
 
-/// Every string under a `key` member at any depth.
 fn keyed(node: &Node, key: &str, kind: Kind, found: &mut Vec<Reference>) {
     for member in node.members() {
         if member.key == key {
@@ -428,7 +403,6 @@ fn keyed(node: &Node, key: &str, kind: Kind, found: &mut Vec<Reference>) {
     }
 }
 
-/// Apply `table` to every member, at any depth, whose key is one of its components.
 fn components(node: &Node, table: &[Field], found: &mut Vec<Reference>) {
     for member in node.members() {
         for field in table.iter().filter(|field| field.component == member.key) {
@@ -468,8 +442,6 @@ fn follow(node: &Node, path: &[&str], target: Target, found: &mut Vec<Reference>
     }
 }
 
-/// The names in `node`: a string, a list of them, or for items and blocks a descriptor
-/// object (`{"item": ...}`, `{"name": ...}`); tags and Molang descriptors name nothing.
 fn names(node: Option<&Node>, kind: Kind, found: &mut Vec<Reference>) {
     let Some(node) = node else { return };
     match &node.value {
@@ -490,8 +462,6 @@ fn reference(kind: Kind, name: &str, node: &Node) -> Reference {
     }
 }
 
-/// The strings that start with `/` in a string or list: commands in animation controllers
-/// and animation timelines, where other strings are events (`@s demo:go`) or Molang.
 fn slash_commands(node: Option<&Node>, found: &mut Vec<Reference>) {
     for text in node.into_iter().flat_map(strings) {
         if text.1.trim_start().starts_with('/') {
@@ -500,7 +470,6 @@ fn slash_commands(node: Option<&Node>, found: &mut Vec<Reference>) {
     }
 }
 
-/// A string node, or the string items of an array, with the node.
 fn strings(node: &Node) -> Vec<(&Node, &str)> {
     match &node.value {
         Value::String(text) => vec![(node, text.as_str())],
@@ -523,8 +492,6 @@ fn children(node: &Node) -> Box<dyn Iterator<Item = &Node> + '_> {
     }
 }
 
-/// A name a file defines by existing: a function, a loot or trade table, an image or a
-/// sound file.
 pub fn file_definition(pack: PackKind, path: &str) -> Option<(Kind, String)> {
     let extension = path
         .rsplit_once('.')
@@ -552,7 +519,6 @@ pub fn file_definition(pack: PackKind, path: &str) -> Option<(Kind, String)> {
     }
 }
 
-/// The names a JSON file defines.
 pub fn definitions(pack: PackKind, path: &str, node: &Node) -> Vec<(Kind, String)> {
     let mut found = Vec::new();
     let mut add = |kind: Kind, name: Option<&str>| {
@@ -581,7 +547,6 @@ pub fn definitions(pack: PackKind, path: &str, node: &Node) -> Vec<(Kind, String
         PackKind::Behavior if path.starts_with("entities/") => {
             let entity = identifier("minecraft:entity");
             add(Kind::Entity, entity);
-            // The game adds a spawn egg item for every entity.
             add(
                 Kind::Item,
                 entity
@@ -619,7 +584,6 @@ pub fn definitions(pack: PackKind, path: &str, node: &Node) -> Vec<(Kind, String
                             .and_then(Node::as_str),
                     );
                 }
-                // The 1.8 and 1.10 formats: `"geometry.name:geometry.parent": {...}`.
                 for member in node
                     .members()
                     .iter()

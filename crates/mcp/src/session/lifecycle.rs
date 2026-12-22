@@ -1,5 +1,3 @@
-//! Starting, joining, crashing and stopping the game, and the session's local server.
-
 use std::{
     collections::BTreeMap,
     fs,
@@ -26,17 +24,10 @@ use crate::{
     screen_text,
 };
 
-/// The Hyprland workspace the game window opens on, without switching to it. Unset leaves it
-/// where Hyprland puts new windows (the active workspace); other desktops report a note.
 pub const WORKSPACE_SETTING: &str = "BEDROCK_MCP_WORKSPACE";
 const DEFAULT_LAUNCH_TIMEOUT: Duration = Duration::from_secs(300);
-/// Hidden-window frame rate while the game loads to its menu, when the desktop does not
-/// report its monitors' refresh rate.
 const LOADING_FPS: i64 = 60;
-/// How long OCR gets to see the menu after the marker files report it.
 const MENU_TEXT_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long after the previous game exits the next launch waits. Our choice: a launch right
-/// after an exit can fail.
 const REOPEN_DELAY: Duration = Duration::from_secs(5);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 const SERVER_START_TIMEOUT: Duration = Duration::from_secs(60);
@@ -51,7 +42,6 @@ pub struct LaunchArgs {
     #[serde(default)]
     env: BTreeMap<String, String>,
     size: Option<[u32; 2]>,
-    /// gamescope's headless mode: `true`, a size such as `"1280x720"`, or `false`.
     headless: Option<Value>,
     timeout_ms: Option<u64>,
     pid: Option<u32>,
@@ -80,7 +70,6 @@ pub struct CrashArgs {
     kind: CrashKind,
 }
 
-/// `host:port` or `[v6]:port`.
 pub fn parse_address(address: &str) -> Result<(String, u16)> {
     let invalid = || Error::msg(format!("Invalid address {address:?}; use host:port."));
     let (host, port) = address.rsplit_once(':').ok_or_else(invalid)?;
@@ -104,13 +93,11 @@ pub fn is_loopback(host: &str) -> bool {
         || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-/// The `connect` deep link, as
-/// https://learn.microsoft.com/en-us/minecraft/creator/reference/content/deep-links documents it.
+// https://learn.microsoft.com/en-us/minecraft/creator/reference/content/deep-links
 pub fn connect_link(host: &str, port: u16) -> String {
     format!("minecraft://connect/?serverUrl={host}&serverPort={port}")
 }
 
-/// A server process this session started, in its own process group.
 pub struct LocalServer {
     process: ProcessGroup,
     port: u16,
@@ -125,8 +112,6 @@ impl LocalServer {
     }
 }
 
-/// Move, size and describe the game window once the agent is attached. What the desktop
-/// cannot do becomes a note; the window is then described as it is.
 fn arrange_window(
     desktop: &dyn Desktop,
     pid: u32,
@@ -176,7 +161,6 @@ impl Session {
         self.launch_game(&args.args, &env, args.size, headless, timeout)
     }
 
-    /// Launch the game unless it runs, wait for the main menu, attach the agent.
     fn launch_game(
         &mut self,
         args: &[String],
@@ -191,7 +175,6 @@ impl Session {
             .map(|workspace| workspace.trim().to_owned())
             .filter(|workspace| !workspace.is_empty());
         let already_running = self.install.game_pid().is_some();
-        // Menu text OCR read while the game loaded, if it saw the menu first.
         let mut menu_text: Option<Vec<String>> = None;
         if already_running {
             if let Some(hint) = game_files::websocket_hint(&self.install.prefix) {
@@ -213,8 +196,6 @@ impl Session {
                 Ok(path) => game_files::write_options(&path, &WEBSOCKET_OPTIONS)?,
                 Err(_) => notes.push("options.txt does not exist yet, so WebSockets could not be enabled; quit and launch again after this first start.".to_owned()),
             }
-            // Wait REOPEN_DELAY after the previous game exited. The code takes the newest log's
-            // last write as the time that game exited.
             let last_write = game_files::newest_log(&self.install.prefix)
                 .and_then(|log| std::fs::metadata(log).ok()?.modified().ok());
             let since_exit = last_write
@@ -238,16 +219,11 @@ impl Session {
                     "{WORKSPACE_SETTING}={workspace} not applied: {error}"
                 ));
             }
-            // The game writes its main-menu marker files once the menu is up; OCR of the menu
-            // can see it sooner.
             self.install = self
                 .install
                 .launch(args, env, headless, timeout, &*self.clock)?;
             let install = &self.install;
             let desktop = platform::desktop();
-            // A window that opens on a hidden workspace renders about one frame a second, so
-            // loading to the menu would crawl: keep it rendering as soon as it exists, at full
-            // rate until the menu is up.
             let loading_fps = desktop.refresh_rate().unwrap_or(LOADING_FPS);
             let restore_fps = desktop.raise_hidden_fps(loading_fps).ok().flatten();
             let mut rendering = false;
@@ -269,8 +245,6 @@ impl Session {
                     rendering = desktop.keep_rendering(pid).is_ok();
                 }
                 let marked = game_files::menu_reached(&install.prefix, since);
-                // The menu can be drawn before its marker files are written: read the screen
-                // too, where the desktop captures windows without the agent.
                 if fonts.is_none() {
                     fonts = install
                         .game_exe(pid)
@@ -305,8 +279,6 @@ impl Session {
         self.agent = Some(agent);
         let pid = self.running_pid()?;
         if already_running {
-            // An attached game may run in a gamescope this server did not start; its size is
-            // the window the agent reports.
             let size = (
                 u32::try_from(status.width).unwrap_or(0),
                 u32::try_from(status.height).unwrap_or(0),
@@ -332,9 +304,6 @@ impl Session {
             &status,
             &mut notes,
         );
-        // The marker files say the menu was built; OCR checks it is drawn. The code takes text
-        // below the top of the window as past the loading screen. The launch loop may have
-        // read it.
         let menu_text = if already_running {
             Value::Null
         } else if let Some(lines) = menu_text {
@@ -373,7 +342,6 @@ impl Session {
             Some(local) => Some(self.start_local_server(local)?),
             None => None,
         };
-        // A headless game comes back headless, at its size.
         let headless = platform::headless_game();
         let restarted = self.install.game_pid().is_some();
         if restarted {
@@ -459,7 +427,6 @@ impl Session {
         }
     }
 
-    /// Release what the session drives in the game and stop the game; waits for it to exit.
     fn stop_game(&mut self) -> Result<()> {
         self.release_input();
         self.release_camera();
@@ -519,7 +486,6 @@ impl Session {
         })
     }
 
-    /// Release input and the camera, finish any recording and stop the local server.
     pub(super) fn release_session(&mut self) -> Value {
         let input_released = self.release_input();
         let camera = self.release_camera();

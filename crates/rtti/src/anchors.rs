@@ -1,22 +1,3 @@
-//! Finds vtables without RTTI, through what their functions use.
-//!
-//! A build without RTTI keeps no class names, but its code still loads the
-//! same string literals, such as log messages and profiler scope names, and
-//! it still calls the functions it imports by name. A [`Source`] is one of those, and
-//! an [`Anchor`] ties a source to a vtable: one slot's function uses it (or
-//! calls a function that does), or a function that uses it stores the vtable
-//! into an object.
-//!
-//! Functions get their extent from the exception directory: every function
-//! that can unwind has a `RUNTIME_FUNCTION`, and its cold fragments chain back
-//! to it. A vtable is a run of code pointers in `.rdata` that code loads with
-//! a RIP-relative `lea` and stores into an object at the subobject's offset.
-//! It ends where code loads the next word as another vtable, or where the
-//! code pointers end; no code loads a word inside it. A rule asks for an
-//! exact count, or for a minimum where the class may gain virtuals between
-//! game versions. A rule that matches no run, or more than one, leaves its
-//! class unavailable. Nothing in a rule depends on one build's addresses.
-
 use std::{
     collections::{HashMap, HashSet},
     fmt,
@@ -28,67 +9,51 @@ mod rules;
 
 pub use rules::RULES;
 
-/// Something code uses that names its purpose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Source {
-    /// Loads the address of this NUL-terminated string literal.
     Literal(&'static str),
-    /// Calls this function, imported by its decorated name, through its
-    /// import address table slot (`call [rip+slot]`). A build without RTTI
-    /// still imports the DLLs it links by name.
     Import(&'static str),
 }
 
-/// One fact a vtable must satisfy.
 #[derive(Clone, Copy, Debug)]
 pub enum Anchor {
-    /// The function in `slot` uses `source`.
-    Slot { slot: usize, source: Source },
-    /// The function in `slot` uses `source`, or reaches a function that does
-    /// in at most `depth` direct calls: a game version can move the use into a
-    /// helper of its own.
+    Slot {
+        slot: usize,
+        source: Source,
+    },
     Calls {
         slot: usize,
         source: Source,
         depth: u8,
     },
-    /// Some slot holds a function that uses `source`: for a class that may gain
-    /// virtuals between game versions, where the slot moves. First, it starts
-    /// a candidate at every word before such a slot, within [`MAX_SLOTS`],
-    /// that code loads; the bounds keep the vtable that holds the slot.
-    Holds { source: Source },
-    /// A function that uses `source`, or one it reaches in at most `depth`
-    /// direct calls, stores the vtable at the rule's offset.
-    Stored { source: Source, depth: u8 },
-    /// Next to every place a function stores the vtable of the rule for
-    /// `class`/`offset` (an earlier rule), it stores this vtable through the
-    /// same register at this rule's offset: both are subobjects of one
-    /// object. Requiring every store skips the base-class vtables a
-    /// constructor stores first and then overwrites.
-    Sibling { class: &'static str, offset: u32 },
-    /// The vtable starts right after the vtable of the rule for
-    /// `class`/`offset` (an earlier rule), at most one word later: the
-    /// compiler emits the vtables of one source file together, and a build
-    /// with RTTI puts a locator pointer between them.
-    After { class: &'static str, offset: u32 },
-    /// Next to every place code stores the vtable at the rule's offset, it
-    /// stores a run of `slots` code pointers through the same register at
-    /// `offset`: the object has a base with that many slots there.
-    Beside { offset: u32, slots: usize },
+    Holds {
+        source: Source,
+    },
+    Stored {
+        source: Source,
+        depth: u8,
+    },
+    Sibling {
+        class: &'static str,
+        offset: u32,
+    },
+    After {
+        class: &'static str,
+        offset: u32,
+    },
+    Beside {
+        offset: u32,
+        slots: usize,
+    },
 }
 
-/// How many slots a vtable must have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slots {
-    /// Exactly this many.
     Exact(usize),
-    /// At least this many: the class may gain virtuals between game versions, so
-    /// the vtable ends where the next one starts or the code pointers end.
     AtLeast(usize),
 }
 
 impl Slots {
-    /// Whether a vtable of `count` slots satisfies this.
     pub fn admits(self, count: usize) -> bool {
         match self {
             Slots::Exact(slots) => count == slots,
@@ -102,7 +67,6 @@ impl Slots {
         }
     }
 
-    /// Code pointers to read from a candidate's start.
     fn span(self) -> usize {
         match self {
             Slots::Exact(slots) => slots,
@@ -120,36 +84,23 @@ impl fmt::Display for Slots {
     }
 }
 
-/// How to find one vtable of `class` without RTTI.
 #[derive(Clone, Copy, Debug)]
 pub struct Rule {
-    /// The class name as in source, e.g. `SceneStack`.
     pub class: &'static str,
-    /// Offset of the subobject this vtable belongs to; 0 is the primary one.
     pub offset: u32,
     pub slots: Slots,
-    /// Wrapper templates can reuse the class's functions in vtables of their
-    /// own. With `Some(slot)`, runs that all hold one function in `slot`
-    /// resolve together as a [`Outcome::Family`] instead of being ambiguous.
     pub shared: Option<usize>,
-    /// Every anchor must hold. The first one picks the candidates.
     pub anchors: &'static [Anchor],
 }
 
 const UNW_FLAG_CHAININFO: u8 = 0x4;
 const RUNTIME_FUNCTION_SIZE: usize = 12;
-/// Chained fragments deeper than this are malformed.
 const MAX_CHAIN: usize = 32;
-/// Bytes read from a leaf function, which has no listed extent.
 const LEAF_SPAN: u32 = 256;
-/// A sibling's store must be this close to the referent's.
 const SIBLING_SPAN: u32 = 128;
-/// A vtable longer than this is a run of several.
 const MAX_SLOTS: usize = 4096;
-/// An import name table longer than this is malformed.
 const MAX_IMPORTS: u32 = 1 << 16;
 
-/// The functions the exception directory describes.
 pub struct Functions<'i, 'a> {
     image: &'i Image<'a>,
     table: &'a [u8],
@@ -180,7 +131,6 @@ impl<'i, 'a> Functions<'i, 'a> {
         (word(0), word(4), word(8))
     }
 
-    /// Index of the first entry that ends after `rva`.
     fn search(&self, rva: u32) -> usize {
         let (mut low, mut high) = (0, self.len());
         while low < high {
@@ -194,7 +144,6 @@ impl<'i, 'a> Functions<'i, 'a> {
         low
     }
 
-    /// The fragment `[start, end)` and unwind info RVA covering `rva`.
     fn fragment(&self, rva: u32) -> Option<(u32, u32, u32)> {
         let index = self.search(rva);
         (index < self.len())
@@ -202,15 +151,12 @@ impl<'i, 'a> Functions<'i, 'a> {
             .filter(|&(start, _, _)| start <= rva)
     }
 
-    /// The primary fragment a fragment with this unwind info chains to.
     fn root(&self, mut start: u32, mut unwind: u32) -> Option<u32> {
         for _ in 0..MAX_CHAIN {
             let header = self.image.at(unwind, 4)?;
             if header[0] >> 3 & UNW_FLAG_CHAININFO == 0 {
                 return Some(start);
             }
-            // The chained RUNTIME_FUNCTION follows the unwind codes, padded
-            // to an even count.
             let codes = u32::from(header[2]).next_multiple_of(2);
             let chained = self.image.at(unwind + 4 + codes * 2, 12)?;
             let word =
@@ -221,8 +167,6 @@ impl<'i, 'a> Functions<'i, 'a> {
         None
     }
 
-    /// Start of the function `rva` belongs to, following chained fragments
-    /// back to the primary one.
     pub fn start_of(&self, rva: u32) -> Option<u32> {
         match self.fragment(rva) {
             Some((start, _, unwind)) => self.root(start, unwind),
@@ -230,11 +174,6 @@ impl<'i, 'a> Functions<'i, 'a> {
         }
     }
 
-    /// A leaf function needs no unwind data, so the exception directory
-    /// leaves it out. An instruction outside every listed function starts a
-    /// leaf function when it sits where the compiler starts functions: after
-    /// `int3` padding or on a 16-byte boundary. Inside a leaf, this guess can
-    /// only name a start no vtable slot or call points at.
     fn leaf_start(&self, rva: u32) -> Option<u32> {
         let padded = rva
             .checked_sub(1)
@@ -243,8 +182,6 @@ impl<'i, 'a> Functions<'i, 'a> {
         (self.image.is_code(rva) && (padded || rva.is_multiple_of(16))).then_some(rva)
     }
 
-    /// The byte ranges of each function in `roots`: its fragments, or for a
-    /// leaf, up to [`LEAF_SPAN`] bytes until the next listed function.
     pub fn extents(&self, roots: &HashSet<u32>) -> HashMap<u32, Vec<(u32, u32)>> {
         let mut extents: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
         if roots.is_empty() {
@@ -278,7 +215,6 @@ fn rdata<'i, 'a>(image: &'i Image<'a>) -> impl Iterator<Item = &'i Section<'a>> 
         .filter(|section| section.name.starts_with(b".rdata"))
 }
 
-/// Every place in `.rdata` holding each string followed by its NUL.
 pub fn find_strings<'s>(image: &Image<'_>, strings: &[&'s str]) -> HashMap<&'s str, Vec<u32>> {
     let mut found = HashMap::new();
     for &string in strings {
@@ -299,7 +235,6 @@ pub fn find_strings<'s>(image: &Image<'_>, strings: &[&'s str]) -> HashMap<&'s s
     found
 }
 
-/// A RIP-relative `lea r64, [rip+disp32]` at `at`: its register and target.
 fn lea_at(bytes: &[u8], at: usize, rva: u32) -> Option<(u8, u32)> {
     let code = bytes.get(at..at + 7)?;
     if code[0] & 0xFB != 0x48 || code[1] != 0x8D || code[2] & 0xC7 != 0x05 {
@@ -310,12 +245,6 @@ fn lea_at(bytes: &[u8], at: usize, rva: u32) -> Option<(u8, u32)> {
     Some((register, (rva + 7).wrapping_add_signed(displacement)))
 }
 
-/// For each target in `targets`, the RVAs of the RIP-relative `lea`
-/// instructions in executable sections that load it.
-///
-/// It scans bytes, not decoded instructions: a match inside another
-/// instruction must still hit one of the targets exactly to count, which the
-/// callers' further checks make harmless.
 pub fn lea_references(image: &Image<'_>, targets: &HashSet<u32>) -> HashMap<u32, Vec<u32>> {
     let mut found: HashMap<u32, Vec<u32>> = HashMap::new();
     if targets.is_empty() {
@@ -338,8 +267,6 @@ pub fn lea_references(image: &Image<'_>, targets: &HashSet<u32>) -> HashMap<u32,
     found
 }
 
-/// For each function RVA in `functions`, the 8-byte-aligned `.rdata` words
-/// that point at it.
 pub fn pointers_to(image: &Image<'_>, functions: &HashSet<u32>) -> HashMap<u32, Vec<u32>> {
     let mut found: HashMap<u32, Vec<u32>> = HashMap::new();
     let (Some(&low), Some(&high)) = (functions.iter().min(), functions.iter().max()) else {
@@ -368,39 +295,30 @@ pub fn pointers_to(image: &Image<'_>, functions: &HashSet<u32>) -> HashMap<u32, 
     found
 }
 
-/// The function a code pointer in `.rdata` holds, if it points into code.
 fn code_pointer(image: &Image<'_>, rva: u32) -> Option<u32> {
     let target = image.rva_of(image.u64(rva)?)?;
     image.is_code(target).then_some(target)
 }
 
-/// The `slots` code pointers starting at `start`, if all are.
 fn run(image: &Image<'_>, start: u32, slots: usize) -> Option<Vec<u32>> {
     (0..slots as u32)
         .map(|index| code_pointer(image, start + index * 8))
         .collect()
 }
 
-/// The code pointers starting at `start`, at most `slots`, up to the first
-/// word that is not one.
 fn prefix(image: &Image<'_>, start: u32, slots: usize) -> Vec<u32> {
     (0..slots as u32)
         .map_while(|index| code_pointer(image, start + index * 8))
         .collect()
 }
 
-/// One `mov` with a REX.W prefix.
 struct Mov {
-    /// `0x89` stores the register, `0x8B` loads it.
     opcode: u8,
     register: u8,
-    /// Base register and displacement; `None` for RIP-relative or register
-    /// operands.
     memory: Option<(u8, i32)>,
     length: usize,
 }
 
-/// The `mov` at `at`, if it is one. Indexed addressing is not decoded.
 fn mov_at(code: &[u8], at: usize) -> Option<Mov> {
     let bytes = code.get(at..)?;
     let (rex, opcode, modrm) = (*bytes.first()?, *bytes.get(1)?, *bytes.get(2)?);
@@ -447,9 +365,6 @@ fn mov_at(code: &[u8], at: usize) -> Option<Mov> {
     mov(Some((base, displacement)), length)
 }
 
-/// After the `lea` at `at` that loads a vtable, the store that puts it into
-/// an object: `mov [base+disp], reg`, possibly after one `mov` that loads the
-/// base register.
 fn store_after(code: &[u8], at: usize) -> Option<(u8, i32)> {
     let (register, _) = lea_at(code, at, 0)?;
     let mut next = at + 7;
@@ -464,7 +379,6 @@ fn store_after(code: &[u8], at: usize) -> Option<(u8, i32)> {
     None
 }
 
-/// Code bytes at `rva` and the index of `rva` in them.
 fn code_around<'a>(image: &Image<'a>, rva: u32) -> Option<(&'a [u8], usize)> {
     let section = image.sections.iter().find(|section| {
         section.executable
@@ -474,13 +388,11 @@ fn code_around<'a>(image: &Image<'a>, rva: u32) -> Option<(&'a [u8], usize)> {
     Some((section.bytes, (rva - section.rva) as usize))
 }
 
-/// The store after the `lea` at `rva`.
 fn store_at(image: &Image<'_>, rva: u32) -> Option<(u8, i32)> {
     let (code, at) = code_around(image, rva)?;
     store_after(code, at)
 }
 
-/// Every `lea` + object store inside `extent`: (lea RVA, target, base, disp).
 fn stores_in(image: &Image<'_>, (start, end): (u32, u32)) -> Vec<(u32, u32, u8, i32)> {
     let Some((code, first)) = code_around(image, start) else {
         return Vec::new();
@@ -501,7 +413,6 @@ fn stores_in(image: &Image<'_>, (start, end): (u32, u32)) -> Vec<(u32, u32, u8, 
     found
 }
 
-/// Direct call targets (`call rel32`) inside `extent` that start functions.
 fn callees(image: &Image<'_>, functions: &Functions<'_, '_>, (start, end): (u32, u32)) -> Vec<u32> {
     let Some((code, first)) = code_around(image, start) else {
         return Vec::new();
@@ -517,7 +428,6 @@ fn callees(image: &Image<'_>, functions: &Functions<'_, '_>, (start, end): (u32,
         .collect()
 }
 
-/// Functions with a direct call (`call rel32`) to a function in `targets`.
 fn callers(
     image: &Image<'_>,
     functions: &Functions<'_, '_>,
@@ -546,20 +456,13 @@ fn callers(
     found
 }
 
-/// For each decorated name, the import address table slots it is imported
-/// through. The import name table keeps each name's hint/name entry (a
-/// 2-byte hint, then the name) after the loader fills the address table, and
-/// the import descriptor that lists a name table gives the address table that
-/// runs beside it. A file's unbound address table holds the same entries.
 pub fn find_imports<'s>(image: &Image<'_>, names: &[&'s str]) -> HashMap<&'s str, Vec<u32>> {
     let u32_at = |rva: u32| Some(u32::from_le_bytes(image.at(rva, 4)?.try_into().ok()?));
-    // Whether the import descriptor at `descriptor` names a DLL.
     let descriptor = |descriptor: u32| {
         u32_at(descriptor + 12)
             .and_then(|name| image.c_string(name))
             .is_some_and(|name| name.to_ascii_lowercase().ends_with(".dll"))
     };
-    // Aligned places in data sections holding `value`, `size` bytes wide.
     let holding = |value: u64, size: usize| -> Vec<u32> {
         let needle = &value.to_le_bytes()[..size];
         let finder = memchr::memmem::Finder::new(needle);
@@ -580,8 +483,6 @@ pub fn find_imports<'s>(image: &Image<'_>, names: &[&'s str]) -> HashMap<&'s str
         let mut slots = Vec::new();
         for entry in places.iter().filter_map(|place| place.checked_sub(2)) {
             for thunk in holding(u64::from(entry), 8) {
-                // The thunk array runs back to the word after the previous
-                // array's terminator.
                 let mut first = thunk;
                 while thunk - first < MAX_IMPORTS * 8
                     && let Some(previous) = first.checked_sub(8)
@@ -590,9 +491,6 @@ pub fn find_imports<'s>(image: &Image<'_>, names: &[&'s str]) -> HashMap<&'s str
                     first = previous;
                 }
                 for field in holding(u64::from(first), 4) {
-                    // `OriginalFirstThunk` at +0 of a descriptor: the
-                    // address table is its `FirstThunk` at +16. Or the
-                    // `FirstThunk` itself: the thunk is the slot.
                     if descriptor(field)
                         && let Some(addresses) = u32_at(field + 16)
                     {
@@ -612,8 +510,6 @@ pub fn find_imports<'s>(image: &Image<'_>, names: &[&'s str]) -> HashMap<&'s str
     found
 }
 
-/// For each slot in `slots`, the RVAs of the `call [rip+disp32]`
-/// instructions in executable sections that call through it.
 pub fn call_references(image: &Image<'_>, slots: &HashSet<u32>) -> HashMap<u32, Vec<u32>> {
     let mut found: HashMap<u32, Vec<u32>> = HashMap::new();
     if slots.is_empty() {
@@ -639,26 +535,19 @@ pub fn call_references(image: &Image<'_>, slots: &HashSet<u32>) -> HashMap<u32, 
     found
 }
 
-/// What anchors found for one rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Found(Vtable),
-    /// Several runs matched, all holding the same function in the rule's
-    /// shared slot: the class and wrapper templates around it, by RVA.
     Family(Vec<Vtable>),
-    /// No run matched; says which check failed.
     Missing(String),
-    /// More than one run matched, at these RVAs.
     Ambiguous(Vec<u32>),
 }
 
 impl Outcome {
-    /// The vtable found, or the first of a family.
     pub fn vtable(&self) -> Option<&Vtable> {
         self.vtables().first()
     }
 
-    /// Every vtable found.
     pub fn vtables(&self) -> &[Vtable] {
         match self {
             Outcome::Found(table) => std::slice::from_ref(table),
@@ -668,15 +557,11 @@ impl Outcome {
     }
 }
 
-/// A run of code pointers that satisfied a rule's anchors; its bounds are
-/// checked once every candidate's `lea` references are known.
 struct Candidate {
     start: u32,
     slots: Vec<u32>,
 }
 
-/// Whether the run of `slots` at `start` is one whole vtable stored at
-/// `offset`, given the `lea` references to every word in and after it.
 fn bounded(
     image: &Image<'_>,
     loaded: &HashMap<u32, Vec<u32>>,
@@ -697,8 +582,6 @@ fn bounded(
         && (code_pointer(image, end).is_none() || loaded.contains_key(&end))
 }
 
-/// The slot count of the whole vtable stored at `offset` that `candidate`
-/// starts, if it is one and `slots` admits it.
 fn whole(
     image: &Image<'_>,
     loaded: &HashMap<u32, Vec<u32>>,
@@ -720,8 +603,6 @@ fn words(start: u32, slots: usize) -> impl Iterator<Item = u32> {
     (0..=slots as u32).map(move |index| start + index * 8)
 }
 
-/// Why no candidate of `rule` was a whole vtable: most often the build's
-/// vtable has a different slot count than the rule expects.
 fn miss(
     image: &Image<'_>,
     loaded: &HashMap<u32, Vec<u32>>,
@@ -765,7 +646,6 @@ fn miss(
     }
 }
 
-/// Where a vtable right after one of `referents` can start.
 fn after(referents: &[Vtable]) -> impl Iterator<Item = u32> + '_ {
     referents.iter().flat_map(|referent| {
         let end = referent.rva + referent.slots.len() as u32 * 8;
@@ -773,8 +653,6 @@ fn after(referents: &[Vtable]) -> impl Iterator<Item = u32> + '_ {
     })
 }
 
-/// Whether every store of the vtable at `start` to `offset` has a store of
-/// `slots` code pointers to `beside` through the same register next to it.
 fn beside(
     image: &Image<'_>,
     loaded: &HashMap<u32, Vec<u32>>,
@@ -804,10 +682,7 @@ fn beside(
 struct Resolver<'i, 'a> {
     image: &'i Image<'a>,
     functions: Functions<'i, 'a>,
-    /// The functions using each source.
     users: HashMap<Source, HashSet<u32>>,
-    /// For each `Calls` anchor's source and depth, the users and the
-    /// functions that reach one in at most that many direct calls.
     callers: HashMap<(Source, u8), HashSet<u32>>,
 }
 
@@ -863,7 +738,6 @@ impl Resolver<'_, '_> {
                 .iter()
                 .map(|(&name, slots)| (Source::Import(name), users_of(slots, &calls))),
         );
-        // One scan of the code per call level.
         let mut reaching = HashMap::new();
         for anchor in rules.iter().flat_map(|rule| rule.anchors) {
             if let Anchor::Calls { source, depth, .. } = *anchor {
@@ -890,8 +764,6 @@ impl Resolver<'_, '_> {
         }
     }
 
-    /// The users of `source` and the functions they reach in at most `depth`
-    /// direct calls.
     fn reach(&self, source: Source, depth: u8) -> HashSet<u32> {
         let mut reached = self.users[&source].clone();
         let mut frontier = reached.clone();
@@ -908,7 +780,6 @@ impl Resolver<'_, '_> {
         reached
     }
 
-    /// Starts of runs whose slot `slot` holds a function in `functions`.
     fn by_slot(&self, functions: &HashSet<u32>, slot: usize) -> HashSet<u32> {
         let places = pointers_to(self.image, functions);
         places
@@ -918,7 +789,6 @@ impl Resolver<'_, '_> {
             .collect()
     }
 
-    /// Starts of runs that a function in `functions` stores at `offset`.
     fn by_store(&self, functions: &HashSet<u32>, offset: u32) -> HashSet<u32> {
         let extents = self.functions.extents(functions);
         extents
@@ -930,9 +800,6 @@ impl Resolver<'_, '_> {
             .collect()
     }
 
-    /// Starts of runs that hold a function in `functions` in some slot: the
-    /// words that code loads among the code pointers up to [`MAX_SLOTS`]
-    /// before each place that points at one.
     fn by_holding(&self, functions: &HashSet<u32>) -> HashSet<u32> {
         let mut words = HashSet::new();
         for &place in pointers_to(self.image, functions).values().flatten() {
@@ -945,7 +812,6 @@ impl Resolver<'_, '_> {
         lea_references(self.image, &words).into_keys().collect()
     }
 
-    /// Whether one of `slots` holds a function that uses `source`.
     fn holds(&self, source: Source, slots: &[u32]) -> bool {
         slots.iter().any(|&function| {
             self.functions
@@ -954,8 +820,6 @@ impl Resolver<'_, '_> {
         })
     }
 
-    /// Starts of runs stored at `offset` next to every store of a
-    /// `referent` at its offset, through the same register.
     fn by_sibling(
         &self,
         referents: &[Vtable],
@@ -988,7 +852,6 @@ impl Resolver<'_, '_> {
         starts
     }
 
-    /// Whether `candidate` satisfies every `Slot` and `Calls` anchor of `rule`.
     fn slots_hold(&self, rule: &Rule, candidate: &Candidate) -> bool {
         rule.anchors.iter().all(|anchor| {
             let (slot, functions) = match *anchor {
@@ -1009,8 +872,6 @@ impl Resolver<'_, '_> {
     }
 }
 
-/// Resolve every rule against `image`. `Sibling` anchors must name an
-/// earlier rule. Costs a handful of scans of the code and `.rdata`.
 pub fn resolve(image: &Image<'_>, rules: &[Rule]) -> Vec<Outcome> {
     let mut outcomes: Vec<Option<Outcome>> = vec![None; rules.len()];
     if image.exceptions.is_empty() {
@@ -1025,7 +886,6 @@ pub fn resolve(image: &Image<'_>, rules: &[Rule]) -> Vec<Outcome> {
             .iter()
             .any(|anchor| matches!(anchor, Anchor::Sibling { .. } | Anchor::After { .. }))
     };
-    // Rules that stand alone first, then the rules that lean on them.
     let mut loaded = HashMap::new();
     for pass in [false, true] {
         let mut candidates: Vec<(usize, Result<Vec<Candidate>, String>)> = Vec::new();
@@ -1113,8 +973,6 @@ fn describe(source: Source) -> String {
     }
 }
 
-/// The candidates for `rule` from its first anchor, filtered by the others
-/// that can be checked before bounds.
 fn generate(
     resolver: &Resolver<'_, '_>,
     rule: &Rule,
@@ -1219,9 +1077,6 @@ fn generate(
     Ok(whole)
 }
 
-/// Every vtable of `slots` slots, stored at offset 0, whose `slot` holds
-/// `function`, checked like a rule's run. Wrapper templates reuse a class's
-/// functions in vtables of their own.
 pub fn sharing(image: &Image<'_>, function: u32, slot: usize, slots: usize) -> Vec<u32> {
     let places = pointers_to(image, &HashSet::from([function]));
     let starts: Vec<u32> = places
@@ -1246,24 +1101,18 @@ pub fn sharing(image: &Image<'_>, function: u32, slot: usize, slots: usize) -> V
 mod tests {
     use super::*;
 
-    /// A `lea r64, [rip+target]` at `at` in a section at `rva`.
     fn lea(code: &mut [u8], at: usize, rva: u32, register: u8, target: u32) {
         let displacement = target as i64 - (rva as i64 + at as i64 + 7);
         code[at..at + 3].copy_from_slice(&[0x48, 0x8D, 0x05 | register << 3]);
         code[at + 3..at + 7].copy_from_slice(&(displacement as i32).to_le_bytes());
     }
 
-    /// `.text` at 0x1000: a leaf at 0x1000 loads the string, a constructor at
-    /// 0x1020 stores the vtable, two more functions fill slots. `.rdata` at
-    /// 0x3000: the string, then a three-slot vtable at 0x3100. `.pdata` at
-    /// 0x5000 lists the constructor.
     fn synthetic() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         let base = 0x1_4000_0000u64;
         let mut text = vec![0xCCu8; 0x100];
         lea(&mut text, 0, 0x1000, 2, 0x3000);
         text[7] = 0xC3;
         lea(&mut text, 0x20, 0x1000, 0, 0x3100);
-        // mov [rcx], rax; ret
         text[0x27..0x2B].copy_from_slice(&[0x48, 0x89, 0x01, 0xC3]);
         text[0x40] = 0xC3;
         text[0x50] = 0xC3;
@@ -1277,7 +1126,6 @@ mod tests {
         for (index, word) in [0x1020u32, 0x102B, 0x5100].iter().enumerate() {
             pdata[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
         }
-        // Unwind info at 0x5100: version 1, no flags, no codes.
         pdata[0x100] = 1;
         (text, rdata, pdata)
     }
@@ -1321,14 +1169,12 @@ mod tests {
         let found = outcomes[0].vtable().expect("the three-slot rule matches");
         assert_eq!(found.rva, 0x3100);
         assert_eq!(found.slots, vec![0x1040, 0x1000, 0x1050]);
-        // Two slots end inside the run: not a whole vtable.
         assert!(matches!(outcomes[1], Outcome::Missing(_)));
     }
 
     #[test]
     fn a_calls_anchor_follows_direct_calls_to_the_user() {
         let (mut text, rdata, pdata) = synthetic();
-        // Slot 0's function calls the leaf that loads the string.
         let displacement = 0x1000i32 - 0x1045;
         text[0x40] = 0xE8;
         text[0x41..0x45].copy_from_slice(&displacement.to_le_bytes());
@@ -1366,7 +1212,6 @@ mod tests {
     #[test]
     fn a_minimum_count_ends_the_vtable_where_the_next_one_starts() {
         let (mut text, mut rdata, pdata) = synthetic();
-        // A second vtable right after the first, which code loads.
         rdata[0x118..0x120].copy_from_slice(&(0x1_4000_1050u64).to_le_bytes());
         lea(&mut text, 0x60, 0x1000, 0, 0x3118);
         let image = image(&text, &rdata, &pdata);
@@ -1390,7 +1235,6 @@ mod tests {
     #[test]
     fn a_holds_anchor_finds_the_vtable_whose_slot_moved() {
         let (mut text, mut rdata, pdata) = synthetic();
-        // Another stored vtable right before the anchored one.
         for (index, target) in [0x1040u64, 0x1050, 0x1040].iter().enumerate() {
             rdata[0xE8 + index * 8..0xF0 + index * 8]
                 .copy_from_slice(&(0x1_4000_0000 + target).to_le_bytes());
@@ -1420,15 +1264,11 @@ mod tests {
     #[test]
     fn an_import_source_finds_the_callers_of_its_address_table_slot() {
         let (mut text, mut rdata, mut pdata) = synthetic();
-        // The constructor calls the import, then stores the vtable:
-        // call [rip+0x3060]; lea rax, [rip+0x3100]; mov [rcx], rax; ret
         text[0x20..0x22].copy_from_slice(&[0xFF, 0x15]);
         text[0x22..0x26].copy_from_slice(&(0x3060i32 - 0x1026).to_le_bytes());
         lea(&mut text, 0x26, 0x1000, 0, 0x3100);
         text[0x2D..0x31].copy_from_slice(&[0x48, 0x89, 0x01, 0xC3]);
         pdata[4..8].copy_from_slice(&0x1031u32.to_le_bytes());
-        // Hint/name entry at 0x3020, name table at 0x3040, a loaded address
-        // table at 0x3060, the descriptor at 0x3080, the DLL name at 0x30A0.
         rdata[0x22..0x33].copy_from_slice(b"??0Base@@QEAA@XZ\0");
         rdata[0x40..0x48].copy_from_slice(&0x3020u64.to_le_bytes());
         rdata[0x60..0x68].copy_from_slice(&0x7FF0_1234_0000u64.to_le_bytes());
@@ -1464,18 +1304,14 @@ mod tests {
 
     #[test]
     fn stores_after_a_vtable_load_decode() {
-        // lea rax, [rip+0]; mov [rbx+0x18], rax
         let code = [0x48, 0x8D, 0x05, 0, 0, 0, 0, 0x48, 0x89, 0x43, 0x18];
         assert_eq!(store_after(&code, 0), Some((3, 0x18)));
-        // lea rcx, [rip+0]; mov [rax], rcx
         let code = [0x48, 0x8D, 0x0D, 0, 0, 0, 0, 0x48, 0x89, 0x08];
         assert_eq!(store_after(&code, 0), Some((0, 0)));
-        // lea rax, [rip+0]; mov r8, [rbp+0x38]; mov [r8], rax
         let code = [
             0x48, 0x8D, 0x05, 0, 0, 0, 0, 0x4C, 0x8B, 0x45, 0x38, 0x49, 0x89, 0x00,
         ];
         assert_eq!(store_after(&code, 0), Some((8, 0)));
-        // lea rax, [rip+0]; mov rdi, [rbp+0x90]: no store follows.
         let code = [
             0x48, 0x8D, 0x05, 0, 0, 0, 0, 0x48, 0x8B, 0xBD, 0x90, 0, 0, 0, 0x48,
         ];

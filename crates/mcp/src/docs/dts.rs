@@ -1,27 +1,17 @@
-//! The JSDoc in a Script API package's `index.d.ts` (npm `@minecraft/server` and its
-//! siblings), by declaration: `Entity`, `Entity.applyDamage`, `world`. The packages are
-//! formatted by the same generator, so declarations are found by layout: top-level
-//! `export ...` lines, members indented four spaces, each after its `/** ... */` comment.
-
 use std::collections::HashMap;
 
-/// At most this many lines make one declaration; stops a malformed file running on.
 const MAX_DECLARATION_LINES: usize = 200;
 const MAX_EXAMPLES: usize = 2;
-/// Lines of example code kept per example.
 const MAX_EXAMPLE_LINES: usize = 60;
 
-/// The documentation of one declaration.
 #[derive(Debug, Default, PartialEq)]
 pub struct Doc {
-    /// The TypeScript declaration with its whitespace collapsed.
     pub declaration: String,
     pub description: String,
     pub params: Vec<(String, String)>,
     pub returns: Option<String>,
     pub throws: Option<String>,
     pub deprecated: Option<String>,
-    /// `(name, code)` pairs.
     pub examples: Vec<(String, String)>,
 }
 
@@ -33,7 +23,6 @@ impl Doc {
             .map(|(_, text)| text.as_str())
     }
 
-    /// The first sentence of the description.
     pub fn summary(&self) -> &str {
         let text = self.description.lines().next().unwrap_or_default();
         match text.find(". ") {
@@ -43,8 +32,6 @@ impl Doc {
     }
 }
 
-/// Every documented declaration in `text`, keyed `Type`, `Type.member` or `name` for
-/// top-level constants and functions. Overloads keep the first.
 pub fn parse(text: &str) -> HashMap<String, Doc> {
     let lines: Vec<&str> = text.lines().collect();
     let mut docs = HashMap::new();
@@ -121,7 +108,6 @@ fn insert(
     });
 }
 
-/// The kind word and name after `export `: `class Entity`, `const world: World`.
 fn top_level(rest: &str) -> (&str, String) {
     let mut words = rest
         .split_whitespace()
@@ -131,14 +117,12 @@ fn top_level(rest: &str) -> (&str, String) {
     (kind, name)
 }
 
-/// The leading identifier of `text`.
 fn identifier(text: &str) -> String {
     text.chars()
         .take_while(|char| char.is_alphanumeric() || *char == '_' || *char == '$')
         .collect()
 }
 
-/// A member's name, after its modifiers: `readonly id: string` is `id`.
 fn member_name(declaration: &str) -> String {
     let mut rest = declaration;
     while let Some(next) = [
@@ -158,7 +142,6 @@ fn member_name(declaration: &str) -> String {
     identifier(rest)
 }
 
-/// The comment starting at line `start` without its `*` margins, and the line after it.
 fn read_comment(lines: &[&str], start: usize) -> (String, usize) {
     let mut body = Vec::new();
     let mut index = start;
@@ -176,8 +159,6 @@ fn read_comment(lines: &[&str], start: usize) -> (String, usize) {
     (body.join("\n"), index)
 }
 
-/// The declaration starting at line `start`, ended by `;` or `,` outside brackets (or the
-/// `{` that opens a type), with its whitespace collapsed, and the line after it.
 fn read_declaration(lines: &[&str], start: usize) -> (String, usize) {
     let mut text = String::new();
     let mut depth = 0i32;
@@ -203,7 +184,6 @@ fn read_declaration(lines: &[&str], start: usize) -> (String, usize) {
     (text, end.max(start + 1))
 }
 
-/// Which part of a comment a line belongs to.
 enum Section {
     Description,
     Param(String),
@@ -214,7 +194,6 @@ enum Section {
     Other,
 }
 
-/// The parts of a JSDoc comment body.
 fn parse_comment(body: &str) -> Doc {
     let mut doc = Doc::default();
     let mut section = Section::Description;
@@ -280,8 +259,6 @@ fn append(text: &mut String, more: &str) {
     text.push_str(more);
 }
 
-/// Comment lines as prose: lines joined into paragraphs, paragraphs by newlines, and
-/// `{@link X}` as `X`.
 fn prose(lines: &[&str]) -> String {
     let mut paragraphs: Vec<String> = vec![String::new()];
     for line in lines {
@@ -302,7 +279,6 @@ fn prose(lines: &[&str]) -> String {
     paragraphs.join("\n")
 }
 
-/// `{@link minecraftcommon.EngineError}` as `minecraftcommon.EngineError`.
 fn unlink(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
@@ -324,7 +300,6 @@ fn unlink(line: &str) -> String {
 pub(crate) mod tests {
     use super::*;
 
-    /// A tiny `index.d.ts` laid out like the published packages.
     pub(crate) const INDEX: &str = r"import * as minecraftcommon from '@minecraft/common';
 /**
  * Kinds of damage.
@@ -424,7 +399,6 @@ export const world: World;
         );
         assert_eq!(docs["DamageCause.fall"].description, "Fell too far.");
         assert_eq!(docs["world"].declaration, "export const world: World");
-        // An undocumented member is still known by its declaration.
         assert_eq!(docs["World.afterEvents"].description, "");
         assert_eq!(
             docs["Entity.constructor"].declaration,

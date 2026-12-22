@@ -1,5 +1,3 @@
-//! The `dev` toolset: logs, packs, skins and the unstable layer.
-
 use serde_json::json;
 
 use super::{Handler, Hints, Tool, Toolset, arguments, reply, schema::object};

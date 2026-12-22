@@ -1,8 +1,3 @@
-//! Summon an entity relative to an actor and find its id. With the Bridge pack: the pack's
-//! entity_spawn event after the /summon, or the nearest entity of that type at the spot when
-//! no event came. Without it (cheats on): the entity of that type at the spot that
-//! `querytarget` lists after the /summon and did not list before it.
-
 use std::{
     thread,
     time::{Duration, Instant},
@@ -20,16 +15,11 @@ use crate::{
     world::{Target, World, distance, number},
 };
 
-/// Eye height of a standing player: `querytarget` reports a player's eye position.
 const EYE_HEIGHT: f64 = 1.62;
 
-/// How far from the requested spot the spawned entity may stand when it is matched.
 const MATCH_RADIUS: f64 = 2.0;
-/// The longest effect, in seconds.
 const MAX_EFFECT_SECONDS: u32 = 1_000_000;
-/// The default effect length, in seconds.
 const DEFAULT_EFFECT_SECONDS: u32 = 600;
-/// Blocks that a spawned mob can stand in: plants, thin and flat blocks.
 const PASSABLE: [&str; 24] = [
     "short_grass",
     "tall_grass",
@@ -83,7 +73,6 @@ pub struct Spawn {
     effects: Vec<Effect>,
 }
 
-/// A namespaced id: `zombie` is `minecraft:zombie`.
 fn namespaced(id: &str) -> String {
     if id.contains(':') {
         id.to_owned()
@@ -92,7 +81,6 @@ fn namespaced(id: &str) -> String {
     }
 }
 
-/// Whether `id` may go into a command unquoted.
 fn plain_id(id: &str) -> bool {
     !id.is_empty()
         && id
@@ -127,7 +115,6 @@ impl Spawn {
     }
 }
 
-/// Whether a spawned mob can stand in the block `id`.
 fn passable(block: &Value) -> bool {
     if block["air"] == true || block["liquid"] == true {
         return true;
@@ -137,7 +124,6 @@ fn passable(block: &Value) -> bool {
     PASSABLE.iter().any(|kind| name.contains(kind)) && !name.ends_with("_block")
 }
 
-/// Run `first` on another thread while `second` runs here; both results.
 fn together<A: Send, B>(first: impl FnOnce() -> A + Send, second: impl FnOnce() -> B) -> (A, B) {
     thread::scope(|scope| {
         let first = scope.spawn(first);
@@ -146,8 +132,6 @@ fn together<A: Send, B>(first: impl FnOnce() -> A + Send, second: impl FnOnce() 
     })
 }
 
-/// Where to summon: `position`, or `ahead`, `right` and `up` blocks from feet `feet` facing
-/// `yaw` degrees.
 fn spot_of(args: &Spawn, feet: [f64; 3], yaw: f64) -> [f64; 3] {
     if let Some(at) = &args.position {
         return [at.x, at.y, at.z].map(rounded);
@@ -158,7 +142,6 @@ fn spot_of(args: &Spawn, feet: [f64; 3], yaw: f64) -> [f64; 3] {
         args.right.unwrap_or(0.0),
         args.up.unwrap_or(0.0),
     );
-    // Bedrock yaw 0 faces +z; the right hand then points to -x.
     [
         feet[0] - yaw.sin() * ahead - yaw.cos() * right,
         feet[1] + up,
@@ -167,7 +150,6 @@ fn spot_of(args: &Spawn, feet: [f64; 3], yaw: f64) -> [f64; 3] {
     .map(rounded)
 }
 
-/// The /summon command for the spot.
 fn summon_command(args: &Spawn, kind: &str, spot: [f64; 3]) -> Result<String> {
     let name = match &args.name {
         Some(name) => format!(" {}", quoted(name)?),
@@ -177,8 +159,6 @@ fn summon_command(args: &Spawn, kind: &str, spot: [f64; 3]) -> Result<String> {
     Ok(format!("summon {kind}{name} {x} {y} {z}"))
 }
 
-/// Summon `args.kind` at the spot, find its id, apply the effects and report whether the
-/// spot has a clear line to the actor's eyes.
 pub fn spawn(game: &mut dyn Game, args: &Spawn, confirm: Duration) -> Result<Outcome> {
     args.check()?;
     let world = game.world()?;
@@ -187,8 +167,6 @@ pub fn spawn(game: &mut dyn Game, args: &Spawn, confirm: Duration) -> Result<Out
     }
     let kind = namespaced(&args.kind);
     let mut outcome = Outcome::new(&args.actor, "command");
-    // Each command takes a game tick or two to answer, so commands that do not depend on each
-    // other go out together.
     let state_command = format!("re_mcp:state{}", args.actor.argument());
     let (state, cursor) = together(|| world.bridge_command(&state_command), || game.cursor());
     let (state, cursor) = (state?, cursor?);
@@ -197,7 +175,6 @@ pub fn spawn(game: &mut dyn Game, args: &Spawn, confirm: Duration) -> Result<Out
     let eye = point_of(&state["eye"]).unwrap_or([feet[0], feet[1] + EYE_HEIGHT, feet[2]]);
     let spot = spot_of(args, feet, state["yaw"].as_f64().unwrap_or(0.0));
     outcome.evidence["requested_at"] = json!({ "x": spot[0], "y": spot[1], "z": spot[2] });
-    // The mob stands in the block at its feet and the one above.
     let cell = |dy: f64| [spot[0], spot[1] + dy, spot[2]].map(|axis| axis.floor() as i64);
     let read = |[x, y, z]: [i64; 3]| world.bridge_command(&format!("re_mcp:block {x} {y} {z}"));
     let (feet_block, head_block) = together(|| read(cell(0.0)), || read(cell(1.0)));
@@ -262,7 +239,6 @@ pub fn spawn(game: &mut dyn Game, args: &Spawn, confirm: Duration) -> Result<Out
         player: None,
         matches: &near_spot,
     };
-    // The effects go out while the spawn event is read: the entity stands at the spot by now.
     let effects = || apply_effects(&world, args, &kind, spot);
     let (applied, found) = together(effects, || {
         confirm_after(game, true, &cursor, confirm, confirm, &expect, &first)
@@ -282,7 +258,6 @@ pub fn spawn(game: &mut dyn Game, args: &Spawn, confirm: Duration) -> Result<Out
         }
         None => {
             outcome.notes.extend(found.notes);
-            // No event: take the nearest entity of the type at the spot.
             let listed = world.bridge_command(&format!(
                 "re_mcp:entities 64 {kind} 64{}",
                 args.actor.argument()
@@ -326,7 +301,6 @@ pub fn spawn(game: &mut dyn Game, args: &Spawn, confirm: Duration) -> Result<Out
     Ok(outcome)
 }
 
-/// The target nearest `spot` among `targets`.
 fn nearest<'a>(targets: impl Iterator<Item = &'a Target>, spot: [f64; 3]) -> Option<&'a Target> {
     targets
         .map(|target| (distance(target.position, spot), target))
@@ -335,9 +309,6 @@ fn nearest<'a>(targets: impl Iterator<Item = &'a Target>, spot: [f64; 3]) -> Opt
         .map(|(_, target)| target)
 }
 
-/// [`spawn`] without the Bridge pack, through vanilla commands (cheats): the actor's place
-/// from `querytarget`, then the /summon, then the entity of the type at the spot that
-/// `querytarget` did not list before it, looked for until `confirm` passes.
 fn spawn_by_commands(world: &World, args: &Spawn, confirm: Duration) -> Result<Outcome> {
     let kind = namespaced(&args.kind);
     let mut outcome = Outcome::new(&args.actor, "command");
@@ -419,9 +390,6 @@ fn spawn_by_commands(world: &World, args: &Spawn, confirm: Duration) -> Result<O
     Ok(outcome)
 }
 
-/// Give the entity just summoned at `at` its effects; `None` without any. Vanilla selectors
-/// cannot name an entity id, so each picks the nearest entity of the type at the spot, which
-/// is the new one unless another stands as close.
 fn apply_effects(world: &World, args: &Spawn, kind: &str, at: [f64; 3]) -> Result<Option<Value>> {
     if args.effects.is_empty() {
         return Ok(None);

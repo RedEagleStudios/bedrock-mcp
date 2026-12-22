@@ -1,8 +1,3 @@
-//! The Script API reference: the module metadata in a bedrock-samples release
-//! (`metadata/script_modules/@minecraft/<module>_<version>.json`: every type, member,
-//! parameter type, range, default, privilege and error, but no prose) joined with the JSDoc
-//! of the npm package for the same module version (descriptions, parameter docs, examples).
-
 use std::{
     collections::HashMap,
     fs,
@@ -27,11 +22,8 @@ use crate::{
 const DEFAULT_MODULE: &str = "@minecraft/server";
 const MAX_MATCHES: usize = 25;
 const MAX_MEMBERS: usize = 200;
-/// Base classes followed at most when looking up an inherited member.
 const MAX_BASE_DEPTH: usize = 8;
-/// Parsed module files kept for the process; each is a few MB once parsed.
 const MAX_PARSED: usize = 6;
-/// The lists of named types in a module file, with the kind each holds.
 const TYPE_LISTS: [(&str, &str); 5] = [
     ("classes", "class"),
     ("interfaces", "interface"),
@@ -40,7 +32,6 @@ const TYPE_LISTS: [(&str, &str); 5] = [
     ("type_aliases", "type_alias"),
 ];
 
-/// Documentation by declaration, from one package's `index.d.ts`.
 pub type Docs = HashMap<String, Doc>;
 
 #[derive(Debug, Deserialize)]
@@ -56,7 +47,6 @@ pub struct Lookup {
     pub version: Option<String>,
 }
 
-/// One module file: `server_2.11.0.json` is `@minecraft/server` 2.11.0.
 #[derive(Clone, Debug, PartialEq)]
 struct ModuleFile {
     name: String,
@@ -70,7 +60,6 @@ impl ModuleFile {
     }
 }
 
-/// `2.12.0-beta` orders after `2.11.0` and before `2.12.0`.
 fn version_key(version: &str) -> (Vec<u32>, bool) {
     let (numbers, suffix) = version.split_once('-').unwrap_or((version, ""));
     let numbers = numbers
@@ -101,7 +90,6 @@ fn module_files(dir: &Path) -> Vec<ModuleFile> {
     files
 }
 
-/// `server` and `@minecraft/server` both name `@minecraft/server`.
 fn module_name(given: Option<&str>) -> String {
     match given.map(str::trim).filter(|name| !name.is_empty()) {
         None => DEFAULT_MODULE.to_owned(),
@@ -110,9 +98,6 @@ fn module_name(given: Option<&str>) -> String {
     }
 }
 
-/// The module file `version` picks: `stable` (default: the newest without a suffix), `beta`
-/// (the newest beta) or an exact version; an npm beta version such as
-/// `2.12.0-beta.1.26.60-stable` names the file `2.12.0-beta`.
 fn choose(
     files: &[ModuleFile],
     name: &str,
@@ -178,8 +163,6 @@ fn choose(
     }
 }
 
-/// The npm version whose `index.d.ts` documents module `version` in `release`: stable
-/// versions as they are, betas tagged with the game version they shipped in.
 fn npm_version(version: &str, release: &Release) -> String {
     match version.strip_suffix("-beta") {
         Some(base) if release.preview => format!(
@@ -192,7 +175,6 @@ fn npm_version(version: &str, release: &Release) -> String {
     }
 }
 
-/// `path` parsed, kept for the process.
 fn parsed(path: &Path) -> Result<Arc<Value>> {
     static PARSED: Mutex<Vec<(PathBuf, Arc<Value>)>> = Mutex::new(Vec::new());
     let mut cache = PARSED.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -212,8 +194,6 @@ fn parsed(path: &Path) -> Result<Arc<Value>> {
     Ok(value)
 }
 
-/// The file that holds a module's API: the module's own, or the bindings module it wraps
-/// (`server_2.11.0.json` names `server-bindings_2.11.0.json` as its `parentModule`).
 fn api_path(dir: &Path, path: &Path, parent: Option<&Value>) -> Result<PathBuf> {
     let Some(parent) = parent.filter(|parent| parent.is_object()) else {
         return Ok(path.to_owned());
@@ -228,7 +208,6 @@ fn api_path(dir: &Path, path: &Path, parent: Option<&Value>) -> Result<PathBuf> 
     Ok(dir.join(format!("{short}_{version}.json")))
 }
 
-/// A module's API from its metadata.
 struct Api<'a>(&'a Value);
 
 impl<'a> Api<'a> {
@@ -236,7 +215,6 @@ impl<'a> Api<'a> {
         self.0[key].as_array().map_or(&[], Vec::as_slice)
     }
 
-    /// The named type `name`, exact or else ignoring case, and its kind.
     fn find_type(&self, name: &str) -> Option<(&'static str, &'a Value)> {
         let all = || {
             TYPE_LISTS
@@ -263,7 +241,6 @@ impl<'a> Api<'a> {
         })
     }
 
-    /// The members a type declares itself, with their kinds.
     fn own_members(
         owner: &'a Value,
         owner_kind: &str,
@@ -288,8 +265,6 @@ impl<'a> Api<'a> {
             .chain(list("constants").iter().map(move |value| (constant, value)))
     }
 
-    /// Member `name` of type `owner`, declared there or on a base type: the declaring type's
-    /// name, the member's kind and its metadata.
     fn member(
         &self,
         owner: &'a Value,
@@ -318,7 +293,6 @@ impl<'a> Api<'a> {
     }
 }
 
-/// The bound type a value of type `ty` has, through `optional`.
 fn bound_type(ty: &Value) -> Option<&str> {
     if ty["name"] == "optional" {
         return bound_type(&ty["optional_type"]);
@@ -328,7 +302,6 @@ fn bound_type(ty: &Value) -> Option<&str> {
         .flatten()
 }
 
-/// A metadata type as TypeScript.
 fn render(ty: &Value) -> String {
     let name = ty["name"].as_str().unwrap_or("unknown");
     let list = |key: &str| -> Vec<String> {
@@ -386,7 +359,6 @@ fn render(ty: &Value) -> String {
     }
 }
 
-/// The names of the errors a type can throw.
 fn errors(ty: &Value) -> Vec<String> {
     ty["error_types"]
         .as_array()
@@ -411,7 +383,6 @@ fn privileges(value: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// A member as TypeScript, from its metadata.
 fn member_signature(kind: &str, member: &Value) -> String {
     let name = member["name"].as_str().unwrap_or_default();
     match kind {
@@ -453,18 +424,13 @@ fn member_signature(kind: &str, member: &Value) -> String {
     }
 }
 
-/// A symbol found in a module.
 struct Hit<'a> {
-    /// The symbol as resolved, e.g. `world.afterEvents.entityDie`.
     path: String,
     kind: &'static str,
-    /// The declaration the docs list it under, e.g. `WorldAfterEvents.entityDie`.
     doc_key: String,
     value: &'a Value,
 }
 
-/// `Entity`, `Entity.applyDamage`, `world`, `world.afterEvents.entityDie` or a top-level
-/// function or constant; members are looked up on the type of what precedes them.
 fn resolve<'a>(api: &Api<'a>, symbol: &str) -> Option<Hit<'a>> {
     let mut segments = symbol.trim().split('.');
     let first = segments.next()?;
@@ -520,15 +486,12 @@ fn resolve<'a>(api: &Api<'a>, symbol: &str) -> Option<Hit<'a>> {
     Some(hit)
 }
 
-/// A searchable symbol.
 struct Entry {
     path: String,
     kind: &'static str,
     doc_key: String,
 }
 
-/// Every type and member, top-level object, function and constant, and the event paths
-/// under objects (`world.afterEvents.entityDie`).
 fn entries(api: &Api) -> Vec<Entry> {
     let mut found = Vec::new();
     for (key, kind) in TYPE_LISTS {
@@ -580,7 +543,6 @@ fn entries(api: &Api) -> Vec<Entry> {
     found
 }
 
-/// The property paths below `path` (of type `ty`), `depth` levels deep.
 fn object_paths(api: &Api, path: &str, ty: Option<&str>, depth: usize, found: &mut Vec<Entry>) {
     let Some((kind, value)) = ty.and_then(|ty| api.find_type(ty)) else {
         return;
@@ -605,7 +567,6 @@ fn object_paths(api: &Api, path: &str, ty: Option<&str>, depth: usize, found: &m
     }
 }
 
-/// How well `entry` matches `query` (lower case); lower is better, None is no match.
 fn score(entry: &Entry, query: &str) -> Option<u8> {
     let path = entry.path.to_lowercase();
     let last = path.rsplit('.').next().unwrap_or_default();
@@ -627,7 +588,6 @@ fn score(entry: &Entry, query: &str) -> Option<u8> {
     }
 }
 
-/// The symbols matching `query`, best first, and how many matched in all.
 fn search(api: &Api, docs: Option<&Docs>, query: &str) -> (Vec<Value>, usize) {
     let query = query.trim().to_lowercase();
     let mut scored: Vec<(u8, Entry)> = entries(api)
@@ -654,7 +614,6 @@ fn search(api: &Api, docs: Option<&Docs>, query: &str) -> (Vec<Value>, usize) {
     (matches, total)
 }
 
-/// The names a module version declares, read without keeping its details.
 #[derive(Debug, Default, Deserialize)]
 struct Names {
     #[serde(default, rename = "parentModule")]
@@ -705,7 +664,6 @@ impl Names {
         }
     }
 
-    /// Whether this version has the symbol the docs list as `doc_key`.
     fn has(&self, doc_key: &str) -> bool {
         let (owner, member) = match doc_key.split_once('.') {
             Some((owner, member)) => (owner, Some(member)),
@@ -737,9 +695,6 @@ impl Names {
     }
 }
 
-/// The oldest stable version of the chosen module's major version that has `doc_key`, and
-/// whether only beta versions have it. Versions of one major only add API, so a binary
-/// search finds the first that has it.
 fn since(
     files: &[ModuleFile],
     dir: &Path,
@@ -764,7 +719,6 @@ fn since(
     }
 }
 
-/// The docs fields of a symbol.
 fn doc_fields(result: &mut Value, doc: &Doc) {
     if !doc.description.is_empty() {
         result["description"] = doc.description.clone().into();
@@ -816,7 +770,6 @@ fn parameters(member: &Value, doc: Option<&Doc>) -> Vec<Value> {
         .collect()
 }
 
-/// The members of a type, each with its signature and summary.
 fn members(kind: &str, value: &Value, docs: Option<&Docs>) -> (Vec<Value>, usize) {
     let owner = value["name"].as_str().unwrap_or_default();
     let all: Vec<(&str, &Value)> = Api::own_members(value, kind).collect();
@@ -840,7 +793,6 @@ fn members(kind: &str, value: &Value, docs: Option<&Docs>) -> (Vec<Value>, usize
     (listed, total)
 }
 
-/// The full reply fields for a found symbol.
 fn detail(api: &Api, hit: &Hit, docs: Option<&Docs>) -> Value {
     let doc = docs.and_then(|docs| docs.get(&hit.doc_key));
     let value = hit.value;
@@ -917,7 +869,6 @@ fn detail(api: &Api, hit: &Hit, docs: Option<&Docs>) -> Value {
     result
 }
 
-/// What the reply is about: the release, the module file and the docs package.
 struct Context<'a> {
     samples: &'a Samples,
     files: Vec<ModuleFile>,
@@ -926,7 +877,6 @@ struct Context<'a> {
     notes: Vec<String>,
 }
 
-/// The reply for `request` from `samples`, with docs from `load_docs(package, version)`.
 fn answer(
     samples: &Samples,
     request: &Lookup,
@@ -1016,7 +966,6 @@ fn labelled(context: &Context, docs: Option<String>) -> Value {
     })
 }
 
-/// The docs of npm package `name@version`, fetched on first use and kept for the process.
 fn npm_docs(name: &str, version: &str) -> Result<Arc<Docs>> {
     static LOADED: Mutex<Vec<(String, Arc<Docs>)>> = Mutex::new(Vec::new());
     let key = format!("{name}@{version}");
@@ -1049,8 +998,6 @@ mod tests {
         json!({ "name": name, "is_bind_type": bind, "is_errorable": false })
     }
 
-    /// Bindings for version `version`: Entity (with applyDamage only from 1.1.0), World
-    /// with afterEvents, WorldAfterEvents with entityDie, and the `world` object.
     fn bindings(with_damage: bool) -> Value {
         let mut entity_functions = vec![];
         if with_damage {
@@ -1161,7 +1108,6 @@ mod tests {
                 .unwrap()
                 .starts_with("applyDamage(amount: number")
         );
-        // Inherited members resolve to the class that declares them.
         let inherited = lookup(&samples, json!({ "symbol": "Player.applyDamage" }));
         assert_eq!(inherited["symbol"], "Player.applyDamage");
         assert_eq!(

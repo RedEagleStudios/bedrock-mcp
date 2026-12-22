@@ -1,5 +1,3 @@
-//! The MCP session: state shared by tool calls and tool dispatch.
-
 mod bds;
 mod events;
 mod files;
@@ -54,21 +52,13 @@ use crate::{
 use lifecycle::LocalServer;
 use lock::InputLock;
 
-/// How long the game gets to connect after the agent typed `/connect`.
 const WEBSOCKET_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often the wait for the connection looks for the game's trust prompt, how long the
-/// focus gets to move in it, and how many parents of the accept label may carry the focus.
 const TRUST_POLL: Duration = Duration::from_secs(1);
 const TRUST_FOCUS_SETTLE: Duration = Duration::from_millis(300);
 const TRUST_FOCUS_DEPTH: usize = 4;
-/// The prompt the game shows before it connects to a WebSocket server, by its title and
-/// accept button (the public `websocket.title` and `websocket.button.accept` texts). Its
-/// text names the address `/connect` gave.
 const TRUST_TITLE: &str = "Websocket Server Request";
 const TRUST_BUTTON: &str = "I trust this server";
-/// How long a screen gets to close after Escape.
 const SCREEN_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
-/// Screens over gameplay that Escape closes, so typing `/connect` can go ahead.
 const CLOSABLE_SCREENS: [&str; 3] = ["pause", "chat", "content_log_history"];
 
 pub struct Session {
@@ -76,33 +66,21 @@ pub struct Session {
     clock: Arc<dyn Clock>,
     agent: Option<AgentConnection>,
     controller: Controller,
-    /// `Err` holds why the WebSocket server could not listen.
     world: Result<World, String>,
     camera: Option<CameraPath>,
     recording: Option<Recording>,
     local_server: Option<LocalServer>,
-    /// The last answer [`Session::in_world`] gave, and how many times it saw the player
-    /// enter a world: the world loads this session observed.
     last_in_world: Option<bool>,
     world_loads: u64,
-    /// Errors counted in the current content log, up to `content_cursor`.
     content_errors: u64,
     content_cursor: Option<Cursor>,
-    /// Global packs staged by activate/deactivate, not yet applied.
     staged_packs: Option<Vec<GlobalPack>>,
-    /// The optional unstable layer; every use falls back to stable behaviour.
     unstable: Unstable,
-    /// The toolsets `tools/list` offers.
     toolsets: Toolsets,
-    /// The merged WebSocket and bridge event stream.
     events: EventHub,
-    /// Background action sequences.
     background: Background,
-    /// Turns true once the MCP client went away.
     client_gone: Option<Arc<AtomicBool>>,
-    /// One line per tool call; see [`timeline`].
     timeline: crate::timeline::Timeline,
-    /// Keeps the player's real input out while the server plays; see [`lock`].
     lock: InputLock,
 }
 
@@ -149,7 +127,6 @@ impl Session {
         self.world.clone().map_err(Error::Message)
     }
 
-    /// The game installation this session drives.
     pub(crate) fn install(&self) -> &Install {
         &self.install
     }
@@ -160,7 +137,6 @@ impl Session {
             .ok_or_else(|| Error::msg("Minecraft is not running; call game_launch first."))
     }
 
-    /// The player's bindings; empty when options.txt cannot be read.
     fn bindings(&self) -> Bindings {
         game_files::options_path(&self.install.prefix)
             .and_then(|path| game_files::read_options(&path))
@@ -168,11 +144,6 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Whether the player is in a world, and what told: the live screen stacks (a gameplay
-    /// stack exists), else the WebSocket. The game keeps its WebSocket connection after it
-    /// leaves a world, so a connection alone proves nothing: `testfor @s` succeeds only in a
-    /// world, and the menus answer that the command is unknown. None when neither can tell;
-    /// why goes to `notes`.
     fn in_world(&mut self, notes: &mut Vec<String>) -> (Option<bool>, Option<&'static str>) {
         let (in_world, source) = self.read_in_world(notes);
         if in_world == Some(true) && self.last_in_world != Some(true) {
@@ -203,8 +174,6 @@ impl Session {
         (None, None)
     }
 
-    /// Run `action` with the agent, attaching (and injecting) first when needed and
-    /// reconnecting once if the connection turns out to be gone.
     fn with_agent<T>(
         &mut self,
         mut action: impl FnMut(&mut AgentConnection, &mut Controller) -> Result<T>,
@@ -230,8 +199,6 @@ impl Session {
         }
     }
 
-    /// The connected WebSocket world, typing `/connect` through chat when the player is in a
-    /// world but the game has not connected yet.
     pub(crate) fn ensure_world(&mut self) -> Result<World> {
         let world = self.world()?;
         if world.connected() {
@@ -277,16 +244,7 @@ impl Session {
         Ok(world)
     }
 
-    /// Wait up to [`WEBSOCKET_CONNECT_TIMEOUT`] for the game to connect. The game asks the
-    /// player to trust the server first; the `/connect` just typed asked for this server, so
-    /// the wait accepts that prompt once it shows, and only when it names `address` (the UI
-    /// tree reads the prompt's text; OCR cannot read its font and goes by title and button).
-    /// The prompt opens with Cancel focused and, after typing in chat, ignores the pointer,
-    /// so the code moves the focus up to the accept button and presses Enter, checking the
-    /// focus first when the UI tree shows it.
     fn wait_trusted_connection(&mut self, world: &World, address: &str) -> Result<bool> {
-        // Every wait and prompt read below takes from one budget; the round cap bounds the
-        // loop even when a clock does not move.
         let deadline = self.clock.now() + WEBSOCKET_CONNECT_TIMEOUT;
         let left = |session: &Self| deadline.saturating_duration_since(session.clock.now());
         let mut trusted = false;
@@ -304,7 +262,6 @@ impl Session {
             if left(self).is_zero() {
                 break;
             }
-            // Accept not focused yet: the next round moves the focus again.
             if self.trust_prompt(address, deadline) != Some(Some(false)) {
                 self.input(serde_json::from_value(
                     serde_json::json!({ "press": ["Enter"] }),
@@ -315,9 +272,6 @@ impl Session {
         Ok(world.socket().wait_connected(Duration::ZERO))
     }
 
-    /// The game's trust prompt for `address`, when it shows: whether its accept button has
-    /// the focus, or None when only OCR sees the prompt. An OCR read waits for a frame until
-    /// `deadline` at most.
     fn trust_prompt(&mut self, address: &str, deadline: Instant) -> Option<Option<bool>> {
         let mut notes = Vec::new();
         if self.unstable_requestable(ui::CAPABILITY, &mut notes)
@@ -333,7 +287,6 @@ impl Session {
                 if !(shows(&|text| text == TRUST_TITLE) && shows(&|text| text.contains(address))) {
                     return None;
                 }
-                // The label sits in the button, which has the focus.
                 let label = nodes
                     .iter()
                     .position(|node| node.text.as_deref() == Some(TRUST_BUTTON))?;
@@ -357,10 +310,6 @@ impl Session {
             .then_some(None)
     }
 
-    /// Make sure chat can open: close a pause, chat or content log history screen with
-    /// Escape, and refuse when another screen covers gameplay, since typing into it would go
-    /// somewhere else. The history screen opens by itself when a world loads with pack errors
-    /// and the player's options have `content_log_gui_show_on_errors` on.
     fn clear_gameplay_screen(&mut self) -> Result<()> {
         let Some(screen) = self.covering_screen() else {
             return Ok(());
@@ -376,8 +325,6 @@ impl Session {
         }
         let escape = keys::resolve("Escape", &self.bindings())?;
         let clock = Arc::clone(&self.clock);
-        // In chat the first Escape can just unfocus the text box. Only press it
-        // again if the same chat screen is still covering gameplay.
         let attempts = if screen == "chat_screen" { 2 } else { 1 };
         let mut still = screen.clone();
         for _ in 0..attempts {
@@ -432,7 +379,6 @@ impl ToolServer for Session {
             let toolsets = self.toolsets.clone();
             tools::call(&toolsets, self, name, arguments)
         });
-        // A run keeps the lock until it ends; see work.
         if !nested && self.background.active().is_none() {
             self.unlock_input();
         }
@@ -446,7 +392,6 @@ impl ToolServer for Session {
     }
 
     fn work(&mut self, pump: &mut dyn Pump) {
-        // A recording does not pause while a background run plays, and marks where it ended.
         let run = self.background.active().map(|log| log.borrow().id.clone());
         if run.is_some() {
             self.background_busy(true);
@@ -470,7 +415,6 @@ impl ToolServer for Session {
 }
 
 impl Session {
-    /// Whether the MCP client went away.
     pub(crate) fn client_gone(&self) -> bool {
         self.client_gone
             .as_ref()

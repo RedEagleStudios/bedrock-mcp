@@ -1,4 +1,3 @@
-//! `compare <exe> <decorated>...`: print each class's vtables with their first slots.
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
     let bytes = std::fs::read(

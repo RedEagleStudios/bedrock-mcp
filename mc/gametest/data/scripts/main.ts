@@ -1,13 +1,3 @@
-/**
- * bedrock-mcp GameTest: `re_mcp:gametest_*` commands that spawn, list, drive and remove GameTest
- * simulated players for the bedrock-mcp server. Each command answers with JSON in its status
- * message, like the bedrock-mcp Bridge. The world needs the Beta APIs experiment, because
- * @minecraft/server-gametest is a beta module.
- *
- * Custom command callbacks run in restricted execution, where simulated player methods throw.
- * So spawn, remove and act schedule their work with system.run and answer with a ticket;
- * `re_mcp:gametest_result <ticket>` answers with the outcome once the work ran.
- */
 import {
 	CommandPermissionLevel,
 	CustomCommandOrigin,
@@ -32,13 +22,9 @@ import {
 } from "@minecraft/server-gametest";
 
 const VERSION = 2;
-/** Outcomes kept for `re_mcp:gametest_result`; older ones are dropped first. */
 const OUTCOME_LIMIT = 256;
-/** Ticks a new simulated player gets to settle (join items, collisions) before it is described. */
 const SPAWN_SETTLE_TICKS = 10;
-/** Hurt ticks remembered per entity; older entries are dropped first. */
 const HURT_LIMIT = 1024;
-/** Actions a dead simulated player can still take. */
 const DEAD_ACTIONS: Record<string, true> = {
 	respawn: true,
 	chat: true,
@@ -55,9 +41,7 @@ type Outcome = { done: true; ok: true; value: unknown } | { done: true; ok: fals
 
 const outcomes = new Map<number, Outcome>();
 let nextTicket = 1;
-/** Simulated players this pack spawned, by name. */
 const spawned = new Map<string, SimulatedPlayer>();
-/** The tick each entity was last hurt, by entity id. */
 const lastHurt = new Map<string, number>();
 
 world.afterEvents.entityHurt.subscribe(({ hurtEntity }) => {
@@ -96,13 +80,11 @@ function item(stack: ItemStack | undefined) {
 	return stack ? { id: stack.typeId, amount: stack.amount } : null;
 }
 
-/** Whether a player is alive: a dead one stays in the world with no health until it respawns. */
 function alive(player: SimulatedPlayer): boolean {
 	const health = attempt(() => player.getComponent(EntityComponentTypes.Health));
 	return !health || health.currentValue > 0;
 }
 
-/** What `re_mcp:gametest_list` and every action report about a simulated player. */
 function describe(player: SimulatedPlayer) {
 	const rotation = player.getRotation();
 	const head = attempt(() => player.headRotation);
@@ -129,7 +111,6 @@ function describe(player: SimulatedPlayer) {
 	};
 }
 
-/** What decides whether an attack lands on `target`, read before the attack. */
 function targetState(target: Entity) {
 	const health = attempt(() => target.getComponent(EntityComponentTypes.Health));
 	const hurt = lastHurt.get(target.id);
@@ -141,11 +122,6 @@ function targetState(target: Entity) {
 	};
 }
 
-/**
- * Drop `amount` items from the selected slot. dropSelectedItem drops the whole stack, so a
- * smaller amount is split off first: the slot holds just that part while it drops, then the
- * rest goes back.
- */
 function dropAmount(player: SimulatedPlayer, amount: number): boolean {
 	const container = player.getComponent(EntityComponentTypes.Inventory)?.container;
 	const slot = player.selectedSlotIndex;
@@ -163,7 +139,6 @@ function dropAmount(player: SimulatedPlayer, amount: number): boolean {
 	return dropped;
 }
 
-/** Every simulated player in the world: the ones this pack spawned and any a test spawned. */
 function simulatedPlayers(): SimulatedPlayer[] {
 	for (const [name, player] of spawned) {
 		if (!player.isValid) spawned.delete(name);
@@ -183,10 +158,6 @@ function simulatedPlayer(name: string): SimulatedPlayer {
 	return player;
 }
 
-/**
- * Run `work` outside restricted execution, on the next tick or on game tick `at` when that is
- * later; answer with its ticket. Work that returns a promise finishes when the promise settles.
- */
 function schedule(work: () => unknown, at?: number): CustomCommandResult {
 	const ticket = nextTicket++;
 	const settle = (outcome: Outcome) => {
@@ -212,7 +183,6 @@ function schedule(work: () => unknown, at?: number): CustomCommandResult {
 
 const BASE64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/** Decode unpadded base64url UTF-8 text. */
 function decodeBase64Url(text: string): string {
 	const bytes: number[] = [];
 	let buffer = 0;
@@ -238,10 +208,8 @@ function decodeBase64Url(text: string): string {
 	return decoded;
 }
 
-/** Reach counts to an entity's surface: half a typical body width off its centre line. */
 const BODY_RADIUS = 0.3;
 
-/** How far a player's eyes are from an entity's body: the line from its feet to its eyes. */
 function reachGap(player: SimulatedPlayer, target: Entity): number {
 	const eye = player.getHeadLocation();
 	const feet = target.location;
@@ -251,7 +219,6 @@ function reachGap(player: SimulatedPlayer, target: Entity): number {
 	return Math.max(gap, 0);
 }
 
-/** The reach `reach` ({survival, creative}) gives this player, or undefined without one. */
 function reachLimit(player: SimulatedPlayer, reach: unknown): number | undefined {
 	const { survival, creative } = (reach ?? {}) as { survival?: number; creative?: number };
 	if (typeof survival !== "number" || typeof creative !== "number") return undefined;
@@ -280,7 +247,6 @@ const GAME_MODES: Record<string, GameMode> = {
 	spectator: GameMode.Spectator,
 };
 
-/** An action as the bedrock-mcp server's `gametest::Action` serializes it. */
 type Action = Record<string, unknown> & { action: string };
 
 function lookup<T>(table: Record<string, T>, key: unknown, what: string): T | undefined {
@@ -304,7 +270,6 @@ function location(value: unknown): Vector3 {
 	return { x, y, z };
 }
 
-/** Call the SimulatedPlayer method `action` names; its return value, or null for void methods. */
 function perform(player: SimulatedPlayer, action: Action): unknown {
 	const speed = action.speed as number | undefined;
 	const face = () => lookup(FACES, action.face, "face");
@@ -396,7 +361,6 @@ function perform(player: SimulatedPlayer, action: Action): unknown {
 	return null;
 }
 
-/** Register `re_mcp:<name>`; the handler gets the command's origin. */
 function register(
 	event: StartupEvent,
 	name: string,
@@ -484,7 +448,6 @@ system.beforeEvents.startup.subscribe((event) => {
 		[name, { name: "action", type: CustomCommandParamType.String }],
 		[{ name: "at", type: CustomCommandParamType.Integer }],
 		(_origin, playerName: string, encoded: string, at?: number) => {
-			// Null fields are absent: the API's optional parameters take undefined.
 			const action = JSON.parse(
 				decodeBase64Url(encoded),
 				(_key, value) => value ?? undefined,

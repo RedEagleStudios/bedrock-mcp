@@ -1,9 +1,3 @@
-//! Bedrock MCP for Minecraft: a stdio MCP server for agentic AI add-on
-//! development and testing. It drives Minecraft Bedrock (the GDK build, natively on Windows or
-//! under Wine or Proton on Linux, started by any launcher) through an injected agent DLL for
-//! input and frame copies, Bedrock's WebSocket automation protocol for commands and events, the
-//! game's log files, and window captures.
-
 mod agent;
 mod analyze;
 mod bds;
@@ -48,9 +42,6 @@ mod ws;
 use std::{io, sync::Arc};
 
 fn main() {
-    // `bedrock-mcp docs` prints the tool reference (docs/tools.md) and exits; `--version` prints
-    // the version the installer compares against; `check <path>` runs pack_check for scripts
-    // and CI.
     match std::env::args().nth(1).as_deref() {
         Some("docs") => {
             print!("{}", tools::reference());

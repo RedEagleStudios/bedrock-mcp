@@ -1,5 +1,3 @@
-//! Unique scratch directories for tests, removed on drop.
-
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
@@ -31,8 +29,6 @@ impl Drop for TestDir {
     }
 }
 
-/// A roaming AppData folder in the installation at `prefix`, laid out as the platform's
-/// [`crate::platform::roaming_dirs`] finds it.
 pub fn roaming(prefix: &Path) -> PathBuf {
     if cfg!(windows) {
         prefix.to_path_buf()
