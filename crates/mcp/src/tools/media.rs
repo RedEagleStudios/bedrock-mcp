@@ -22,6 +22,46 @@ pub fn tools() -> Vec<Tool> {
     );
     vec![
         tool(
+            Hints::ACT,
+            "Frame a subject from several angles",
+            |s, a| s.camera_frame(arguments(a)?),
+            json!({
+              "name":"camera_frame",
+              "description":concat!(
+                "Use this to photograph a subject from several angles or follow it while recording.\n\n",
+                "Choose one subject. The camera fits its bounds to the window, saves one PNG per angle and clears the camera and FOV afterwards.\n\n",
+                "- Needs cheats and a command connection. No Bridge pack required.\n",
+                "- For stills the server repeatedly teleports an isolated idle mob in place, then restores its yaw and removes its temporary tag. It leaves fast movers, possible riders or combatants, and follow targets alone.\n",
+                "- Vanilla commands have no passenger or attack flag. A nearby actor within five blocks prevents posing. Disable holding for scripted combat.\n",
+                "- Named views use a held mob, the player or a directional block state. Other blocks face the player. Side means right.\n",
+                "- Unverified views use the camera bearing in degrees from +Z towards -X. front_symmetry is the overlap of the silhouette and its reflection, from 0 to 1. This can reject a turned body but cannot distinguish every front from a back.\n",
+                "- Custom mobs get a wide test shot. The server compares the centre with the background on each row, then adjusts once. Busy backgrounds can defeat the comparison.\n",
+                "- Tests air along the centre ray and retries nearby positions or wider lenses. Fails if all nine views are blocked.\n",
+                "- Projects bounds again after capture and corrects once. Fill estimates use commanded poses and bounds. Wings or held items may extend beyond them.\n",
+                "- First person shows the player's view with null measurements. Follow waits for the requested interval and returns the last still.\n\n",
+                "Returns {source, notes, shots: [{angle, facing, measurement?, front_symmetry?, path, fill, cut_off, blocked, position?, yaw?, pitch?, fov?, size?, notes}]} and images in order."
+              ),
+              "inputSchema":object(json!({
+                "entity":{"type":"string","description":"Nearest mob of this type, for example horse or sample:marker"},
+                "name":{"type":"string","description":"Match this entity name"},
+                "tag":{"type":"string","description":"Match entities with this tag"},
+                "ridden":{"type":"boolean","description":"Infer the mount from the unique matching entity under the player"},
+                "hold":{"type":"boolean","description":"Hold an isolated idle mob in place for stills, default true. Set false to leave it alone."},
+                "player":{"type":"boolean","description":"Set true for the local player"},
+                "block":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3,"description":"Block xyz or first inclusive corner"},
+                "to":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3,"description":"Opposite inclusive block corner"},
+                "center":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"World xyz of an effect with radius or size"},
+                "radius":{"type":"number","description":"Half the extent in every direction for particles, beams or explosions"},
+                "size":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Override width, height and depth in blocks"},
+                "yaw":{"type":"number","description":"Yaw to hold in degrees (default 0), or a manual bearing for blocks and effects"},
+                "angles":{"type":"array","items":{"enum":["front","back","left","right","side","three_quarter","top","low","first_person"]},"minItems":1,"maxItems":8,"description":"Ordered views, default front, three_quarter and side"},
+                "fill":{"type":"number","minimum":0.3,"maximum":0.85,"description":"Fraction of the tighter image dimension, default 0.6"},
+                "follow_seconds":{"type":"number","minimum":0,"maximum":30,"description":"Track one external angle for this many seconds during a recording"},
+                "inline":{"type":"boolean","description":"Include images in the reply, default true"}
+              }),&[])
+            }),
+        ),
+        tool(
             Hints::READ,
             "Capture a frame",
             |s, a| s.screenshot(arguments(a)?),
@@ -158,14 +198,32 @@ pub fn tools() -> Vec<Tool> {
                 "name": "camera_play",
                 "description": concat!(
                     "Use this for a scripted camera move in a cinematic or recording.\n\n",
-                    "Takes over the camera with /camera free and plays keyframes on wall-clock time, eased by the game.\n\n",
+                    "Play keyframes or track a moving entity while sending input and recording. Tracking prefers a native boom or stationary target lock and falls back to predictive free-camera moves.\n\n",
                     "- ease_in, ease_out and ease_in_out are the game's in_cubic, out_cubic and in_out_sine; step cuts at the keyframe.\n",
-                    "- A single keyframe holds a fixed camera; a new path replaces a running one.\n",
+                    "- A single keyframe holds a fixed camera. A new path replaces a running one.\n",
+                    "- Try track: {\"entity\":\"horse\",\"ridden\":true,\"mode\":\"chase\"}. Other modes are alongside (side), three_quarter, front and trackside.\n",
+                    "- Tracking targets 43% fill by default. Trackside stays put and pans. Distant subjects shrink at the narrowest field of view. Keep the camera in loaded chunks.\n",
+                    "- Use a unique tag or name near duplicates. Commands cannot confirm riders. The ridden option infers a mount below the player and resets steering to default on release.\n",
+                    "- Release after recording. Tracking also resets automatically on timeout or a failed visibility check.\n",
                     "- Needs a world with cheats.\n\n",
-                    "Returns {keyframes, duration_seconds, loop, loops_completed, elapsed_seconds, finished, error}, or {released: true}."
+                    "Returns {keyframes, duration_seconds, loop, loops_completed, elapsed_seconds, finished, error, tracking?} with tracking source and notes, or {released: true}."
                 ),
                 "inputSchema": object(json!({
-                    "keyframes": { "type": "array", "items": keyframe, "description": "At least one keyframe, played in order of t; the path starts at the first one. Needed unless release is true" },
+                    "track": {
+                        "type":"object","additionalProperties":false,"required":["entity","mode"],
+                        "description":"Follow until timeout or release, then reset camera, FOV, hidden HUD and any rider control override. Check game_status.camera for errors.",
+                        "properties":{
+                            "entity":{"type":"string","description":"Entity type, including namespace for custom types"},
+                            "name":{"type":"string","description":"Exact entity name"},
+                            "tag":{"type":"string","description":"Required entity tag"},
+                            "ridden":{"type":"boolean","description":"Infer one mount below the player and lock player-relative steering. Use a tag for nearby duplicates."},
+                            "mode":{"enum":["chase","alongside","side","three_quarter","front","trackside"],"description":"Behind and above, side, diagonal, ahead, or a stationary camera panning as the subject passes"},
+                            "size":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Combined width, height and depth including any rider in blocks"},
+                            "fill":{"type":"number","minimum":0.3,"maximum":0.85,"description":"Target fraction of the tighter frame dimension (default 0.43)"},
+                            "seconds":{"type":"number","minimum":0.5,"maximum":300,"description":"Tracking timeout in seconds (default 30)"}
+                        }
+                    },
+                    "keyframes": { "type": "array", "items": keyframe, "description": "At least one keyframe, played in order of t; the path starts at the first one. Omit for track or release" },
                     "easing": { "enum": ["linear", "ease_in", "ease_out", "ease_in_out", "step"], "description": "Easing for keyframes that set none (default ease_in_out)" },
                     "loop": { "type": "boolean", "description": "Start the path over each time it ends, until release (default false)" },
                     "hide_hand": { "type": "boolean", "description": "Hide the HUD with /hud while scripted (default true; restored on release)" },

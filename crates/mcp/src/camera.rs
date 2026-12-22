@@ -108,6 +108,7 @@ struct Progress {
 }
 
 pub struct CameraPath {
+    tracking: Option<Arc<Mutex<Value>>>,
     stop: mpsc::Sender<()>,
     thread: Option<thread::JoinHandle<()>>,
     progress: Arc<Mutex<Progress>>,
@@ -145,6 +146,7 @@ impl CameraPath {
                 progress.error = outcome.err().map(|error| error.to_string());
             })?;
         Ok(Self {
+            tracking: None,
             stop,
             thread: Some(thread),
             progress,
@@ -153,6 +155,36 @@ impl CameraPath {
             looping,
             hide_hud,
             uses_fov: keyframes.iter().any(|frame| frame.fov.is_some()),
+            started: Instant::now(),
+        })
+    }
+
+    pub fn track(
+        seconds: f64,
+        info: Arc<Mutex<Value>>,
+        run: impl FnOnce(mpsc::Receiver<()>) -> Result<()> + Send + 'static,
+    ) -> Result<Self> {
+        let (stop, stopped) = mpsc::channel();
+        let progress = Arc::new(Mutex::new(Progress::default()));
+        let state = Arc::clone(&progress);
+        let thread = thread::Builder::new()
+            .name("camera-track".into())
+            .spawn(move || {
+                let outcome = run(stopped);
+                let mut progress = state.lock().unwrap_or_else(|poison| poison.into_inner());
+                progress.finished = true;
+                progress.error = outcome.err().map(|e| e.to_string());
+            })?;
+        Ok(Self {
+            tracking: Some(info),
+            stop,
+            thread: Some(thread),
+            progress,
+            keyframes: 0,
+            duration: seconds,
+            looping: false,
+            hide_hud: false,
+            uses_fov: false,
             started: Instant::now(),
         })
     }
@@ -170,7 +202,7 @@ impl CameraPath {
             .lock()
             .map(|progress| progress.clone())
             .unwrap_or_default();
-        json!({
+        let mut status = json!({
             "keyframes": self.keyframes,
             "duration_seconds": self.duration,
             "loop": self.looping,
@@ -178,13 +210,23 @@ impl CameraPath {
             "elapsed_seconds": (self.started.elapsed().as_secs_f64() * 100.0).round() / 100.0,
             "finished": progress.finished,
             "error": progress.error,
-        })
+        });
+        if let Some(info) = &self.tracking {
+            status["tracking"] = info.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        }
+        status
     }
 
     pub fn release(mut self, world: &World) -> Result<()> {
         let _ = self.stop.send(());
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+        if self.tracking.is_some() {
+            if let Some(error) = self.status()["error"].as_str() {
+                bail!("Tracking failed: {error}")
+            }
+            return Ok(());
         }
         let mut commands = vec!["camera @s clear"];
         if self.uses_fov {

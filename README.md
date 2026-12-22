@@ -131,7 +131,7 @@ tool definitions, and a test fails when it is out of date.
 | `actions` | `input_send`, `ui_click`, `ui_tree`, `item_use`, `item_use_on`, `attack`, `fight`, `entity_interact`, `block_break`, `block_place`, `item_drop`, `movement_set`, `entity_spawn`, `action_sequence`, `sequence_status`, `sequence_stop` |
 | `gametest` | `gametest_spawn`, `gametest_list`, `gametest_remove`, `gametest_run`, `gametest_server` |
 | `automation` | `automation_connect`, `automation_status`, `command_execute`, `chat_send`, `events_list`, `event_subscribe`, `event_unsubscribe`, `events_read`, `wait_until`, `scene_save`, `scene_reset` |
-| `media` | `frame_capture`, `video_start`, `video_stop`, `video_analyze`, `timeline_read`, `camera_play`, `camera_get`, `camera_set` |
+| `media` | `camera_frame`, `frame_capture`, `video_start`, `video_stop`, `video_analyze`, `timeline_read`, `camera_play`, `camera_get`, `camera_set` |
 | `dev` | `content_log_read`, `log_levels_set`, `log_levels_get`, `packs_install`, `packs_global`, `worlds_list`, `world_packs_set`, `skin_install`, `unstable_status`, `player_render_get`, `perf_get`, `game_reload`, `bds_check` |
 | `docs` | `pack_validate`, `pack_info`, `pack_fix_versions`, `pack_check`, `schema_list`, `schema_get`, `script_api`, `component_docs`, `command_docs`, `molang_docs`, `molang_eval` |
 

@@ -1,0 +1,20 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "sample:cart",
+      "materials": {
+        "default": "entity_alphatest"
+      },
+      "textures": {
+        "default": "textures/entity/cart"
+      },
+      "geometry": {
+        "default": "geometry.sample.cart"
+      },
+      "render_controllers": [
+        "controller.render.default"
+      ]
+    }
+  }
+}

@@ -63,7 +63,8 @@ Every tool the server offers, grouped by toolset. `BEDROCK_MCP_TOOLSETS` (comma-
 |  | [`wait_until`](#wait_until) | Wait for a condition |
 |  | [`scene_save`](#scene_save) | Save a test spot |
 |  | [`scene_reset`](#scene_reset) | Reset a test scene |
-| [media](#media-toolset) | [`frame_capture`](#frame_capture) | Capture a frame |
+| [media](#media-toolset) | [`camera_frame`](#camera_frame) | Frame a subject from several angles |
+|  | [`frame_capture`](#frame_capture) | Capture a frame |
 |  | [`video_start`](#video_start) | Start recording |
 |  | [`video_stop`](#video_stop) | Stop recording |
 |  | [`timeline_read`](#timeline_read) | Read the session timeline |
@@ -1377,6 +1378,45 @@ Returns {ok, spot_problems, player, warm_up: {done, detail}, notes}. player is p
 
 Screenshots, recordings and scripted cameras.
 
+### camera_frame
+
+**Frame a subject from several angles** · acts (repeating it acts again)
+
+Use this to photograph a subject from several angles or follow it while recording.
+
+Choose one subject. The camera fits its bounds to the window, saves one PNG per angle and clears the camera and FOV afterwards.
+
+- Needs cheats and a command connection. No Bridge pack required.
+- For stills the server repeatedly teleports an isolated idle mob in place, then restores its yaw and removes its temporary tag. It leaves fast movers, possible riders or combatants, and follow targets alone.
+- Vanilla commands have no passenger or attack flag. A nearby actor within five blocks prevents posing. Disable holding for scripted combat.
+- Named views use a held mob, the player or a directional block state. Other blocks face the player. Side means right.
+- Unverified views use the camera bearing in degrees from +Z towards -X. front_symmetry is the overlap of the silhouette and its reflection, from 0 to 1. This can reject a turned body but cannot distinguish every front from a back.
+- Custom mobs get a wide test shot. The server compares the centre with the background on each row, then adjusts once. Busy backgrounds can defeat the comparison.
+- Tests air along the centre ray and retries nearby positions or wider lenses. Fails if all nine views are blocked.
+- Projects bounds again after capture and corrects once. Fill estimates use commanded poses and bounds. Wings or held items may extend beyond them.
+- First person shows the player's view with null measurements. Follow waits for the requested interval and returns the last still.
+
+Returns {source, notes, shots: [{angle, facing, measurement?, front_symmetry?, path, fill, cut_off, blocked, position?, yaw?, pitch?, fov?, size?, notes}]} and images in order.
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `angles` | array of `"front"` \\| `"back"` \\| `"left"` \\| `"right"` \\| `"side"` \\| `"three_quarter"` \\| `"top"` \\| `"low"` \\| `"first_person"` | Ordered views, default front, three_quarter and side |
+| `block` | array of integer | Block xyz or first inclusive corner |
+| `center` | array of number | World xyz of an effect with radius or size |
+| `entity` | string | Nearest mob of this type, for example horse or sample:marker |
+| `fill` | number, 0.3 to 0.85 | Fraction of the tighter image dimension, default 0.6 |
+| `follow_seconds` | number, 0 to 30 | Track one external angle for this many seconds during a recording |
+| `hold` | boolean | Hold an isolated idle mob in place for stills, default true. Set false to leave it alone. |
+| `inline` | boolean | Include images in the reply, default true |
+| `name` | string | Match this entity name |
+| `player` | boolean | Set true for the local player |
+| `radius` | number | Half the extent in every direction for particles, beams or explosions |
+| `ridden` | boolean | Infer the mount from the unique matching entity under the player |
+| `size` | array of number | Override width, height and depth in blocks |
+| `tag` | string | Match entities with this tag |
+| `to` | array of integer | Opposite inclusive block corner |
+| `yaw` | number | Yaw to hold in degrees (default 0), or a manual bearing for blocks and effects |
+
 ### frame_capture
 
 **Capture a frame** · reads only
@@ -1489,21 +1529,26 @@ Returns {video, frames, fps, region, threshold, median_change, event_count, even
 
 Use this for a scripted camera move in a cinematic or recording.
 
-Takes over the camera with /camera free and plays keyframes on wall-clock time, eased by the game.
+Play keyframes or track a moving entity while sending input and recording. Tracking prefers a native boom or stationary target lock and falls back to predictive free-camera moves.
 
 - ease_in, ease_out and ease_in_out are the game's in_cubic, out_cubic and in_out_sine; step cuts at the keyframe.
-- A single keyframe holds a fixed camera; a new path replaces a running one.
+- A single keyframe holds a fixed camera. A new path replaces a running one.
+- Try track: {"entity":"horse","ridden":true,"mode":"chase"}. Other modes are alongside (side), three_quarter, front and trackside.
+- Tracking targets 43% fill by default. Trackside stays put and pans. Distant subjects shrink at the narrowest field of view. Keep the camera in loaded chunks.
+- Use a unique tag or name near duplicates. Commands cannot confirm riders. The ridden option infers a mount below the player and resets steering to default on release.
+- Release after recording. Tracking also resets automatically on timeout or a failed visibility check.
 - Needs a world with cheats.
 
-Returns {keyframes, duration_seconds, loop, loops_completed, elapsed_seconds, finished, error}, or {released: true}.
+Returns {keyframes, duration_seconds, loop, loops_completed, elapsed_seconds, finished, error, tracking?} with tracking source and notes, or {released: true}.
 
 | Argument | Type | Description |
 | --- | --- | --- |
 | `easing` | `"linear"` \\| `"ease_in"` \\| `"ease_out"` \\| `"ease_in_out"` \\| `"step"` | Easing for keyframes that set none (default ease_in_out) |
 | `hide_hand` | boolean | Hide the HUD with /hud while scripted (default true; restored on release) |
-| `keyframes` | array of object {easing, fov, pitch, position, t, yaw} | At least one keyframe, played in order of t; the path starts at the first one. Needed unless release is true |
+| `keyframes` | array of object {easing, fov, pitch, position, t, yaw} | At least one keyframe, played in order of t; the path starts at the first one. Omit for track or release |
 | `loop` | boolean | Start the path over each time it ends, until release (default false) |
 | `release` | boolean | Stop the path and give the camera back to the player; other arguments are ignored (default false) |
+| `track` | object {entity, fill, mode, name, ridden, seconds, size, tag} | Follow until timeout or release, then reset camera, FOV, hidden HUD and any rider control override. Check game_status.camera for errors. |
 
 ### camera_get
 

@@ -22,6 +22,23 @@ const action = z
   })
   .loose();
 export const schemas = {
+  camera_frame: z.object({
+    source: z.string(),
+    notes: z.array(z.string()),
+    shots: z.array(
+      z.object({
+        angle: z.string(),
+        facing: z.enum(["held", "block_state", "player", "unverified"]),
+        measurement: z.enum(["pixels", "projection"]).optional(),
+        front_symmetry: z.number().nullish(),
+        path: z.string(),
+        fill: z.number().nullable(),
+        cut_off: z.boolean().nullable(),
+        blocked: z.boolean().nullable(),
+        notes: z.array(z.string()),
+      }).loose(),
+    ),
+  }),
   player_get: z
     .object({
       location: point,

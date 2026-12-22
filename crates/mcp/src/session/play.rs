@@ -22,6 +22,7 @@ pub struct ChatArgs {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CameraArgs {
+    track: Option<super::framing::TrackArgs>,
     keyframes: Option<Vec<Keyframe>>,
     easing: Option<Easing>,
     #[serde(default, rename = "loop")]
@@ -101,6 +102,12 @@ impl Session {
                 }
             }
             return Ok(json!({ "released": true }));
+        }
+        if let Some(track) = args.track {
+            if args.keyframes.is_some() || args.looping || args.easing.is_some() {
+                bail!("Use track or a keyframe path, not both.")
+            }
+            return self.track_camera(track, args.hide_hand.unwrap_or(true));
         }
         let Some(keyframes) = args.keyframes else {
             bail!("camera_play needs keyframes, or release: true.");
