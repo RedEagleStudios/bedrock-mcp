@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import nbt from "prismarine-nbt";
 
 export type Profile = {
@@ -66,7 +67,11 @@ export function prepareWorld({ shared, template, bridge, base }: Profile) {
     resource: [],
   };
   const seen = new Set<string>();
-  const copies = [bridge, ...base].map((pack, i) => {
+  const copies = [
+    bridge,
+    fileURLToPath(new URL("../checkpoint", import.meta.url)),
+    ...base,
+  ].map((pack, i) => {
     const { header, modules } = JSON.parse(
       readFileSync(join(pack, "manifest.json"), "utf8").replace(/^\uFEFF/, ""),
     );
@@ -83,9 +88,9 @@ export function prepareWorld({ shared, template, bridge, base }: Profile) {
       throw Error("Use empty development pack directories");
     // The Bridge is embedded only in the disposable world.
     const target =
-      i === 0
-        ? join(world, "behavior_packs", "bridge")
-        : join(parent, `test-${i}`);
+      i < 2
+        ? join(world, "behavior_packs", i === 0 ? "bridge" : "checkpoint")
+        : join(parent, `test-${i - 1}`);
     refs[kind].push({ pack_id: header.uuid, version: header.version });
     return { pack, target };
   });

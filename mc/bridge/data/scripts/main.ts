@@ -361,36 +361,6 @@ function setPlayer(target: Player, parsed: Map<string, string>) {
 }
 
 system.beforeEvents.startup.subscribe((event) => {
-	// Sample moving actors together. Separate WebSocket reads can span several ticks.
-	event.customCommandRegistry.registerCommand({
-		name: "scenario:checkpoint",
-		description: "Read scenario state within 32 blocks",
-		permissionLevel: CommandPermissionLevel.GameDirectors,
-	}, ({ sourceEntity: player }) => {
-		if (!(player instanceof Player)) return fail("Run as a player");
-		const entities = player.dimension.getEntities({
-			location: player.location,
-			maxDistance: DEFAULT_RADIUS,
-			excludeTypes: ["minecraft:player"],
-			closest: 257,
-		});
-		if (entities.length > 256) return fail("Too many entities for a checkpoint");
-		const rotation = player.getRotation();
-		return ok({
-			player: {
-				location: describe.vector(player.location),
-				dimension: player.dimension.id,
-				yaw: rotation.y,
-				pitch: rotation.x,
-				riding: player.getComponent(EntityComponentTypes.Riding)?.entityRidingOn.typeId ?? null,
-			},
-			inventory: describe.inventory(player),
-			entities: entities.map((entity) => ({
-				type: entity.typeId,
-				location: describe.vector(entity.location),
-			})),
-		});
-	});
 	register(
 		event,
 		"ping",

@@ -80,8 +80,13 @@ async function replay(
       try {
         await scenario.body({ game });
         remote = await game.finish();
-      } finally {
-        await game.abort();
+      } catch (error) {
+        try {
+          await game.abort();
+        } catch (cleanup) {
+          throw Error(`${error}. Recording cleanup also failed. ${cleanup}`);
+        }
+        throw error;
       }
       const path = join(directory, label + ".mp4");
       if (host.pull) await host.pull(remote, path);

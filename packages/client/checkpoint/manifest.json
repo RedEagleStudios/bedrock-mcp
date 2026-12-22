@@ -1,0 +1,49 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Scenario checkpoints",
+    "description": "Read actors in a disposable scenario world",
+    "uuid": "4ba0b8fe-7af2-4815-895e-c49d9c28d42e",
+    "version": [
+      0,
+      1,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      90
+    ]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "65d8ed87-43f5-4033-a2ae-6f48381bd45b",
+      "version": [
+        0,
+        1,
+        0
+      ]
+    },
+    {
+      "language": "javascript",
+      "type": "script",
+      "uuid": "6b1b0d91-15ec-421b-9998-b0b9b031e56f",
+      "version": [
+        0,
+        1,
+        0
+      ],
+      "entry": "scripts/main.js"
+    }
+  ],
+  "dependencies": [
+    {
+      "module_name": "@minecraft/server",
+      "version": "2.11.0"
+    }
+  ],
+  "metadata": {
+    "product_type": "addon"
+  }
+}

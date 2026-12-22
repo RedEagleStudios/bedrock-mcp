@@ -186,6 +186,7 @@ test("runs a pair and a noise control through the SDK, renders a marked clip wit
     frame_capture: {},
     block_inspect: {},
     command_execute: {},
+    inventory_get: {},
   };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: Object.keys(replies).map((name) => ({
@@ -324,7 +325,10 @@ test("embeds the Bridge only in the new world and refuses to overwrite it", (t) 
   const fixture = { shared, template, bridge, base: ["examples/base"] };
   prepareWorld(fixture);
   const world = join(shared, "minecraftWorlds", "Scenario");
-  assert.deepEqual(readdirSync(join(world, "behavior_packs")), ["bridge"]);
+  assert.deepEqual(readdirSync(join(world, "behavior_packs")), [
+    "bridge",
+    "checkpoint",
+  ]);
   assert.deepEqual(readdirSync(join(shared, "development_behavior_packs")), [
     "test-1",
   ]);

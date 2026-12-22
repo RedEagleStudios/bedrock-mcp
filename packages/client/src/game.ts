@@ -100,6 +100,7 @@ export class Game {
     const frame = await this.tools.frame_capture({ max_width: 1280 });
     const image = join(this.directory, `${this.label}-${name}.png`);
     writeFileSync(image, frame.images[0]);
+    state.inventory = (await this.tools.inventory_get()).data;
     const observed = [];
     for (const location of blocks) {
       const { data } = await this.tools.block_inspect({ location });

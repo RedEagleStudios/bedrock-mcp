@@ -68,7 +68,7 @@ The optional second argument accepts the following fields.
 | `positionTolerance` | Maximum Euclidean distance in blocks for player and entity positions. Defaults to zero. |
 | `imageThreshold` | Maximum image difference from 0 to 1. Defaults to zero. |
 
-The Bridge reads the player, riding type, inventory and nearby entities together. It counts
+The checkpoint pack reads the player, riding type and nearby entities together. The Bridge reads inventory separately. The checkpoint pack counts
 non-player entities within 32 blocks and rejects more than 256. Matching uses type and position
 with a one-to-one assignment. Rotation, dimension, riding type, inventory and content errors
 compare exactly. The visual score averages absolute channel changes across 8×8 pixel cells,
@@ -88,7 +88,7 @@ time. Each profile root contains two files.
 
 Use unused profiles only. The runner writes options, pack copies and a throwaway world named
 `Scenario`. It refuses linked or populated world and development pack directories. It copies
-the Bridge into the test world only. The settings disable clouds, learning prompts and tips,
+the Bridge and bundled checkpoint pack into the test world only. The settings disable clouds, learning prompts and tips,
 set FOV to 60 and render distance to 96 blocks. Frames and clips must be 1280×720.
 
 From this directory, pass a new output directory, template, exported Bridge folder and both

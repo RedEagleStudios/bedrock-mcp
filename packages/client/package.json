@@ -10,6 +10,7 @@
   },
   "files": [
     "dist",
+    "checkpoint",
     "README.md"
   ],
   "scripts": {
