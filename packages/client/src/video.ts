@@ -34,11 +34,11 @@ export function render(
   head: Samples,
 ) {
   const filters = [base, head].map((samples, i) => {
-    let chain = `[${i}:v]setpts=PTS-STARTPTS,drawtext=text=${i ? "head" : "base"}:x=20:y=16:fontsize=32:fontcolor=white:box=1`;
+    let chain = `[${i}:v]setpts=PTS-STARTPTS,drawtext=text=${i ? "head" : "base"}:x=20:y=16:fontsize=32:fontcolor=white:box=1:boxcolor=black@0.8:boxborderw=6`;
     for (const { name, result } of rows) {
       if (result === "pass") continue;
       const start = samples[name].seconds;
-      chain += `,drawtext=text='${result} ${name}':x=20:y=62:fontsize=26:box=1:fontcolor=${result === "changed" ? "red" : "orange"}:enable='between(t,${start},${start + 0.6})'`;
+      chain += `,drawtext=text='${result} ${name}':x=20:y=62:fontsize=26:box=1:boxcolor=black@0.8:boxborderw=5:fontcolor=${result === "changed" ? "red" : "orange"}:enable='between(t,${start},${start + 0.6})'`;
     }
     return chain + `[v${i}]`;
   });
