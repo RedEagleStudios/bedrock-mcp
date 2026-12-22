@@ -18,6 +18,7 @@ const nodes = z.array(
       .array(
         z.object({
           name: z.string(),
+          kind: z.string().optional(),
           text: z.string().nullable().optional(),
           shown: z.boolean().optional(),
           rect: z.tuple([z.number(), z.number(), z.number(), z.number()]),
@@ -173,7 +174,22 @@ export class Screen extends Region {
     });
   }
   async names() {
-    const names = (await this.tree()).map((s) => s.screen);
+    const tree = await this.tree();
+    const names = tree.map((s) => s.screen);
+    // The settings page can share its URL with other menus. Read its
+    // heading without treating the Settings button on Pause as a title.
+    if (
+      tree.some((s) =>
+        s.controls?.some(
+          (c) =>
+            c.shown !== false &&
+            c.kind === "text" &&
+            c.rect[1] < 70 &&
+            c.text?.trim().toLowerCase() === "settings",
+        ),
+      )
+    )
+      names.push("settings");
     // HUD key hints can include the name of an unopened screen.
     if (names.length && !names.some((n) => n.includes("hbui/"))) return names;
     return [...names, ...(await this.text()).map((l) => l.text)];
