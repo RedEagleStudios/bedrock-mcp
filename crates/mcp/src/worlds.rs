@@ -68,6 +68,9 @@ fn world_dirs(shared: &Path) -> Vec<PathBuf> {
         .collect();
     others.sort();
     dirs.extend(others);
+    // A launcher can link an account's world folder to Shared.
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|dir| seen.insert(fs::canonicalize(dir).unwrap_or_else(|_| dir.clone())));
     dirs
 }
 
@@ -338,6 +341,19 @@ mod tests {
         assert_eq!(order, ["def=", "ghi="], "most recently played first");
         let missing = find(dir.path(), "Nope").unwrap_err().to_string();
         assert!(missing.contains("\"My World\" (abc=)"), "{missing}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_worlds_linked_from_an_account_appear_once() {
+        let dir = TestDir::new("worlds-linked");
+        let shared = dir.path().join("Shared/games/com.mojang");
+        world(&shared, "abc=", "Demo");
+        let account = dir.path().join("123/games/com.mojang");
+        fs::create_dir_all(&account).unwrap();
+        std::os::unix::fs::symlink(shared.join(WORLDS), account.join(WORLDS)).unwrap();
+        assert_eq!(find(&shared, "abc=").unwrap().name, "Demo");
+        assert_eq!(list(&shared).len(), 1);
     }
 
     #[test]
