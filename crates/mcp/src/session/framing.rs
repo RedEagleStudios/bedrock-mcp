@@ -535,8 +535,21 @@ impl Session {
             bail!("Release camera_play before framing.")
         }
         let w = self.ensure_world()?;
-        let mut s = args.subject(&w)?;
-        self.wait_for_chat();
+        let s = args.subject(&w)?;
+        self.with_clean_capture(|session| {
+            session.capture_angles(&args, angles, fill, follow, &w, s)
+        })
+    }
+
+    fn capture_angles(
+        &mut self,
+        args: &FrameArgs,
+        angles: &[Angle],
+        fill: f64,
+        follow: f64,
+        w: &World,
+        mut s: Subject,
+    ) -> Result<Vec<Content>> {
         let pid = self.running_pid()?;
         let window = self.game_window(pid)?;
         let [width, height] = window.physical();
@@ -549,7 +562,7 @@ impl Session {
         if args.ridden.unwrap_or(false) {
             report.push("Mount inferred from the single matching entity below the player.".into());
         }
-        let hold = facing::Hold::start(&w, &mut s, &args, &mut report)?;
+        let hold = facing::Hold::start(w, &mut s, args, &mut report)?;
         let flying = args
             .entity
             .as_deref()
@@ -558,7 +571,7 @@ impl Session {
             s.fixed_yaw = Some(args.yaw.unwrap_or(0.));
         }
         let setup = Setup {
-            world: &w,
+            world: w,
             subject: &s,
             window: &window,
             hold: hold.as_ref(),
@@ -592,7 +605,7 @@ impl Session {
             }
             Ok(())
         })();
-        let released = hold.map(|pose| pose.release(&w)).transpose();
+        let released = hold.map(|pose| pose.release(w)).transpose();
         let clear = w.command("camera @s clear");
         let reset = w.command("camera @s fov_clear");
         if hidden {

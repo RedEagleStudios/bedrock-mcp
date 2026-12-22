@@ -199,9 +199,25 @@ fn command(world: &World, command: &str) -> Result<()> {
 }
 
 impl Session {
+    // Only the outermost capture owns the banner. A recording may already
+    // be suppressing it when a picture or a set of angles is requested.
+    pub(super) fn with_clean_capture<T>(
+        &mut self,
+        capture: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if self.lock.quiet {
+            return capture(self);
+        }
+        self.quiet_capture();
+        let result = capture(self);
+        self.resume_banner();
+        result
+    }
+
     // Bedrock ignores /title clear for action bars. A blank replacement
     // leaves a black rectangle. Stop refreshing and let our last notice fade.
     pub(super) fn quiet_capture(&mut self) {
+        self.wait_for_chat();
         self.lock.quiet = true;
         if let Some(shown) = self.lock.banner_shown.take() {
             let remaining =
@@ -212,10 +228,11 @@ impl Session {
 
     pub(super) fn resume_banner(&mut self) {
         self.lock.quiet = false;
+        self.lock.polled = None;
         self.check_lock();
     }
 
-    pub(super) fn wait_for_chat(&mut self) {
+    fn wait_for_chat(&mut self) {
         // /hud does not control the connection notice. Let it expire without
         // clearing player messages or changing the user's chat settings.
         if let Some(until) = self.lock.chat_until.take() {
@@ -379,6 +396,51 @@ mod tests {
             .filter(|command| command.starts_with("titleraw"))
             .cloned()
             .collect()
+    }
+
+    #[test]
+    fn text_polls_and_clicks_do_not_wait_for_the_banner() {
+        use crate::clock::{Clock, fake::FakeClock};
+        let mut f = fixture();
+        let clock = Arc::new(FakeClock::new());
+        let session = &mut f.session;
+        session.clock = clock.clone();
+        session.lock_input();
+        session.lock.banner_due = Some(clock.now());
+        session.lock.polled = None;
+        session.check_lock();
+        assert_eq!(banners(&f.game).len(), 1);
+
+        // Exercise the capture paths up to the missing game frame.
+        let status = session.agent.as_mut().unwrap().status().unwrap();
+        let window = crate::platform::Window::from_agent(&status, "fake");
+        // A file as the parent also stops desktop backends before capture.
+        let file = f._dir.path().join("file");
+        std::fs::write(&file, []).unwrap();
+        let path = file.join("read.png");
+        let deadline = clock.now() + Duration::from_millis(100);
+        let _ = session.capture_within(&window, &path, None, Some(deadline));
+        assert_eq!(clock.elapsed(), Duration::ZERO);
+        let _ = session.capture(&window, &path, None);
+        assert_eq!(clock.elapsed(), Duration::ZERO);
+        let _ = session.capture_screenshot(&window, &path, None, true);
+        assert_eq!(clock.elapsed(), Duration::ZERO);
+
+        let _ = session.capture_screenshot(&window, &path, None, false);
+        assert_eq!(clock.elapsed(), Duration::from_millis(3500));
+        assert_eq!(banners(&f.game).len(), 2);
+
+        let result: Result<()> = session.with_clean_capture(|session| {
+            for _ in 0..3 {
+                let _ = session.capture(&window, &path, None);
+                session.check_lock();
+                assert_eq!(banners(&f.game).len(), 2);
+            }
+            Err(Error::msg("shot failed"))
+        });
+        assert!(result.is_err());
+        assert_eq!(clock.elapsed(), Duration::from_secs(7));
+        assert_eq!(banners(&f.game).len(), 3);
     }
 
     #[test]
