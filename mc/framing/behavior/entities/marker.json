@@ -1,0 +1,21 @@
+{
+  "format_version": "1.21.0",
+  "minecraft:entity": {
+    "description": {
+      "identifier": "sample:marker",
+      "is_summonable": true,
+      "is_spawnable": true
+    },
+    "components": {
+      "minecraft:collision_box": {
+        "width": 0.5,
+        "height": 0.75
+      },
+      "minecraft:physics": {},
+      "minecraft:health": {
+        "value": 10,
+        "max": 10
+      }
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Framing sample behavior",
+    "description": "An asymmetric subject with a small collision box",
+    "uuid": "8619bb4f-ea42-4e4c-9e8b-b9d60ca96485",
+    "version": [
+      1,
+      0,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      0
+    ]
+  },
+  "modules": [
+    {
+      "type": "data",
+      "uuid": "292a922b-f555-43c7-87d7-22c2db10212a",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ]
+}

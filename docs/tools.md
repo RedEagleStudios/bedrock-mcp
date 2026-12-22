@@ -1387,27 +1387,32 @@ Use this to photograph a subject from several angles or follow it while recordin
 Choose one subject. The camera fits its bounds to the window, saves one PNG per angle and clears the camera and FOV afterwards.
 
 - Needs cheats and a command connection. No Bridge pack required.
-- Front follows querytarget yaw, which can differ from a stationary mob’s visible pose. Side means right. Block boxes face +Z by default.
+- For stills the server repeatedly teleports an isolated idle mob in place, then restores its yaw and removes its temporary tag. It leaves fast movers, possible riders or combatants, and follow targets alone.
+- Vanilla commands have no passenger or attack flag. A nearby actor within five blocks prevents posing. Disable holding for scripted combat.
+- Named views use a held mob, the player or a directional block state. Other blocks face the player. Side means right.
+- Unverified views use the camera bearing in degrees from +Z towards -X. front_symmetry is the overlap of the silhouette and its reflection, from 0 to 1. This can reject a turned body but cannot distinguish every front from a back.
+- Custom mobs get a wide test shot. The server compares the centre with the background on each row, then adjusts once. Busy backgrounds can defeat the comparison.
 - Tests air along the centre ray and retries nearby positions or wider lenses. Fails if all nine views are blocked.
 - Projects bounds again after capture and corrects once. Fill estimates use commanded poses and bounds. Wings or held items may extend beyond them.
 - First person shows the player's view with null measurements. Follow waits for the requested interval and returns the last still.
 
-Returns {source, notes, shots: [{angle, path, fill, cut_off, blocked, position?, yaw?, pitch?, fov?, size?, notes}]} and images in order.
+Returns {source, notes, shots: [{angle, facing, measurement?, front_symmetry?, path, fill, cut_off, blocked, position?, yaw?, pitch?, fov?, size?, notes}]} and images in order.
 
 | Argument | Type | Description |
 | --- | --- | --- |
 | `angles` | array of `"front"` \\| `"back"` \\| `"left"` \\| `"right"` \\| `"side"` \\| `"three_quarter"` \\| `"top"` \\| `"low"` \\| `"first_person"` | Ordered views, default front, three_quarter and side |
 | `block` | array of integer | Block xyz or first inclusive corner |
 | `center` | array of number | World xyz of an effect with radius or size |
-| `entity` | string | Nearest vanilla mob of this type, for example horse |
+| `entity` | string | Nearest mob of this type, for example horse or sample:marker |
 | `fill` | number, 0.3 to 0.85 | Fraction of the tighter image dimension, default 0.6 |
 | `follow_seconds` | number, 0 to 30 | Track one external angle for this many seconds during a recording |
+| `hold` | boolean | Hold an isolated idle mob in place for stills, default true. Set false to leave it alone. |
 | `inline` | boolean | Include images in the reply, default true |
 | `player` | boolean | Set true for the local player |
 | `radius` | number | Half the extent in every direction for particles, beams or explosions |
 | `size` | array of number | Override width, height and depth in blocks |
 | `to` | array of integer | Opposite inclusive block corner |
-| `yaw` | number | Fixed subject facing in degrees, overriding live yaw for a posed mob |
+| `yaw` | number | Yaw to hold in degrees (default 0), or a manual bearing for blocks and effects |
 
 ### frame_capture
 

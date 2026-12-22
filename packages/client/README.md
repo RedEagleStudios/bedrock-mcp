@@ -218,3 +218,8 @@ Use `const { data, images } = await game.frame({ entity: "horse" })` in a
 cheats world. Each `data.shots[i]` labels `images[i]` with the angle, projected
 fill and obstruction check. The default set covers front, three-quarter and
 side views. For a single view pass `angles: ["top"]`. No Bridge pack is needed.
+
+Use the returned `angle` and `facing` on each shot. An unverified view has
+a degree label. Pass `hold: false` for combat, mounted mobs and other scenes
+where posing would interfere. For a custom mob, check `measurement` to see
+whether the server measured visible pixels or projected bounds.

@@ -1,6 +1,9 @@
+mod facing;
+mod silhouette;
 use super::{Session, observe::unix_millis};
 use crate::{
     error::{Error, Result, bail},
+    platform::Window,
     rpc::Content,
     world::{World, number},
 };
@@ -8,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     array::from_fn,
+    path::Path,
     thread,
     time::{Duration, Instant},
 };
@@ -16,6 +20,10 @@ type Point = [f64; 3];
 fn offset(a: Point, b: Point, t: f64) -> Point {
     from_fn(|i| a[i] + t * b[i])
 }
+fn yaw_delta(actual: f64, expected: f64) -> f64 {
+    (actual - expected + 180.).rem_euclid(360.) - 180.
+}
+
 fn dot(a: Point, b: Point) -> f64 {
     (0..3).map(|i| a[i] * b[i]).sum()
 }
@@ -50,6 +58,7 @@ impl Angle {
 #[serde(deny_unknown_fields)]
 pub struct FrameArgs {
     entity: Option<String>,
+    hold: Option<bool>,
     player: Option<bool>,
     block: Option<[i32; 3]>,
     to: Option<[i32; 3]>,
@@ -141,6 +150,8 @@ impl View {
 
 struct Subject {
     selector: Option<String>,
+    facing: &'static str,
+    visual: bool,
     fixed_yaw: Option<f64>,
     id: String,
     bounds: Bounds,
@@ -167,7 +178,7 @@ impl Subject {
 }
 
 // Test the positive faces of the live collision box in entity-relative coordinates.
-fn extent(w: &World, sel: &str, vertical: bool) -> Result<f64> {
+fn extent(w: &World, sel: &str, vertical: bool) -> Result<Option<f64>> {
     let (mut lo, mut hi) = (0., 8.);
     for _ in 0..9 {
         let mid = (lo + hi) / 2.;
@@ -185,9 +196,9 @@ fn extent(w: &World, sel: &str, vertical: bool) -> Result<f64> {
         }
     }
     if lo == 0. || hi == 8. {
-        bail!("Could not measure this entity. Supply size or radius.")
+        return Ok(None);
     }
-    Ok(hi)
+    Ok(Some(hi))
 }
 impl FrameArgs {
     fn subject(&self, w: &World) -> Result<Subject> {
@@ -209,6 +220,9 @@ impl FrameArgs {
                 "Choose one of player, entity, block or center. Use to with block and only one size override."
             )
         }
+        if player && self.yaw.is_some() {
+            bail!("Player views use the player’s own rotation. Omit yaw.")
+        }
         let mut b = Bounds {
             center: self.center.unwrap_or_default(),
             size: [1.; 3],
@@ -217,6 +231,8 @@ impl FrameArgs {
         };
         let mut subject = Subject {
             selector: None,
+            facing: if player { "player" } else { "unverified" },
+            visual: false,
             fixed_yaw: self.yaw,
             id: String::new(),
             bounds: b,
@@ -234,8 +250,10 @@ impl FrameArgs {
             b.center = from_fn(|i| lo[i] as f64 + b.size[i] / 2.);
             subject.source = "block bounds";
             let [x, y, z] = a;
-            if a == end && w.test(&format!("testforblock {x} {y} {z} air"))? {
-                bail!("The selected block is air. Use center and radius for an effect.");
+            if self.yaw.is_none() {
+                (b.yaw, subject.facing) = facing::block(w, lo, b.center)?;
+            } else {
+                subject.facing = "unverified";
             }
             if a == end
                 && manual.is_none()
@@ -251,12 +269,18 @@ impl FrameArgs {
                 .as_deref()
                 .unwrap_or("player")
                 .trim_start_matches("minecraft:");
-            if kind.is_empty()
-                || !kind
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+            if kind == "player" && !player {
+                bail!("Use player: true to photograph the player.")
+            }
+            if kind.split(':').any(str::is_empty)
+                || kind.matches(':').count() > 1
+                || !kind.bytes().all(|c| {
+                    c.is_ascii_lowercase()
+                        || c.is_ascii_digit()
+                        || matches!(c, b'_' | b':' | b'.' | b'-')
+                })
             {
-                bail!("entity must be a vanilla type name.")
+                bail!("entity must be a type name or namespace:type.")
             }
             let sel = if player {
                 "@s".to_owned()
@@ -274,18 +298,31 @@ impl FrameArgs {
                     b.size = [0.75, 1.9, 0.8];
                     subject.source = "standing player model";
                 } else {
-                    let width = 2. * extent(w, &sel, false)?;
-                    let height = extent(w, &sel, true)?;
+                    subject.visual = kind.contains(':');
+                    let (width, height) = if kind == "ender_dragon" {
+                        (16., 8.)
+                    } else {
+                        match (extent(w, &sel, false)?, extent(w, &sel, true)?) {
+                            (Some(half), Some(tall)) => (2. * half, tall),
+                            _ => {
+                                subject.visual = true;
+                                (1., 2.)
+                            }
+                        }
+                    };
                     subject.source = match kind {
                         "horse" | "donkey" | "mule" | "chicken" => {
                             "selector collision box with estimated model proportions"
                         }
+                        "ender_dragon" => "estimated dragon bounds",
+                        _ if subject.visual => "background comparison",
                         _ => "selector collision box",
                     };
                     // Visible heads, tails and wings extend beyond the collision box.
                     b.size = match kind {
                         "horse" | "donkey" | "mule" => [width * 0.85, height * 1.3, width * 1.85],
                         "chicken" => [width, height * 1.03, width * 1.5],
+                        "wolf" => [width, height * 1.15, width * 2.],
                         _ => [width, height, width],
                     };
                 }
@@ -422,7 +459,7 @@ impl View {
             let bounds = subject.read(world)?;
             // Take the shortest turn across the yaw wrap and ease between samples.
             let desired = bounds.yaw + angle.rotation().0 + 180.;
-            let turn = (desired - self.yaw + 180.).rem_euclid(360.) - 180.;
+            let turn = yaw_delta(desired, self.yaw);
             let next = View {
                 yaw: self.yaw + turn.clamp(-4., 4.),
                 ..*self
@@ -476,77 +513,298 @@ impl Session {
             bail!("Release camera_play before framing.")
         }
         let w = self.ensure_world()?;
-        let s = args.subject(&w)?;
+        let mut s = args.subject(&w)?;
         let pid = self.running_pid()?;
         let window = self.game_window(pid)?;
         let [width, height] = window.physical();
         let aspect = width as f64 / height as f64;
         let mut shots = vec![];
         let mut images = vec![];
+        let mut report = vec![
+            "Block checks cover the centre ray. Projection uses the commanded camera and post-capture bounds.".to_owned(),
+        ];
+        let hold = facing::Hold::start(&w, &mut s, &args, &mut report)?;
+        let flying = args
+            .entity
+            .as_deref()
+            .is_some_and(|kind| kind.trim_start_matches("minecraft:") == "ender_dragon");
+        if s.facing == "unverified" && follow == 0. && s.selector.is_some() {
+            s.fixed_yaw = Some(args.yaw.unwrap_or(0.));
+        }
+        let setup = Setup {
+            world: &w,
+            subject: &s,
+            window: &window,
+            hold: hold.as_ref(),
+            aspect,
+            fill,
+            follow,
+            flying,
+        };
         let outcome = (|| -> Result<()> {
+            if let Some(pose) = &hold {
+                report.push("The server held the selected mob by teleporting it in place. Commands expose yaw but no separate rendered body rotation.".into());
+                w.command(&pose.command)?;
+                thread::sleep(Duration::from_millis(2100));
+            }
             for &angle in angles {
-                let mut notes = vec![];
                 let path = self.install.agent_dir().join("screenshots").join(format!(
                     "frame-{}-{}.png",
                     unix_millis(self.clock.wall()),
                     shots.len()
                 ));
                 let inline = args.inline.unwrap_or(true).then_some(960);
-                if angle == Angle::FirstPerson {
-                    w.command("camera @s fov_clear")?;
-                    w.command("camera @s set minecraft:first_person")?;
-                    thread::sleep(Duration::from_millis(300));
-                    images.extend(self.capture(&window, &path, inline)?);
-                    shots.push(json!({
-                        "angle": angle, "path": path, "fill": null, "cut_off": null,
-                        "blocked": null, "notes": ["Player view has no external framing target."]
-                    }));
-                    continue;
-                }
-                let mut b = s.read(&w)?;
-                let mut v = compose(&w, &s, b, angle, aspect, fill, &mut notes)?;
-                w.command(&format!("camera @s fov_set {}", v.fov))?;
-                v.apply(&w, false)?;
-                if follow > 0. {
-                    let held = v.follow(&w, &s, angle, fill, follow)?;
-                    if held > 0 {
-                        notes.push(format!("Held the last view for {held} blocked updates."));
-                    }
-                }
-                for attempt in 0..2 {
-                    thread::sleep(Duration::from_millis(300));
-                    let png = self.capture(&window, &path, inline)?;
-                    b = s.read(&w)?;
-                    let p = v.project(b);
-                    let blocked = !clear(&w, &s, v, b)?;
-                    if attempt == 0 && (blocked || p.cut || (p.fill - fill).abs() > 0.08) {
-                        notes.push("Reframed once after checking the new subject position.".into());
-                        v = compose(&w, &s, b, angle, aspect, fill, &mut notes)?;
-                        w.command(&format!("camera @s fov_set {}", v.fov))?;
-                        v.apply(&w, false)?;
-                        continue;
-                    }
-                    images.extend(png);
-                    shots.push(json!({
-                        "angle": angle, "path": path, "fill": p.fill, "cut_off": p.cut,
-                        "blocked": blocked, "position": v.pos, "yaw": v.yaw, "pitch": v.pitch,
-                        "fov": v.fov, "size": b.size, "notes": notes
-                    }));
-                    break;
-                }
+                let (shot, png) = setup.capture(self, angle, &path, inline)?;
+                shots.push(shot);
+                images.extend(png);
             }
             Ok(())
         })();
+        let released = hold.map(|pose| pose.release(&w)).transpose();
         let clear = w.command("camera @s clear");
         let reset = w.command("camera @s fov_clear");
+        released?;
         clear?;
         reset?;
         outcome?;
+        facing::reconcile(&mut shots);
         let mut result = vec![Content::json(
-            &json!({"shots":shots,"source":s.source,"notes":["Projection uses the commanded camera and post-capture subject bounds. Block checks cover the centre ray only."]}),
+            &json!({"shots":shots,"source":s.source,"notes":report}),
         )];
         result.extend(images.into_iter().map(Content::Png));
         Ok(result)
+    }
+}
+
+struct Setup<'a> {
+    world: &'a World,
+    subject: &'a Subject,
+    window: &'a Window,
+    hold: Option<&'a facing::Hold>,
+    aspect: f64,
+    fill: f64,
+    follow: f64,
+    flying: bool,
+}
+
+impl Setup<'_> {
+    // querytarget reports logical yaw. The renderer can still be turning the body.
+    // Check its silhouette from straight ahead after a held off-axis exposure.
+    fn front_check(
+        &self,
+        session: &mut Session,
+        path: &Path,
+        b: Bounds,
+        v: View,
+    ) -> Result<Option<f64>> {
+        let view = View {
+            yaw: b.yaw + 180.,
+            pitch: 0.,
+            ..v
+        }
+        .fit(b, if self.subject.visual { 0.23 } else { self.fill });
+        if !clear(self.world, self.subject, view, b)? {
+            return Ok(None);
+        }
+        view.apply(self.world, false)?;
+        thread::sleep(Duration::from_millis(180));
+        let check = path.with_extension("pose.png");
+        let result = session
+            .capture(self.window, &check, None)
+            .and_then(|_| silhouette::measure(&check));
+        let _ = std::fs::remove_file(&check);
+        Ok(result?.map(|shape| shape.symmetry))
+    }
+
+    fn capture(
+        &self,
+        session: &mut Session,
+        angle: Angle,
+        path: &Path,
+        inline: Option<u32>,
+    ) -> Result<(serde_json::Value, Option<Vec<u8>>)> {
+        let Self {
+            world: w,
+            subject: s,
+            window,
+            hold,
+            aspect,
+            fill,
+            follow,
+            flying,
+        } = *self;
+        let mut notes = Vec::new();
+        if angle == Angle::FirstPerson {
+            w.command("camera @s fov_clear")?;
+            w.command("camera @s set minecraft:first_person")?;
+            thread::sleep(Duration::from_millis(300));
+            let png = session.capture(window, path, inline)?;
+            return Ok((
+                json!({
+                    "angle": angle, "facing":"player", "path": path, "fill": null, "cut_off": null,
+                    "blocked": null, "notes": ["Player view has no external framing target."]
+                }),
+                png,
+            ));
+        }
+        let mut b = s.read(w)?;
+        let mut estimated_size: Option<Point> = None;
+        let visual = s.visual && follow == 0.;
+        let mut v = compose(
+            w,
+            s,
+            b,
+            angle,
+            aspect,
+            if visual { 0.23 } else { fill },
+            &mut notes,
+        )?;
+        w.command(&format!("camera @s fov_set {}", v.fov))?;
+        v.apply(w, false)?;
+        if follow > 0. {
+            let held = v.follow(w, s, angle, fill, follow)?;
+            if held > 0 {
+                notes.push(format!("Held the last view for {held} blocked updates."));
+            }
+        }
+        for attempt in 0..2 {
+            if flying && follow == 0. {
+                // The boss moves while the ray is being tested. Apply the same offset
+                // at its current location in the game's own command tick.
+                let latest = s.read(w)?;
+                v = v.fit(latest, fill);
+                if !clear(w, s, v, latest)? {
+                    bail!("Flying subject moved behind a block.")
+                }
+                let [x, y, z] = offset(v.pos, latest.center, -1.);
+                let sel = s
+                    .selector
+                    .as_deref()
+                    .ok_or_else(|| Error::msg("Missing flying subject."))?;
+                w.command(&format!(
+                    "execute at {sel} run camera @s set minecraft:free pos ~{} ~{} ~{} rot {} {}",
+                    number(x),
+                    number(y + s.lift),
+                    number(z),
+                    number(v.pitch),
+                    number(v.yaw)
+                ))?;
+                if attempt == 0 {
+                    notes.push("Camera offset applied at the flying subject on the command tick. Position is estimated.".into());
+                }
+            }
+            thread::sleep(Duration::from_millis(if flying { 60 } else { 300 }));
+            if let Some(pose) = hold {
+                w.command(&pose.command)?;
+            }
+            let png = session.capture(window, path, inline)?;
+            b = s.read(w)?;
+            if let Some(size) = estimated_size {
+                b.size = size;
+            }
+            let mut p = v.project(b);
+            let mut measured = false;
+            let check_front = hold.is_some() && angle == Angle::Front;
+            let shape = if visual || check_front || flying {
+                silhouette::measure(path)?
+            } else {
+                None
+            };
+
+            let turned = if hold.is_some() {
+                let current = w.targets(
+                    s.selector
+                        .as_deref()
+                        .ok_or_else(|| Error::msg("Missing held subject."))?,
+                )?;
+                !current
+                    .iter()
+                    .any(|t| t.unique_id == s.id && yaw_delta(t.yaw, b.yaw).abs() < 3.)
+            } else {
+                false
+            };
+            let front_symmetry = if check_front {
+                shape.as_ref().map(|v| v.symmetry)
+            } else if hold.is_some() {
+                self.front_check(session, path, b, v)?
+            } else {
+                None
+            };
+            let asymmetric = hold.is_some() && front_symmetry.is_none_or(|score| score < 0.80);
+            if flying
+                && follow == 0.
+                && let Some(observed) = &shape
+            {
+                p.fill = observed.fill;
+                p.cut = observed.cut;
+                measured = true;
+            }
+            if visual {
+                if let Some(shape) = shape {
+                    let (observed, shift) = (shape.fill, shape.shift);
+                    measured = true;
+                    if attempt == 0 {
+                        let distance = crate::world::distance(v.pos, b.center);
+                        let height = 2. * distance * (v.fov.to_radians() / 2.).tan();
+                        let factor = (observed / p.fill).clamp(0.5, 6.);
+                        b.size = b.size.map(|v| v * factor);
+                        estimated_size = Some(b.size);
+                        b.center = offset(b.center, v.axes()[1], shift * height);
+                        notes.push(format!("Wide view measured {:.0}% against the background. Adjusted size and centre once.",observed*100.));
+                    }
+                    p.fill = observed;
+                    p.cut = shape.cut;
+                } else {
+                    notes.push("Background did not separate from the subject. Fill is a projection estimate.".into());
+                }
+            }
+            let blocked = !clear(w, s, v, b)?;
+            if attempt == 0
+                && (asymmetric
+                    || turned
+                    || visual
+                    || blocked
+                    || p.cut
+                    || (p.fill - fill).abs() > 0.08)
+            {
+                if turned || asymmetric {
+                    notes.push("Pose readback or front silhouette disagreed. Let the body settle for one retry.".into());
+                    thread::sleep(Duration::from_millis(800));
+                } else if !visual {
+                    notes.push("Reframed once after checking the new subject position.".into());
+                }
+                v = compose(w, s, b, angle, aspect, fill, &mut notes)?;
+                w.command(&format!("camera @s fov_set {}", v.fov))?;
+                v.apply(w, false)?;
+                continue;
+            }
+
+            let mut facing = s.facing;
+            let off_axis = yaw_delta(v.yaw, b.yaw + angle.rotation().0 + 180.).abs() > 3.;
+            if turned || asymmetric || blocked || p.cut || off_axis {
+                facing = "unverified";
+                notes.push(
+                    "Could not confirm the pose and full view. Labelled by camera bearing.".into(),
+                );
+            }
+            let label = if facing == "unverified" {
+                json!(format!("{:.1}°", (v.yaw - 180.).rem_euclid(360.)))
+            } else {
+                json!(angle)
+            };
+            return Ok((
+                json!({
+                    "angle": label, "facing": facing, "measurement": if measured {"pixels"} else {"projection"},
+                    "path": path, "fill": p.fill, "cut_off": p.cut,
+                    "blocked": blocked, "position": v.pos, "yaw": v.yaw, "pitch": v.pitch,
+                    "fov": v.fov, "size": estimated_size.unwrap_or(b.size), "notes": notes,
+                    "front_symmetry":front_symmetry
+                }),
+                png,
+            ));
+        }
+
+        bail!("Camera did not return a still.")
     }
 }
 
@@ -563,7 +821,7 @@ mod tests {
             json!({"statusCode": i32::from(cmd.contains(" 0 1 3 air"))})
         });
         let args: FrameArgs =
-            serde_json::from_value(json!({"block":[0,0,0],"to":[0,1,0]})).unwrap();
+            serde_json::from_value(json!({"block":[0,0,0],"to":[0,1,0],"yaw":0})).unwrap();
         let subject = args.subject(&world).unwrap();
         let mut notes = Vec::new();
         let view = compose(
@@ -598,7 +856,7 @@ mod tests {
     fn reversed_corners_and_effect_radius_give_world_bounds() {
         let (world, _) = game(|_| panic!("no entity lookup"));
         let args: FrameArgs =
-            serde_json::from_value(json!({"block":[11,1,3],"to":[0,0,3]})).unwrap();
+            serde_json::from_value(json!({"block":[11,1,3],"to":[0,0,3],"yaw":0})).unwrap();
         let subject = args.subject(&world).unwrap();
         assert_eq!(subject.bounds.size, [12., 2., 1.]);
         assert_eq!(subject.bounds.center, [6., 1., 3.5]);

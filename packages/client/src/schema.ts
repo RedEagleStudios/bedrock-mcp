@@ -28,6 +28,9 @@ export const schemas = {
     shots: z.array(
       z.object({
         angle: z.string(),
+        facing: z.enum(["held", "block_state", "player", "unverified"]),
+        measurement: z.enum(["pixels", "projection"]).optional(),
+        front_symmetry: z.number().nullish(),
         path: z.string(),
         fill: z.number().nullable(),
         cut_off: z.boolean().nullable(),

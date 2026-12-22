@@ -1,0 +1,29 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Framing sample resource",
+    "description": "An asymmetric subject with a small collision box",
+    "uuid": "5a418b7a-ac88-45ea-aca6-d02118cadbda",
+    "version": [
+      1,
+      0,
+      0
+    ],
+    "min_engine_version": [
+      1,
+      21,
+      0
+    ]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "f3460629-c03c-4384-af61-37f57c22a8c3",
+      "version": [
+        1,
+        0,
+        0
+      ]
+    }
+  ]
+}
