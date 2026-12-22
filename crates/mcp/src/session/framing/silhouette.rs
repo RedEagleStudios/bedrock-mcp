@@ -53,26 +53,20 @@ pub(super) fn measure(path: &Path, block: bool) -> Result<Option<Shape>> {
     Ok(component(mask, cols, rows))
 }
 
-// The sky/ground boundary can connect a thin strip all the way from
-// the image edge to a block. Stop at the first solid column.
+// Sky and ground can mix in one patch row. Drop thin vertical runs
+// before finding connected components so the horizon cannot join two
+// unrelated shapes or pull a block's centre towards the edge.
 fn trim_horizon(mask: &mut [bool], cols: usize, rows: usize) {
-    for right in [false, true] {
-        for i in 1..cols / 2 {
-            let x = if right { cols - 1 - i } else { i };
-            let mut run = 0;
-            let mut thick = false;
-            for y in 0..rows {
-                run = if mask[y * cols + x] { run + 1 } else { 0 };
-                if run >= 3 {
-                    thick = true;
-                    break;
+    for x in 0..cols {
+        let mut start = 0;
+        for y in 0..=rows {
+            if y == rows || !mask[y * cols + x] {
+                if y - start < 3 {
+                    for row in start..y {
+                        mask[row * cols + x] = false;
+                    }
                 }
-            }
-            if thick {
-                break;
-            }
-            for y in 0..rows {
-                mask[y * cols + x] = false;
+                start = y + 1;
             }
         }
     }
@@ -142,6 +136,9 @@ mod tests {
             pixels[row * 100 + 40..row * 100 + 60].fill(true);
         }
         pixels[2550..2599].fill(true);
+        for y in 20..28 {
+            pixels[y * 100 + 94] = true;
+        }
         trim_horizon(&mut pixels, 100, 100);
         let shape = component(pixels, 100, 100).unwrap();
         assert!(!shape.cut);
