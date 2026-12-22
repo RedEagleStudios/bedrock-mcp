@@ -1,14 +1,3 @@
-//! Grid pathfinding for walking: A* over the block cells a player can stand in. A cell is a
-//! standing spot when its feet and head blocks are open and the block below carries the
-//! player. From a spot the player walks to the eight neighbours on the same level (diagonals
-//! only past two open sides, so it never cuts a corner), jumps up a one-block ledge, or drops
-//! down at most [`MAX_DROP`] blocks. Lava never counts as open; water does only when the
-//! caller allows it, at a higher cost, so a dry way wins when there is one.
-//!
-//! The search is bounded three ways: a square of [`Limits::radius`] blocks around the start,
-//! [`Limits::max_nodes`] expanded spots and a deadline. Blocks come from a [`Blocks`] source
-//! in aligned boxes and are cached in a [`Grid`], so a replan reads only what changed.
-
 use std::{
     cmp::Ordering,
     collections::{BinaryHeap, HashMap},
@@ -17,37 +6,24 @@ use std::{
 
 use crate::error::Result;
 
-/// The deepest drop a path takes, in blocks: a fall of 3 does no damage.
 pub const MAX_DROP: i64 = 3;
-/// Extra cost of a spot whose feet are in water, so paths stay dry when they can.
 const WATER_COST: f64 = 6.0;
-/// Extra cost of jumping up a ledge: a jump is slower than a step.
 const JUMP_COST: f64 = 1.0;
-/// Extra cost per block dropped.
 const DROP_COST: f64 = 0.5;
-/// How far apart the checks along a straight walk are, in blocks.
 const LINE_STEP: f64 = 0.25;
-/// Half a player's width, in blocks: a straight walk needs room on both sides of its line.
 const HALF_WIDTH: f64 = 0.3;
 
-/// What a block cell is to a walking player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cell {
-    /// Air or a block without collision (grass, flowers, torches).
     Open,
-    /// A full obstacle that also carries a player standing on it.
     Solid,
-    /// A fence or wall: an obstacle 1.5 blocks high, so nobody jumps onto it.
     Tall,
     Water,
     Lava,
-    /// Not loaded, or the source could not say: never entered.
     Unknown,
 }
 
 impl Cell {
-    /// The cell's letter in a block grid: `.` open, `#` solid, `t` tall, `w` water, `l` lava,
-    /// `?` unknown.
     pub fn from_letter(letter: char) -> Self {
         match letter {
             '.' => Self::Open,
@@ -59,25 +35,19 @@ impl Cell {
         }
     }
 
-    /// Whether the player's body fits in the cell.
     fn holds_body(self, water: bool) -> bool {
         self == Self::Open || (water && self == Self::Water)
     }
 }
 
-/// Where cells come from: the Bridge pack's block grid or test commands.
 pub trait Blocks {
-    /// The cells of the box at `origin` spanning `size`, x fastest, then z, then y.
     fn load(&mut self, origin: [i64; 3], size: [i64; 3]) -> Result<Vec<Cell>>;
-    /// The size of the aligned boxes it loads at once.
     fn chunk(&self) -> [i64; 3];
 }
 
-/// Cells read so far, loaded box by box on first use.
 pub struct Grid<B> {
     blocks: B,
     cells: HashMap<[i64; 3], Cell>,
-    /// How many boxes were loaded, for the reply.
     pub loads: usize,
 }
 
@@ -112,27 +82,20 @@ impl<B: Blocks> Grid<B> {
         Ok(self.cells.get(&at).copied().unwrap_or(Cell::Unknown))
     }
 
-    /// Forget the cells within `radius` blocks of `at`, so the next plan reads them again:
-    /// something there differs from what the last plan assumed.
     pub fn forget_near(&mut self, at: [i64; 3], radius: i64) {
         self.cells
             .retain(|cell, _| (0..3).any(|axis| (cell[axis] - at[axis]).abs() > radius));
     }
 }
 
-/// How far a search may go.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// Half the side of the square around the start the path stays in.
     pub radius: i64,
-    /// The most spots expanded.
     pub max_nodes: usize,
     pub deadline: Instant,
-    /// Whether water counts as open (with a higher cost).
     pub water: bool,
 }
 
-/// Which bound ended a search before it found the goal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bound {
     Radius,
@@ -150,20 +113,15 @@ impl Bound {
     }
 }
 
-/// A search's result: the spots from the start to the goal, or to the spot nearest the goal
-/// when it found no way (`reached` false).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     pub cells: Vec<[i64; 3]>,
     pub reached: bool,
-    /// The bound that stopped the search, if one did; `None` with `reached` false means every
-    /// spot within the bounds was tried: the goal is walled off.
     pub bound: Option<Bound>,
     pub expanded: usize,
 }
 
 impl Plan {
-    /// The path's length in blocks along its spots.
     pub fn length(&self) -> f64 {
         self.cells
             .windows(2)
@@ -176,8 +134,6 @@ impl Plan {
     }
 }
 
-/// The goal: a point the path must end within `radius` blocks of, horizontally, and within
-/// one block vertically.
 #[derive(Clone, Copy, Debug)]
 pub struct Goal {
     pub at: [f64; 3],
@@ -195,7 +151,6 @@ impl Goal {
         self.flat_gap(cell) <= self.radius && (cell[1] - self.at[1].floor() as i64).abs() <= 1
     }
 
-    /// A lower bound of the cost left: the octile distance to the arrival circle.
     fn estimate(&self, cell: [i64; 3]) -> f64 {
         let dx = (cell[0] as f64 + 0.5 - self.at[0]).abs();
         let dz = (cell[2] as f64 + 0.5 - self.at[2]).abs();
@@ -214,7 +169,6 @@ struct Open {
 impl Eq for Open {}
 
 impl Ord for Open {
-    /// The lowest score first in a max-heap; ties go to the deeper spot.
     fn cmp(&self, other: &Self) -> Ordering {
         other
             .score
@@ -236,7 +190,6 @@ fn offset(at: [i64; 3], dx: i64, dy: i64, dz: i64) -> [i64; 3] {
     [at[0] + dx, at[1] + dy, at[2] + dz]
 }
 
-/// The extra cost of standing at `at`, or `None` when the player cannot stand there.
 pub fn stand<B: Blocks>(grid: &mut Grid<B>, at: [i64; 3], water: bool) -> Result<Option<f64>> {
     let feet = grid.cell(at)?;
     if !feet.holds_body(water) || !grid.cell(offset(at, 0, 1, 0))?.holds_body(water) {
@@ -251,12 +204,10 @@ pub fn stand<B: Blocks>(grid: &mut Grid<B>, at: [i64; 3], water: bool) -> Result
     Ok(Some(if wet { WATER_COST } else { 0.0 }))
 }
 
-/// Whether the player's body passes through the column at `at` (feet and head).
 fn clear<B: Blocks>(grid: &mut Grid<B>, at: [i64; 3], water: bool) -> Result<bool> {
     Ok(grid.cell(at)?.holds_body(water) && grid.cell(offset(at, 0, 1, 0))?.holds_body(water))
 }
 
-/// The spots reachable in one move from `at`, with each move's cost.
 fn moves<B: Blocks>(grid: &mut Grid<B>, at: [i64; 3], water: bool) -> Result<Vec<([i64; 3], f64)>> {
     let mut found = Vec::new();
     for [dx, dz] in SIDES {
@@ -265,7 +216,6 @@ fn moves<B: Blocks>(grid: &mut Grid<B>, at: [i64; 3], water: bool) -> Result<Vec
             found.push((level, 1.0 + extra));
             continue;
         }
-        // A ledge: the head needs room to jump from here.
         let up = offset(at, dx, 1, dz);
         if grid.cell(offset(at, 0, 2, 0))?.holds_body(water)
             && let Some(extra) = stand(grid, up, water)?
@@ -273,7 +223,6 @@ fn moves<B: Blocks>(grid: &mut Grid<B>, at: [i64; 3], water: bool) -> Result<Vec
             found.push((up, 1.0 + JUMP_COST + extra));
             continue;
         }
-        // A drop: walk off over the open column and land on the first floor below.
         if !clear(grid, level, water)? {
             continue;
         }
@@ -300,7 +249,6 @@ fn moves<B: Blocks>(grid: &mut Grid<B>, at: [i64; 3], water: bool) -> Result<Vec
     Ok(found)
 }
 
-/// Find a way from the standing spot `start` to `goal` within `limits`.
 pub fn find<B: Blocks>(
     grid: &mut Grid<B>,
     start: [i64; 3],
@@ -379,9 +327,6 @@ pub fn find<B: Blocks>(
     Ok(finish(nearest.2, false, bound, expanded, &came))
 }
 
-/// The points a walk heads for, start left out. From each point it takes the farthest later
-/// spot on the same level that a straight walk reaches over standing spots only, so the walk
-/// cuts the grid's zigzags as a player would; each change of level is a point of its own.
 pub fn waypoints<B: Blocks>(
     grid: &mut Grid<B>,
     cells: &[[i64; 3]],
@@ -405,8 +350,6 @@ pub fn waypoints<B: Blocks>(
     Ok(points)
 }
 
-/// Whether a player walks straight from the middle of `from` to the middle of `to`, on the
-/// same level, with every block under its body's width a standing spot.
 fn straight<B: Blocks>(
     grid: &mut Grid<B>,
     from: [i64; 3],
@@ -441,8 +384,6 @@ mod tests {
 
     use super::*;
 
-    /// A map of layers from y 0 up, each a list of rows along z of letters along x; cells
-    /// outside it are open above the layers and solid below.
     struct Fake {
         layers: Vec<Vec<&'static str>>,
         loads: usize,
@@ -482,7 +423,6 @@ mod tests {
         }
     }
 
-    /// A flat 12 x 12 floor at y 0, with `walls` (letters) on the layers above it.
     fn world(above: Vec<Vec<&'static str>>) -> Grid<Fake> {
         let floor = vec!["############"; 12];
         let mut layers = vec![floor];
@@ -520,7 +460,6 @@ mod tests {
 
     #[test]
     fn a_wall_is_walked_around_without_cutting_its_corner() {
-        // A wall along x from 0 to 8 at z 5, two blocks high.
         let wall = "#########...";
         let mut rows = vec![OPEN; 12];
         rows[5] = wall;
@@ -528,12 +467,10 @@ mod tests {
         let plan = find(&mut grid, [2, 1, 2], goal(2.5, 1.0, 8.5), limits()).unwrap();
         assert!(plan.reached, "{plan:?}");
         assert!(plan.cells.iter().all(|cell| cell[2] != 5 || cell[0] >= 9));
-        // Never diagonal past the wall's end block.
         for pair in plan.cells.windows(2) {
             let [a, b] = [pair[0], pair[1]];
             assert!(!(a[0] == 9 && a[2] == 4 && b[0] == 8 && b[2] == 5));
         }
-        // The route cuts the grid's zigzags: a few straight legs, each clear of the wall.
         let route = waypoints(&mut grid, &plan.cells, false).unwrap();
         assert!((2..=3).contains(&route.len()), "{route:?}");
         let mut from = [2, 1, 2];
@@ -548,7 +485,6 @@ mod tests {
 
     #[test]
     fn a_one_block_ledge_is_climbed_and_two_are_not() {
-        // A step at z >= 6 one block up; with a second block at z >= 6 it is a wall.
         let mut step = vec![OPEN; 12];
         for row in step.iter_mut().skip(6) {
             *row = "############";
@@ -568,7 +504,6 @@ mod tests {
 
     #[test]
     fn a_walled_off_goal_ends_at_the_nearest_spot() {
-        // The goal at (6, 6) inside a closed box of walls three high.
         let mut rows = vec![OPEN; 12];
         rows[4] = "....###.....";
         rows[5] = "....#.#.....";
@@ -584,12 +519,10 @@ mod tests {
 
     #[test]
     fn deep_drops_and_lava_are_avoided() {
-        // A pit 4 deep across x 0..8 at z 5 and 6; the way around at x 9..11 has lava.
         let mut layers: Vec<Vec<&'static str>> = Vec::new();
         let mut floor = vec!["############"; 12];
         floor[5] = "............";
         floor[6] = "............";
-        // Raise the walking level to y 4, so the pit is 4 deep.
         for _ in 0..4 {
             layers.push(floor.clone());
         }
@@ -603,7 +536,6 @@ mod tests {
         assert!(!plan.reached, "{plan:?}");
         assert!(plan.cells.iter().all(|cell| cell[1] >= 4));
 
-        // Three deep is taken: a floor at y 0 under a pit through y 1 to 3.
         let mut shallow: Vec<Vec<&'static str>> = vec![vec!["############"; 12]];
         let mut floor = vec!["############"; 12];
         floor[5] = "............";
@@ -622,7 +554,6 @@ mod tests {
 
     #[test]
     fn water_is_crossed_only_when_allowed_and_no_dry_way_exists() {
-        // A water channel across the whole map at z 5.
         let mut floor = vec!["############"; 12];
         floor[5] = "wwwwwwwwwwww";
         let mut feet = vec![OPEN; 12];

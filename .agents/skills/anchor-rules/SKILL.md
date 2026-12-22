@@ -8,9 +8,7 @@ description: Use when adding, fixing or reviewing a string-anchor rule in crates
 Public game builds ship without the game's RTTI, so the unstable layer cannot find a class by
 name there. An anchor rule finds the class's vtable through things its code still uses: string
 literals (log and error messages, profiler scope names, the names of systems a module registers)
-and imported functions. Read the
-module comment at the top of `crates/rtti/src/anchors.rs` first; it explains how vtables and
-function extents are found.
+and imported functions. Read `crates/rtti/src/anchors.rs` for the resolver. Function extents come from the exception directory. Cold fragments chain back to the parent function.
 
 ## Where things live
 
@@ -75,8 +73,7 @@ one family instead of being ambiguous (`ContentLogFileEndPoint`).
    functions are most likely to keep a distinctive string or import.
 2. Find a candidate source in the public executable. Error and log strings, profiler scope names
    and Ore UI routes are good; short or generic strings are not.
-3. Add the rule to the capability's file under `rules/`. Write a comment that says which header
-   gives the slots and why the source belongs to that method.
+3. Add the rule to the capability's file under `rules/`. Link the header URL beside the rule.
 4. Resolve it:
 
    ```bash
@@ -93,7 +90,7 @@ one family instead of being ambiguous (`ContentLogFileEndPoint`).
 6. Test live with `BEDROCK_MCP_UNSTABLE_ANCHORS_ONLY=1` in the server's environment, so the
    layer ignores RTTI. `unstable_status` shows `found by string anchors` for the capability.
 7. Update README "Unstable layer" (which capabilities work without RTTI). Cite any new LeviLamina
-   header in a code comment; Credits changes only for a new project.
+   header by URL; Credits changes only for a new project.
 
 ## When no anchor exists
 

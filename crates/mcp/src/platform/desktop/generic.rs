@@ -1,7 +1,3 @@
-//! Any other Linux desktop, Wayland or X11: the server uses no compositor API. The agent
-//! reports the window size and copies the frames screenshots are made of; resizing and
-//! workspaces are left to the user.
-
 use std::path::Path;
 
 use crate::{
@@ -32,7 +28,6 @@ impl Desktop for Generic {
         Err(unsupported("Resizing the game window"))
     }
 
-    /// Nothing to do: the server cannot change how this desktop paces hidden windows.
     fn keep_rendering(&self, _pid: u32) -> Result<()> {
         Ok(())
     }

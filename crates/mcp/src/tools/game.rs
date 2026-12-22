@@ -1,5 +1,3 @@
-//! The `game` toolset: launching, joining, inspecting and stopping Minecraft.
-
 use serde_json::json;
 
 use super::{

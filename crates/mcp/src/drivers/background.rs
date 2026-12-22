@@ -1,12 +1,3 @@
-//! Action sequence runs. The session cannot move to another thread, so a run shares the
-//! request thread: the server starts it after answering (or parking) the call that queued it
-//! and answers other tool calls at the run's wait points ([`Game::pause`]). Every run gets a
-//! run id and a [`RunLog`]. A background call answers at once with the run id; a blocking
-//! call parks ([`Error::Waiting`]) and is answered with the whole result once the run ended,
-//! or with the run id once its blocking limit passed while the run goes on in the
-//! background. `sequence_status` and `sequence_stop` read the run's log; when they would wait
-//! for news they return [`Error::Waiting`], and the server calls them again until they answer.
-
 use std::{
     cell::RefCell,
     collections::VecDeque,
@@ -26,15 +17,11 @@ use crate::{
     error::{Error, Result, bail},
 };
 
-/// How many ended runs `sequence_status` still knows.
 const KEEP_ENDED: usize = 8;
 const TAKE_OVER_NOTE: &str = "The player pressed F9 and took over: the server stopped the run \
                               and leaves their input unlocked until the next tool call.";
-/// The longest `sequence_status` wait.
 const MAX_STATUS_WAIT_MS: u64 = 30_000;
 
-/// Tools that act as one actor, named by their `actor` argument (the connected player
-/// without one).
 const ACTOR_TOOLS: [&str; 11] = [
     "item_use",
     "item_use_on",
@@ -49,25 +36,17 @@ const ACTOR_TOOLS: [&str; 11] = [
     "player_set",
 ];
 
-/// What a background run has done so far.
 #[derive(Debug)]
 pub struct RunLog {
     pub id: String,
-    /// Every actor the steps name.
     pub actors: Vec<Actor>,
     clock: &'static str,
-    /// running, finished, stopped or failed.
     state: &'static str,
-    /// Settled step results in the order they settled; status cursors index it.
     pub(super) results: Vec<Value>,
-    /// The action that started last and still runs, or null.
     pub(super) current: Value,
     pub(super) failures: u32,
-    /// sequence_stop asked the run to stop.
     pub(super) stop_requested: bool,
-    /// The player took over with F9; the run stops as sequence_stop stops it.
     pub(super) taken_over: bool,
-    /// The whole result once the run ended, as the blocking form returns it.
     result: Option<Value>,
 }
 
@@ -84,7 +63,6 @@ impl RunLog {
             .join(", ")
     }
 
-    /// The run's end, with the run id and state first; see [`reply`].
     fn ended(&self, verbose: bool) -> Value {
         let mut answer = json!({ "run_id": self.id, "state": self.state });
         if let Some(Value::Object(result)) = &self.result {
@@ -96,7 +74,6 @@ impl RunLog {
         reply(answer, verbose)
     }
 
-    /// Record how the run ended.
     fn end(&mut self, result: Result<Value>) {
         self.current = Value::Null;
         match result {
@@ -124,7 +101,6 @@ impl RunLog {
         }
     }
 
-    /// Say in the run's result that the player took over.
     fn mark_taken_over(&mut self) {
         let Some(Value::Object(result)) = &mut self.result else {
             return;
@@ -137,7 +113,6 @@ impl RunLog {
     }
 }
 
-/// A run queued to start once its call is answered.
 pub struct Queued {
     log: Rc<RefCell<RunLog>>,
     prepared: Prepared,
@@ -161,9 +136,6 @@ pub struct StopArgs {
     verbose: bool,
 }
 
-/// A blocking action_sequence call that waits for its run: the call's arguments (the server
-/// calls again with the same ones), its run, when it gives up waiting, and whether it wants
-/// the verbose result.
 struct Claim {
     arguments: Value,
     log: Rc<RefCell<RunLog>>,
@@ -171,28 +143,21 @@ struct Claim {
     verbose: bool,
 }
 
-/// The session's runs: the one that runs, the one queued to start, the last few that ended,
-/// and the blocking call that waits for one.
 #[derive(Default)]
 pub struct Background {
     next: u32,
     runs: VecDeque<Rc<RefCell<RunLog>>>,
     queued: Option<Queued>,
     claim: Option<Claim>,
-    /// Set while the session answers a call at a run's wait point.
     pub nested: bool,
-    /// The world key of the connected player's last warm-up; see [`super::warm`].
     pub warm_key: Option<String>,
 }
 
 impl Background {
-    /// The run that has not ended, if any.
     pub fn active(&self) -> Option<&Rc<RefCell<RunLog>>> {
         self.runs.iter().find(|log| log.borrow().running())
     }
 
-    /// Queue `prepared` to start once this call is answered; the reply names the run and
-    /// its plan.
     pub fn queue(&mut self, mut prepared: Prepared) -> Result<Value> {
         if let Some(active) = self.active() {
             let active = active.borrow();
@@ -234,8 +199,6 @@ impl Background {
         self.queued.take()
     }
 
-    /// Park a blocking call with `arguments` on the run just queued, for at most `limit`;
-    /// `verbose` picks the reply it gets once the run ended (see [`reply`]).
     pub fn claim(&mut self, arguments: Value, limit: Option<Duration>, verbose: bool) {
         if let Some(log) = self.runs.back() {
             self.claim = Some(Claim {
@@ -247,9 +210,6 @@ impl Background {
         }
     }
 
-    /// The answer to a blocking call parked with `arguments`: the run's whole result once it
-    /// ended, its id once the blocking limit passed, [`Error::Waiting`] meanwhile; `None` when
-    /// no call with these arguments is parked.
     pub fn claimed(&mut self, arguments: &Value) -> Option<Result<Value>> {
         let claim = self
             .claim
@@ -297,9 +257,6 @@ impl Background {
         })
     }
 
-    /// The step results a run (the latest without `run_id`) settled since cursor `since`,
-    /// shaped as [`reply`] says; waits (returns [`Error::Waiting`]) while there are none, the
-    /// run still runs and `wait_ms` is not 0.
     pub fn status(&self, args: StatusArgs) -> Result<Value> {
         let wait_ms = args.wait_ms.unwrap_or(0);
         if wait_ms > MAX_STATUS_WAIT_MS {
@@ -340,8 +297,6 @@ impl Background {
         Ok(reply(answer, args.verbose))
     }
 
-    /// Stop a run as stop_when does and return its whole result; waits (returns
-    /// [`Error::Waiting`]) until the run has wound down.
     pub fn stop(&self, args: StopArgs) -> Result<Value> {
         let mut log = self.find(Some(&args.run_id))?.borrow_mut();
         if log.running() {
@@ -351,8 +306,6 @@ impl Background {
         Ok(log.ended(args.verbose))
     }
 
-    /// The player took over the game with F9 while run `id` played: it stops as sequence_stop
-    /// stops it, and its result says so (also when it had just ended).
     pub fn take_over(&self, id: &str) {
         let Some(log) = self.runs.iter().find(|log| log.borrow().id == id) else {
             return;
@@ -366,8 +319,6 @@ impl Background {
         }
     }
 
-    /// Refuse a call made while a run waits that would fight it over an actor's input, or
-    /// would hold the run up: another sequence.
     pub fn conflict(&self, tool: &str, arguments: &Value) -> Result<()> {
         let Some(active) = self.active() else {
             return Ok(());
@@ -403,7 +354,6 @@ impl Background {
         Ok(())
     }
 
-    /// The running run that plays the connected player, if any.
     pub fn driving_self(&self) -> Option<String> {
         self.active()
             .map(|log| log.borrow())
@@ -412,8 +362,6 @@ impl Background {
     }
 }
 
-/// Run a queued sequence to its end, publishing to its log. When it fails part way, every
-/// actor it names gets the stop action, so no control stays held.
 pub fn run_queued(game: &mut dyn Game, queued: Queued) {
     let Queued { log, prepared } = queued;
     let result = execute(game, prepared);
@@ -426,11 +374,6 @@ pub fn run_queued(game: &mut dyn Game, queued: Queued) {
     log.borrow_mut().end(result);
 }
 
-/// What a run's reply holds. Both forms add `failed_steps`, one line per step that went wrong
-/// (see [`summary::failed_steps`]). The verbose form keeps everything else. The default form
-/// leaves out the step entries, `clock` and `confirmed`, keeps the summary's targets and
-/// totals, gives the warm-up as `{done, detail}`, and gives each actor `stopped` stopped as
-/// `{actor, confirmed, error}`.
 fn reply(mut answer: Value, verbose: bool) -> Value {
     answer["failed_steps"] = summary::failed_steps(&answer["steps"]).into();
     if verbose {

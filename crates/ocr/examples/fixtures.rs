@@ -1,9 +1,3 @@
-//! Accuracy of the recognizer on real captures:
-//! `cargo run --release -p ocr --example fixtures [-- --lines] [--tesseract] [--region x,y,w,h]`.
-//!
-//! Fixtures come from `$OCR_FIXTURES` (default `~/.cache/bedrock-mcp/ocr-fixtures`):
-//! PNG captures plus `expected.json` mapping each file name to strings on screen.
-
 #[path = "../tests/common/mod.rs"]
 mod common;
 

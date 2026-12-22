@@ -1,6 +1,3 @@
-//! The live camera and HUD from the unstable layer: `camera_get`, `camera_set`, `hud_get`,
-//! and the death screen for `game_status.attention`.
-
 use std::{sync::Arc, time::Duration};
 
 use protocol::unstable::{CameraState, HudState, Perspective, SceneStack, UiScreen};
@@ -16,16 +13,10 @@ use crate::{
 
 const CAMERA: &str = "camera";
 const HUD: &str = "hud_text";
-/// The JSON UI screen that draws the title and subtitle.
 const HUD_SCREEN: &str = "hud_screen";
-/// The binding `camera_set` presses; the game cycles first person, third person back, third
-/// person front.
 const TOGGLE_PERSPECTIVE: &str = "key.togglePerspective";
-/// How long one press may take to show in the perspective the camera reads.
 const PERSPECTIVE_WAIT: Duration = Duration::from_millis(1500);
-/// A perspective read longer ago than this is not trusted to be current.
 const PERSPECTIVE_FRESH_MS: u64 = 1000;
-/// Chat lines read to find the death message.
 const DEATH_CHAT_LINES: u32 = 10;
 
 #[derive(Deserialize)]
@@ -44,15 +35,12 @@ fn perspective_name(perspective: Perspective) -> Value {
     json!(perspective)
 }
 
-/// Bedrock yaw and pitch in degrees for a view direction: yaw 0 faces +Z (south) and 90
-/// faces -X (west); positive pitch looks down.
 pub fn yaw_pitch([x, y, z]: [f32; 3]) -> (f32, f32) {
     let yaw = (-x).atan2(z).to_degrees();
     let pitch = (-y).clamp(-1.0, 1.0).asin().to_degrees();
     (yaw, pitch)
 }
 
-/// `value` rounded to `places` decimals, as JSON shows it.
 fn round(value: f32, places: i32) -> f64 {
     let scale = 10f64.powi(places);
     (f64::from(value) * scale).round() / scale
@@ -66,8 +54,6 @@ pub fn camera_json(camera: &CameraState) -> Value {
     let view = camera.view.as_ref().map(|view| {
         let (yaw, pitch) = yaw_pitch(view.forward);
         json!({
-            // A zero position may be a camera-relative origin rather than a world position,
-            // so the reply shows null for it.
             "position": (view.position.iter().any(|axis| axis.abs() > 1e-3))
                 .then(|| rounded(view.position, 3)),
             "yaw": round(yaw, 2),
@@ -89,7 +75,6 @@ pub fn camera_json(camera: &CameraState) -> Value {
     })
 }
 
-/// The game's `ToastMessageType` names, from LeviLamina's `ToastMessageType.h`.
 const TOAST_KINDS: &[&str] = &[
     "unknown",
     "achievement",
@@ -116,7 +101,6 @@ const TOAST_KINDS: &[&str] = &[
     "matchmaking",
 ];
 
-/// The game's `GuiMessage::MessageType` names, from LeviLamina's `GuiMessage.h`.
 const MESSAGE_KINDS: &[&str] = &[
     "none",
     "chat",
@@ -136,25 +120,15 @@ fn kind_name(names: &[&'static str], kind: u32) -> Value {
         .map_or_else(|| json!(kind), |name| json!(name))
 }
 
-/// The player is dead: what the death screen, the camera and the HUD say about it.
 #[derive(Debug, Default, PartialEq)]
 pub struct Death {
-    /// The JSON UI death screen on the gameplay stack, if the death screen is a JSON UI
-    /// screen; an Ore UI death screen shows only as the Ore UI page.
     pub screen: Option<String>,
-    /// The death message: from the death screen's tree, else the newest game message the
-    /// HUD still shows (the game posts the death message there unless the
-    /// showDeathMessages game rule is off).
     pub message: Option<String>,
-    /// The texts on a JSON UI death screen that are not button labels.
     pub texts: Vec<String>,
-    /// Whether a Respawn button shows and is enabled; None without a UI tree.
     pub respawn: Option<bool>,
-    /// Game ticks since death, from the camera.
     pub ticks: Option<f32>,
 }
 
-/// The JSON UI death screen's name on the gameplay stack, if it is up.
 pub fn death_screen(stacks: &[SceneStack]) -> Option<&str> {
     stacks
         .iter()
@@ -170,7 +144,6 @@ pub fn death_screen(stacks: &[SceneStack]) -> Option<&str> {
         .find(|name| name.contains("death"))
 }
 
-/// What the death screen's UI tree says.
 pub fn death_from_tree(screen: &str, trees: &[UiScreen]) -> Death {
     let mut death = Death {
         screen: Some(screen.to_owned()),
@@ -200,10 +173,8 @@ pub fn death_from_tree(screen: &str, trees: &[UiScreen]) -> Death {
     death
 }
 
-/// `GuiMessage::MessageType::LocalizedMessage`, the kind of the death message.
 const LOCALIZED_MESSAGE: u32 = 3;
 
-/// The newest localized game message the HUD still shows.
 pub fn shown_game_message(hud: &HudState) -> Option<String> {
     hud.chat
         .iter()
@@ -268,10 +239,6 @@ pub fn hud_json(hud: &HudState) -> Value {
     })
 }
 
-/// The title and subtitle the HUD shows, from its UI tree. The game clears them from
-/// `GuiData` on the frame the HUD takes them, so the HUD's labels hold them while they show:
-/// the vanilla `hud_title_text` control's `title` label in `title_frame` and `subtitle`
-/// label in `subtitle_frame` (the public `hud_screen` UI definitions).
 fn shown_titles(trees: &[UiScreen]) -> [Option<String>; 2] {
     let label = |frame: &str, name: &str| {
         trees
@@ -312,7 +279,6 @@ impl Session {
         Ok(camera_json(&camera))
     }
 
-    /// The perspective the camera read within the last second.
     fn current_perspective(&mut self) -> Result<Option<Perspective>> {
         let camera = self.unstable.camera()?;
         Ok(camera
@@ -337,7 +303,6 @@ impl Session {
         };
         let mut now = from;
         let mut presses = 0;
-        // Three perspectives: at most two presses reach any of them.
         while now != args.perspective && presses < 3 {
             let before = now;
             self.input(serde_json::from_value(
@@ -397,8 +362,6 @@ impl Session {
         Ok(out)
     }
 
-    /// Whether the player is dead, from the live layer: Some(Some) dead, Some(None) alive,
-    /// None when neither the camera (hud_text) nor the screen stack can tell.
     pub(super) fn death(&mut self, notes: &mut Vec<String>) -> Option<Option<Death>> {
         let hud = if self.unstable_capability(HUD, notes) {
             self.unstable.hud(Some(DEATH_CHAT_LINES)).ok()
@@ -421,8 +384,6 @@ impl Session {
         } else {
             None
         };
-        // A JSON UI death screen settles it; else the camera's damage parameters. A stack
-        // without one says nothing on builds whose death screen is Ore UI.
         let dead = hud.and_then(|hud| hud.dead);
         let mut death = match (screen.flatten(), dead) {
             (Some(screen), _) => {

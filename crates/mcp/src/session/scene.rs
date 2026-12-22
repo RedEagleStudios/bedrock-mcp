@@ -1,6 +1,3 @@
-//! Test scenes: named spots saved per world, and `scene_reset`, which puts the player, the
-//! world and the inventory back into a known state in one call.
-
 use std::{
     collections::BTreeMap,
     fs,
@@ -22,26 +19,17 @@ use crate::{
     worlds::{self, WorldFolder},
 };
 
-/// Reads the player the way `player_get` does.
 pub type PlayerReader = fn(&mut Session, &Actor) -> Result<Value>;
 
-/// How long a teleport gets for the chunks around the player to load.
 const CHUNK_WAIT: Duration = Duration::from_secs(5);
 const CHUNK_POLL: Duration = Duration::from_millis(200);
-/// How far ahead of the player `scene_reset` wants open space.
 const CLEAR_AHEAD: f64 = 3.0;
-/// The heights above the feet that the spot check casts its rays from: legs and head.
 const CHECK_HEIGHTS: [f64; 2] = [0.5, 1.5];
-/// Eye height of a standing player, to turn a querytarget eye position into feet.
 const EYE_HEIGHT: f64 = 1.62;
-/// What the spot check without the Bridge pack tests, for the reply's notes.
 const TESTFORBLOCK_NOTE: &str = "The Bridge pack is not active, so testforblock checked the \
      spot instead of a raycast: the blocks at the legs and head and up to 3 blocks ahead at both \
      heights must be air. Passable blocks such as grass or water count as in the way too.";
-/// Where entities go: moved below the world instead of killed, so nothing dies in view.
 const VOID_Y: i32 = -400;
-/// The player fields the default reply keeps: where it stands and faces, its health and its
-/// selected slot.
 const PLAYER_FIELDS: [&str; 7] = [
     "source",
     "dimension",
@@ -52,7 +40,6 @@ const PLAYER_FIELDS: [&str; 7] = [
     "selectedSlot",
 ];
 
-/// A place to stand: feet position, optional rotation and dimension.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Place {
@@ -68,7 +55,6 @@ pub struct Place {
 }
 
 impl Place {
-    /// The `re_mcp:player_set` spec: a Script API teleport, which writes nothing to chat.
     fn bridge_spec(&self) -> Result<String> {
         let mut spec = vec![
             format!("x={}", number(self.x)),
@@ -85,7 +71,6 @@ impl Place {
         quoted(&spec.join(";"))
     }
 
-    /// The `/tp` line, for worlds without the Bridge pack; the game shows it in chat.
     fn command(&self) -> Result<String> {
         let mut tp = format!(
             "tp @s {} {} {}",
@@ -170,22 +155,17 @@ pub struct SceneResetArgs {
     hotbar: Option<u8>,
     perspective: Option<String>,
     settle_ms: Option<u64>,
-    /// Swap the hotbar slot and back and walk a block and back, so the held item animates.
     warm_up: Option<bool>,
-    /// Reply with every step's command and output and the whole player.
     #[serde(default)]
     verbose: bool,
 }
 
-/// Named spots of one world, as stored in `scenes/<folder>.json` in the agent directory.
 #[derive(Default, Deserialize, Serialize)]
 struct Spots {
     world: String,
     spots: BTreeMap<String, Place>,
 }
 
-/// A namespaced id such as `minecraft:zombie` or `speed`: nothing a command could read as
-/// another argument.
 fn identifier(text: &str) -> Result<&str> {
     let text = text.trim();
     let valid = !text.is_empty()
@@ -209,7 +189,6 @@ fn one_of<'a>(field: &str, value: &'a str, allowed: &[&str]) -> Result<&'a str> 
     }
 }
 
-/// The commands `scene_reset` runs after the teleport, in order, each with its step.
 fn commands(args: &SceneResetArgs) -> Result<Vec<(&'static str, String)>> {
     let mut steps = Vec::new();
     match &args.clear_entities {
@@ -298,19 +277,12 @@ fn commands(args: &SceneResetArgs) -> Result<Vec<(&'static str, String)>> {
     Ok(steps)
 }
 
-/// Whether a command only removes things, so a failure means there was nothing to remove: no
-/// entity to move, no effect to clear, an empty inventory. The game's message for that is in
-/// the player's language, so the command, not the message, decides.
 fn may_find_nothing(command: &str) -> bool {
     command.starts_with("tp @e[") || command == "effect @s clear" || command == "clear @s"
 }
 
-/// The status a command the game cannot parse or does not know answers with: i32::MIN on the
-/// public 1.26.62 build, where a command that finds nothing answers with another negative status.
 const SYNTAX_ERROR: i64 = -2_147_483_648;
 
-/// Run the commands in order. A selector that matched nothing, or a command that only removes
-/// things and found nothing, is fine; any other failure stops the run and names the step.
 fn run(world: &World, commands: &[(&'static str, String)], report: &mut Vec<Value>) -> Result<()> {
     for (step, command) in commands {
         let body = world.raw(command)?;
@@ -339,8 +311,6 @@ fn run(world: &World, commands: &[(&'static str, String)], report: &mut Vec<Valu
     Ok(())
 }
 
-/// Teleport the player: with the Bridge pack through the Script API, which writes nothing to
-/// chat, else with `/tp`.
 fn teleport(world: &World, place: &Place, report: &mut Vec<Value>) -> Result<()> {
     if !world.bridge(true)? {
         return run(world, &[("teleport", place.command()?)], report);
@@ -356,14 +326,12 @@ fn teleport(world: &World, place: &Place, report: &mut Vec<Value>) -> Result<()>
     Ok(())
 }
 
-/// The player's feet: its location, else its eye lowered by [`EYE_HEIGHT`].
 fn feet_of(player: &Value) -> Option<[f64; 3]> {
     let point = |at: &Value| Some([at["x"].as_f64()?, at["y"].as_f64()?, at["z"].as_f64()?]);
     point(&player["location"])
         .or_else(|| point(&player["eye"]).map(|[x, y, z]| [x, y - EYE_HEIGHT, z]))
 }
 
-/// "legs are" or "head is", for a check height.
 fn body_part(height: f64) -> (&'static str, &'static str) {
     if height < 1.0 {
         ("legs", "are")
@@ -372,9 +340,6 @@ fn body_part(height: f64) -> (&'static str, &'static str) {
     }
 }
 
-/// Problems with where the player stands: inside a block, in water, or a block within
-/// [`CLEAR_AHEAD`] blocks ahead. The Bridge pack's raycast finds solid blocks; without it,
-/// testforblock finds every block that is not air.
 fn check_spot(world: &World, player: &Value, notes: &mut Vec<String>) -> Result<Vec<String>> {
     let (Some(feet), Some(yaw)) = (feet_of(player), player["yaw"].as_f64()) else {
         notes.push(
@@ -402,7 +367,6 @@ fn check_spot(world: &World, player: &Value, notes: &mut Vec<String>) -> Result<
     Ok(problems)
 }
 
-/// The spot check with the Bridge pack's raycast from the legs and the head.
 fn raycast_problems(world: &World, [x, y, z]: [f64; 3], yaw: f64) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     let [dx, _, dz] = direction(yaw, 0.0);
@@ -443,9 +407,6 @@ fn raycast_problems(world: &World, [x, y, z]: [f64; 3], yaw: f64) -> Result<Vec<
     Ok(problems)
 }
 
-/// The spot check with `testforblock <cell> air`: the cells at the legs and the head, then
-/// one per block ahead up to [`CLEAR_AHEAD`] at both heights. A reply that does not name the
-/// block goes to `notes` instead.
 fn testforblock_problems(
     world: &World,
     [x, y, z]: [f64; 3],
@@ -489,7 +450,6 @@ fn testforblock_problems(
     Ok(problems)
 }
 
-/// When something under `path` last changed: `level.dat` and the files in `db`.
 fn last_change(path: &Path) -> Option<SystemTime> {
     let modified = |path: PathBuf| fs::metadata(path).and_then(|meta| meta.modified()).ok();
     let db = fs::read_dir(path.join("db"))
@@ -500,7 +460,6 @@ fn last_change(path: &Path) -> Option<SystemTime> {
     db.chain(modified(path.join("level.dat"))).max()
 }
 
-/// The world `key` names, or else the world the game wrote last: the open one.
 fn scene_world(shared: &Path, key: Option<&str>) -> Result<WorldFolder> {
     if let Some(key) = key {
         return worlds::find(shared, key);
@@ -672,7 +631,6 @@ impl Session {
             }
         }
         if args.warm_up.unwrap_or(true) {
-            // The warm-up puts the player back where it stood, so the spot holds.
             let mut report = drivers::warm_up(self);
             report["step"] = "warm_up".into();
             report["ok"] = report["done"].clone();
@@ -705,7 +663,6 @@ impl Session {
     }
 }
 
-/// What a scene_reset did, for its reply.
 struct Reset {
     world: Value,
     spot: Option<Place>,
@@ -716,10 +673,6 @@ struct Reset {
 }
 
 impl Reset {
-    /// `{ok, spot_problems, player, warm_up, notes}`: the player afterwards (where it stands
-    /// and faces, health, selected slot and the perspective set) and the warm-up as `{done,
-    /// detail}`. A failed step never gets here: it stops the call with an error. `verbose` adds
-    /// the world, the spot, every step and the whole player.
     fn reply(self, verbose: bool) -> Value {
         let step = |name: &str| self.steps.iter().find(|step| step["step"] == name);
         let perspective = step("perspective").map(|step| step["perspective"].clone());
@@ -837,8 +790,6 @@ mod tests {
         assert!(commands(&args(json!({"clear_entities": ["minecraft:player"]}))).is_err());
     }
 
-    /// A reset as the game answers a typical call: teleport, clear_entities, time, weather,
-    /// gamemode, give, hotbar, perspective and warm_up.
     fn typical_reset() -> Reset {
         let (world, _) = fake::game(|line| {
             if line.starts_with("tp @e") {
@@ -978,7 +929,6 @@ mod tests {
 
     #[test]
     fn removing_nothing_passes_in_any_language() {
-        // Each removal fails with a localized "nothing there" message; a typo still fails.
         let (world, _) = fake::game(|line| match line {
             "effect @s clear" => fake::failure("Konnte keine Effekte entfernen"),
             "clear @s" => fake::failure("Inventar ist leer"),
@@ -1033,7 +983,6 @@ mod tests {
             "testforblock -290 64 -147 air" => fake::failure("Hors du monde"),
             _ => json!({"statusCode": 0, "statusMessage": "Successfully found the block."}),
         });
-        // Only commands answered: the eye, 1.62 above the feet at y 63, facing south (+z).
         let player = json!({"eye": {"x": -289.5, "y": 64.62, "z": -146.5}, "yaw": 0});
         let mut notes = Vec::new();
         let problems = check_spot(&world, &player, &mut notes).unwrap();

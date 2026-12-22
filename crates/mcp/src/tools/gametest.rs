@@ -1,5 +1,3 @@
-//! The `gametest` toolset: GameTest simulated players and test runs.
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -143,7 +141,6 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
-/// `gametest_server`'s schema: one run's options at the top level, or `runs` of them.
 fn server_properties() -> Value {
     let mut run = json!({
         "packs": { "type": "array", "items": { "type": "string" }, "description": "Behavior and resource pack folders to load and apply to the world; each manifest says which kind" },
@@ -175,7 +172,6 @@ fn server_properties() -> Value {
     properties
 }
 
-/// Copy `extra`'s fields into `target`.
 fn merge(target: &mut Value, extra: &Value) {
     if let (Some(target), Some(extra)) = (target.as_object_mut(), extra.as_object()) {
         target.extend(

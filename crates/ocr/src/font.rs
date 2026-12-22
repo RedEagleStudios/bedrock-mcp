@@ -1,5 +1,3 @@
-//! The game's pixel fonts as glyph bitmaps on their own pixel grid (1 font pixel = 1 cell).
-
 use std::{
     collections::HashSet,
     fs,
@@ -10,28 +8,19 @@ use ttf_parser::{Face, OutlineBuilder};
 
 use crate::Error;
 
-/// Font files under the game directory; only the pixel fonts are kept (`Minecraft*`,
-/// `Mojangles*`), the Noto fonts are vector fonts without a pixel grid.
 const FONT_DIRS: [&str; 2] = ["data/fonts", "data/gui/dist/hbui/fonts"];
 
-/// A pixel font has at most this many grid cells per em; finer "grids" are vector shapes.
 const MAX_CELLS_PER_EM: u32 = 32;
 
-/// One glyph: ink cells row-major, rows counted downward from the baseline
-/// (row 0 is the first row below it, row -1 the last row above it).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Glyph {
     pub ch: char,
     pub width: usize,
     pub height: usize,
-    /// Baseline-relative row of the first ink row.
     pub top: i32,
-    /// Columns from the pen position to the first ink column.
     pub lead: i32,
-    /// Columns from this pen position to the next.
     pub advance: i32,
     pub bits: Vec<bool>,
-    /// The ink cells as `(row, col)`, row-major.
     pub ink: Vec<(u16, u16)>,
 }
 
@@ -66,24 +55,19 @@ impl Glyph {
     }
 }
 
-/// One font's glyphs.
 #[derive(Clone, Debug)]
 pub(crate) struct Font {
     pub name: String,
     pub glyphs: Vec<Glyph>,
-    /// Advance of a space in cells.
     pub space: i32,
 }
 
-/// The pixel fonts text is matched against.
 #[derive(Clone, Debug, Default)]
 pub struct Fonts {
     pub(crate) fonts: Vec<Font>,
 }
 
 impl Fonts {
-    /// The pixel fonts of a game installation (`<game>/data/fonts`, the OreUI fonts in
-    /// `<game>/data/gui/dist/hbui/fonts`).
     pub fn load(game_dir: &Path) -> Result<Self, Error> {
         let mut paths: Vec<PathBuf> = Vec::new();
         for dir in FONT_DIRS {
@@ -113,7 +97,6 @@ impl Fonts {
         Ok(fonts)
     }
 
-    /// Pixel fonts from these files, in this order of preference; vector fonts are skipped.
     pub fn from_files(paths: &[PathBuf]) -> Result<Self, Error> {
         let mut fonts = Self::default();
         for path in paths {
@@ -127,14 +110,12 @@ impl Fonts {
         Ok(fonts)
     }
 
-    /// Add a font unless an earlier one has the same glyphs.
     pub(crate) fn push(&mut self, font: Font) {
         if !self.fonts.iter().any(|known| known.glyphs == font.glyphs) {
             self.fonts.push(font);
         }
     }
 
-    /// Names of the loaded fonts.
     pub fn names(&self) -> Vec<&str> {
         self.fonts.iter().map(|font| font.name.as_str()).collect()
     }
@@ -144,7 +125,6 @@ impl Fonts {
     }
 }
 
-/// `Minecraft-Seven-66398119c2c20ee73019` → `Minecraft-Seven` (drops the bundler's hash).
 fn font_name(stem: &str) -> String {
     match stem.rsplit_once('-') {
         Some((name, hash)) if hash.len() >= 16 && hash.chars().all(|c| c.is_ascii_hexdigit()) => {
@@ -154,7 +134,6 @@ fn font_name(stem: &str) -> String {
     }
 }
 
-/// Characters to build templates for, most likely first: an identical later bitmap is dropped.
 fn charset() -> impl Iterator<Item = char> {
     ('A'..='Z')
         .chain('a'..='z')
@@ -194,7 +173,6 @@ impl OutlineBuilder for Outline {
 }
 
 impl Outline {
-    /// Nonzero winding number test.
     fn contains(&self, x: f32, y: f32) -> bool {
         let mut winding = 0i32;
         for contour in &self.contours {
@@ -216,8 +194,6 @@ impl Outline {
     }
 }
 
-/// The grid offset of `values` for cell size `unit`, if nearly all lie on it. 90% rather
-/// than all: `Minecraft-Ten` puts a few punctuation points on half cells.
 fn grid_offset(values: &[i32], unit: i32, tolerance: i32) -> Option<i32> {
     let mut counts = std::collections::HashMap::<i32, usize>::new();
     for value in values {
@@ -239,7 +215,6 @@ fn grid_offset(values: &[i32], unit: i32, tolerance: i32) -> Option<i32> {
 }
 
 impl Font {
-    /// Rasterize a pixel font at one cell per font pixel; `None` for vector fonts.
     pub(crate) fn parse(name: &str, data: &[u8]) -> Option<Self> {
         let face = Face::parse(data, 0).ok()?;
         let upm = i32::from(face.units_per_em());
@@ -299,8 +274,6 @@ impl Font {
     }
 }
 
-/// Sample the outline at cell centres: column `i` spans font x `[ox + i·u, ox + (i+1)·u)`,
-/// row `j` spans font y `[oy - (j+1)·u, oy - j·u)`.
 fn rasterize(ch: char, outline: &Outline, advance: i32, u: f32, ox: f32, oy: f32) -> Option<Glyph> {
     let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
     for (x, y) in outline.points() {
@@ -347,7 +320,6 @@ fn rasterize(ch: char, outline: &Outline, advance: i32, u: f32, ox: f32, oy: f32
 pub(crate) mod tests {
     use super::*;
 
-    /// A glyph from rows of `#`/`.`, its last row `bottom` rows below the baseline row -1.
     pub fn glyph(ch: char, rows: &[&str], bottom: i32) -> Glyph {
         let width = rows[0].len();
         let bits: Vec<bool> = rows
@@ -382,7 +354,6 @@ pub(crate) mod tests {
 
     #[test]
     fn rasterizes_a_square_outline_into_cells() {
-        // A 2×3-cell bar standing on the baseline, cells of 100 units offset by 50.
         let outline = Outline {
             contours: vec![vec![
                 (50.0, 0.0),

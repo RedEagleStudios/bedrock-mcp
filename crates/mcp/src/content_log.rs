@@ -1,9 +1,4 @@
-//! Reads the content log: pack and script errors and warnings
-//! (https://learn.microsoft.com/en-us/minecraft/creator/documents/contenterrorlog). That page
-//! does not describe the file, so the format here is what the code parses: one file per game
-//! session (`logs/ContentLog<start>_<n>.txt`), entries `HH:MM:SS[Area][level]-message`
-//! separated by a blank line. The code expects the game to write in buffered chunks, so a
-//! read can end mid-entry; a cursor only advances past entries whose separator has arrived.
+// https://learn.microsoft.com/en-us/minecraft/creator/documents/contenterrorlog
 
 use std::{
     collections::{HashMap, HashSet},
@@ -17,7 +12,6 @@ use serde_json::{Value, json};
 
 use crate::error::{Result, bail};
 
-/// Longest read per call; later entries come with the next cursor.
 const MAX_READ: u64 = 4 << 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -52,7 +46,6 @@ impl Entry {
     }
 }
 
-/// A position in one content log: `file name` + byte offset, encoded as `name@offset`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cursor {
     pub file: String,
@@ -80,7 +73,6 @@ impl Cursor {
     }
 }
 
-/// Complete entries in `data` and how many bytes they span (through their separator).
 pub fn parse_entries(data: &[u8]) -> (Vec<Entry>, usize) {
     let mut entries = Vec::new();
     let mut current: Vec<String> = Vec::new();
@@ -103,8 +95,6 @@ pub fn parse_entries(data: &[u8]) -> (Vec<Entry>, usize) {
     (entries, consumed)
 }
 
-/// Entries after `cursor` in the newest content log (`logs` is newest first). A cursor for
-/// another file (an older session) reads the newest file from its start.
 pub fn read(
     logs: &[impl AsRef<Path>],
     cursor: Option<&Cursor>,
@@ -137,11 +127,8 @@ pub fn read(
     ))
 }
 
-/// Distinct values kept per placeholder in a summary group.
 const SUMMARY_SAMPLES: usize = 5;
 
-/// A message's first line with its variable parts (quoted text, paths, ids, numbers) replaced
-/// by `*`, and those parts in order.
 fn template(message: &str) -> (String, Vec<String>) {
     let mut pattern = String::new();
     let mut values = Vec::new();
@@ -157,7 +144,6 @@ fn template(message: &str) -> (String, Vec<String>) {
             && let Some(end) = rest[1..].find(first)
         {
             let after = &rest[end + 2..];
-            // A closing quote followed by a letter is an apostrophe ("doesn't").
             if after
                 .chars()
                 .next()
@@ -187,7 +173,6 @@ fn template(message: &str) -> (String, Vec<String>) {
     (pattern, values)
 }
 
-/// A number, a path or a namespaced or dotted identifier.
 fn is_value(word: &str) -> bool {
     let separated = word
         .char_indices()
@@ -202,9 +187,6 @@ fn is_value(word: &str) -> bool {
                 .all(|c| c.is_alphanumeric() || "_-/:.".contains(c))
 }
 
-/// Group `(area, level, message)` entries whose messages differ only in their variable parts.
-/// Groups come most frequent first: `{level, area, pattern, count, values, example}`, where
-/// values lists, per `*` in pattern, how many distinct values it took and a few of them.
 pub fn summarize<'a>(entries: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) -> Vec<Value> {
     struct Group<'a> {
         key: (&'a str, &'a str, String),

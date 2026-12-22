@@ -1,13 +1,3 @@
-//! Optional unstable layer loaded into `Minecraft.Windows.exe`.
-//!
-//! It reaches game internals through vtables found by class name in the
-//! game's RTTI (see the `rtti` crate), or on a build without RTTI for a class,
-//! by the string anchors in `rtti::anchors`; never by hard-coded addresses. Each
-//! capability resolves, checks its vtable layout and installs itself on its
-//! own; it reports `pending` until a live call confirms it and `active`
-//! afterwards. A capability that cannot resolve on this build stays off
-//! without affecting the others or the stable agent.
-
 #![cfg(windows)]
 
 mod camera;
@@ -38,14 +28,11 @@ use windows_sys::Win32::{
 
 static BUILD: OnceLock<Build> = OnceLock::new();
 
-/// Set to `1` in the game's environment to ignore RTTI and find every class
-/// by string anchors, as on a build without RTTI.
 const ANCHORS_ONLY: &str = "BEDROCK_MCP_UNSTABLE_ANCHORS_ONLY";
 
-/// Windows `DllMain`: start the unstable layer on first load.
-///
-/// # Safety
-/// Called by the Windows loader with a valid module handle.
+/** # Safety
+ * Called by the Windows loader with a valid module handle.
+ */
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *mut c_void) -> i32 {
     if reason != DLL_PROCESS_ATTACH {
@@ -67,7 +54,6 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *
     1
 }
 
-/// PE timestamp and image size of the game executable.
 fn identity(base: *const u8) -> (u32, u32) {
     // SAFETY: `base` is the game module's mapped headers.
     let header = unsafe { std::slice::from_raw_parts(base, 4096) };

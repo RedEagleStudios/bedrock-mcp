@@ -1,6 +1,3 @@
-//! The `automation` toolset: Bedrock's WebSocket automation session, commands, chat, events
-//! and waits.
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -298,8 +295,6 @@ struct NamesArgs {
     names: Vec<String>,
 }
 
-/// What a world without the Bridge pack still does and what it loses, for the agent to weigh
-/// against the test at hand.
 const WITHOUT_BRIDGE: &str = "The Bridge pack is not active in this world. Without it, \
     single-player tests run on native reads and vanilla commands (cheats on): player state, \
     health, hits and kills, spawning, tags, scoreboards, world info and entity properties work. \
@@ -347,7 +342,6 @@ fn status(session: &Session) -> Value {
     })
 }
 
-/// The command line to send, without its leading `/`.
 fn command_line(command: &str) -> Result<&str> {
     let line = command.trim().trim_start_matches('/');
     if line.is_empty() {
@@ -385,7 +379,6 @@ fn run_command(world: &World, line: &str) -> Result<Value> {
     }))
 }
 
-/// Whether a command line is `reload all`, which reopens the world.
 fn reopens_world(line: &str) -> bool {
     let mut words = line.split_whitespace();
     words
@@ -396,7 +389,6 @@ fn reopens_world(line: &str) -> bool {
             .is_some_and(|word| word.eq_ignore_ascii_case("all"))
 }
 
-/// Event names as the game spells them: a letter, then letters, digits or underscores.
 fn check_names(names: &[String]) -> Result<()> {
     if names.is_empty() {
         bail!("Pass at least one event name.");
@@ -464,7 +456,6 @@ fn unsubscribe(session: &Session, args: NamesArgs) -> Result<Value> {
     }))
 }
 
-/// A place to stand: feet position, rotation and dimension.
 fn place_schema(description: &str) -> Value {
     describe(
         object(

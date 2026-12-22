@@ -1,6 +1,3 @@
-//! `game_reload`: bring edited packs into the game, `/reload all`, wait for the world to come
-//! back and report the content log entries the reload produced as diagnostics.
-
 use std::{
     env,
     io::{self, Read},
@@ -29,16 +26,12 @@ use crate::{
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(90);
 const DEFAULT_SETTLE: Duration = Duration::from_secs(3);
 const MAX_SETTLE: Duration = Duration::from_secs(30);
-/// How long the world gets to close after `/reload all` before the wait for it to reopen.
 const CLOSE_WINDOW: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(250);
 const RGL_TIMEOUT: Duration = Duration::from_secs(300);
-/// Lines of rgl's output kept in the reply.
 const RGL_TAIL: usize = 30;
 const LIVE_BATCH: u32 = 512;
-/// Live batches read after the reload, so a flooding pack cannot stall the call.
 const MAX_LIVE_BATCHES: usize = 64;
-/// rgl reads the game's data folder from this variable where it cannot find it itself.
 const COM_MOJANG: &str = "COM_MOJANG";
 
 #[derive(Deserialize)]
@@ -54,13 +47,11 @@ pub struct ReloadArgs {
     settle_ms: Option<u64>,
 }
 
-/// Where the content log continues after the reload.
 enum LogMark {
     Live(u64),
     File(Option<Cursor>),
 }
 
-/// An entry read back, owned.
 struct ReadEntry {
     area: String,
     level: String,
@@ -95,7 +86,6 @@ impl Session {
                 body["statusMessage"].as_str().unwrap_or("no message")
             );
         }
-        // The reloaded world may have gained or lost the pack.
         world.forget_bridge();
         let timeout = args
             .timeout_ms
@@ -150,8 +140,6 @@ impl Session {
         }))
     }
 
-    /// The live sequence number when the unstable layer's content log works, else the end
-    /// of the content log file.
     fn log_mark(&mut self, notes: &mut Vec<String>) -> Result<LogMark> {
         if self.unstable_capability("content_log", notes) {
             match self.live_log_end() {
@@ -164,7 +152,6 @@ impl Session {
         Ok(LogMark::File(self.content_log_end()?))
     }
 
-    /// Entries after `mark`, and where they came from.
     fn log_since(
         &mut self,
         mark: LogMark,
@@ -224,7 +211,6 @@ impl Session {
         }
     }
 
-    /// Wait for the world to close and open again; false when it was not back in time.
     fn wait_reopened(&mut self, timeout: Duration, notes: &mut Vec<String>) -> Result<bool> {
         let clock = Arc::clone(&self.clock);
         let started = clock.now();
@@ -255,8 +241,6 @@ impl Session {
     }
 }
 
-/// Run `rgl run` in the project when rgl is installed, else copy its pack folders over the
-/// installed ones. Returns the installed packs and rgl's report (null without rgl).
 fn sync_project(
     project: &Path,
     shared: &Path,
@@ -287,7 +271,6 @@ fn sync_project(
     }
 }
 
-/// `rgl run` in `project`, bounded by [`RGL_TIMEOUT`]; None when rgl is not installed.
 fn run_rgl(project: &Path, shared: &Path, notes: &mut Vec<String>) -> Result<Option<Value>> {
     let began = Instant::now();
     let mut command = Command::new("rgl");
@@ -343,7 +326,6 @@ fn run_rgl(project: &Path, shared: &Path, notes: &mut Vec<String>) -> Result<Opt
         }
         thread::sleep(POLL);
     };
-    // Filters may leave children holding the pipes open; take what arrived shortly after.
     let mut text = String::new();
     while let Ok(part) = output.recv_timeout(Duration::from_secs(2)) {
         text.push_str(&part);
@@ -371,8 +353,6 @@ fn run_rgl(project: &Path, shared: &Path, notes: &mut Vec<String>) -> Result<Opt
     }
 }
 
-/// The folders diagnostics resolve against: each source, or the installed copy when rgl
-/// built it, since the game ran rgl's output.
 fn roots(targets: &[Target]) -> Vec<PackRoot> {
     targets
         .iter()
@@ -388,7 +368,6 @@ fn roots(targets: &[Target]) -> Vec<PackRoot> {
         .collect()
 }
 
-/// Text without terminal colour codes (`ESC [ ... m`), which rgl prints even into a pipe.
 fn strip_colors(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars();

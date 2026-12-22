@@ -1,5 +1,3 @@
-//! Game files: global resource packs, the debug log filter, skin packs and the embedded packs.
-
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -191,14 +189,12 @@ impl Session {
     }
 }
 
-/// What [`install_packs`] did: an entry per pack, and whether it added or updated any.
 struct Installed {
     report: Vec<Value>,
     added: bool,
     updated: bool,
 }
 
-/// Write each pack that is missing or outdated in `dev`, unless `check`, and report each.
 fn install_packs(packs: &[embedded::EmbeddedPack], dev: &Path, check: bool) -> Result<Installed> {
     let mut done = Installed {
         report: Vec::new(),
@@ -247,7 +243,6 @@ mod tests {
         let dir = TestDir::new("files-install");
         let dev = dir.path().join("development_behavior_packs");
         let packs = std::slice::from_ref(&PACK);
-        // A check writes nothing.
         let checked = install_packs(packs, &dev, true).unwrap();
         assert_eq!(checked.report[0]["status"], "missing");
         assert_eq!(checked.report[0]["written"], false);
@@ -258,7 +253,6 @@ mod tests {
         assert_eq!(first.report[0]["before"], "missing");
         assert_eq!(first.report[0]["written"], true);
         assert_eq!(first.report[0]["uuid"], "u-1");
-        // Installed and current: left alone.
         let again = install_packs(packs, &dev, false).unwrap();
         assert!(!again.added && !again.updated);
         assert_eq!(again.report[0]["status"], "current");

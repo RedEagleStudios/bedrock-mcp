@@ -1,24 +1,17 @@
-//! Candidate text lines: pixels clearly brighter (or darker) than their surroundings,
-//! grouped into connected components and then into rows of similar height.
-
-/// Luma difference from the local mean that marks a text pixel.
 const CONTRAST: i32 = 40;
 
-/// A luma plane.
 pub(crate) struct Plane {
     pub width: usize,
     pub height: usize,
     pub luma: Vec<u8>,
 }
 
-/// Bright text on a darker background, or dark text on a lighter one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Polarity {
     Light,
     Dark,
 }
 
-/// Inclusive-exclusive pixel box.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Box2 {
     pub x0: usize,
@@ -52,7 +45,6 @@ impl Box2 {
     }
 }
 
-/// A connected component of text-like pixels.
 #[derive(Clone, Debug)]
 pub(crate) struct Component {
     pub bounds: Box2,
@@ -60,22 +52,18 @@ pub(crate) struct Component {
     pub polarity: Polarity,
 }
 
-/// A row of components that may be one line of text.
 #[derive(Clone, Debug)]
 pub(crate) struct Candidate {
     pub bounds: Box2,
     pub polarity: Polarity,
-    /// Component labels (the values of `Detection::labels` on its pixels).
     pub labels: Vec<u32>,
 }
 
 pub(crate) struct Detection {
-    /// Per pixel: 0 for none, else 1 + the component index.
     pub labels: Vec<u32>,
     pub candidates: Vec<Candidate>,
 }
 
-/// Sum of luma over `[0,x)×[0,y)` at `(y·(w+1) + x)`.
 fn integral(width: usize, height: usize, value: impl Fn(usize) -> u32) -> Vec<u32> {
     let w = width + 1;
     let mut sums = vec![0u32; w * (height + 1)];
@@ -89,10 +77,6 @@ fn integral(width: usize, height: usize, value: impl Fn(usize) -> u32) -> Vec<u3
     sums
 }
 
-/// Per pixel 1 (light text), 2 (dark text) or 0, against the mean of a square window.
-/// A first pass marks pixels far from the plain window mean; the second compares against
-/// the mean of the unmarked pixels only, so the background next to bright (dark) text is
-/// not itself marked dark (bright) by contrast with the text.
 fn classify(plane: &Plane, radius: usize) -> Vec<u8> {
     let (width, height) = (plane.width, plane.height);
     let w = width + 1;
@@ -138,7 +122,6 @@ fn classify(plane: &Plane, radius: usize) -> Vec<u8> {
     out
 }
 
-/// 8-connected components of equal non-zero classes.
 fn components(plane: &Plane, classes: &[u8]) -> (Vec<u32>, Vec<Component>) {
     let (w, h) = (plane.width, plane.height);
     let mut labels = vec![0u32; w * h];
@@ -189,7 +172,6 @@ fn components(plane: &Plane, classes: &[u8]) -> (Vec<u32>, Vec<Component>) {
     (labels, found)
 }
 
-/// Whether a component can be (part of) a glyph.
 fn glyph_like(component: &Component, max_height: usize) -> bool {
     let b = component.bounds;
     let (w, h) = (b.width(), b.height());
@@ -200,11 +182,9 @@ fn glyph_like(component: &Component, max_height: usize) -> bool {
         && !(w >= 12 * h.max(1) && w > 40)
         && !(h >= 12 * w.max(1) && h > 40)
         && !(fill > 0.92 && w.min(h) > 16)
-        // Button frames and outlines: large and nearly empty.
         && !(fill < 0.15 && w.min(h) > 30)
 }
 
-/// Whether two components sit on one text row, close enough to be one line.
 fn same_line(a: &Box2, b: &Box2) -> bool {
     let (ha, hb) = (a.height() as f32, b.height() as f32);
     let (big, small) = (ha.max(hb), ha.min(hb));
@@ -219,8 +199,6 @@ fn same_line(a: &Box2, b: &Box2) -> bool {
     gap <= 1.3 * big && gap >= -0.5 * big
 }
 
-/// Find text-line candidates in `plane`. `reference_height` (the full screenshot height)
-/// sizes the background window so a cropped region classifies like the whole screen.
 pub(crate) fn detect(plane: &Plane, reference_height: usize) -> Detection {
     let radius = (reference_height / 60).clamp(16, 40);
     let classes = classify(plane, radius);
@@ -287,8 +265,6 @@ pub(crate) fn detect(plane: &Plane, reference_height: usize) -> Detection {
     Detection { labels, candidates }
 }
 
-/// Split a group whose components stack in several rows (one tall or misplaced component
-/// can chain neighbouring lines together) at gaps between component centres.
 fn split_rows(mut members: Vec<usize>, components: &[Component]) -> Vec<Vec<usize>> {
     let mut heights: Vec<usize> = members
         .iter()
@@ -319,9 +295,6 @@ fn split_rows(mut members: Vec<usize>, components: &[Component]) -> Vec<Vec<usiz
     rows
 }
 
-/// Whether a small group `mark` belongs to the line `line`: a dot just above it (i, j over
-/// lowercase words), or a glyph part too short to overlap its neighbours enough (the stem
-/// of a "!" after lowercase letters).
 fn satellite_of(mark: &Box2, line: &Box2) -> bool {
     let lh = line.height() as f32;
     let gap = (mark.x0 as f32 - line.x1 as f32).max(line.x0 as f32 - mark.x1 as f32);
@@ -336,7 +309,6 @@ fn satellite_of(mark: &Box2, line: &Box2) -> bool {
         && gap <= 0.6 * lh
 }
 
-/// Fold groups of one or two components into the line they belong to (see [`satellite_of`]).
 fn merge_satellites(candidates: &mut Vec<Candidate>) {
     candidates.sort_by_key(|c| std::cmp::Reverse(c.bounds.height()));
     let mut i = candidates.len();
@@ -359,8 +331,6 @@ fn merge_satellites(candidates: &mut Vec<Candidate>) {
             });
         if let Some(j) = host {
             let mark = candidates.swap_remove(i);
-            // swap_remove moved the last candidate to i; the host index stays valid
-            // unless the host was that last one.
             let j = if j == candidates.len() { i } else { j };
             candidates[j].bounds = candidates[j].bounds.union(&mark.bounds);
             candidates[j].labels.extend(mark.labels);

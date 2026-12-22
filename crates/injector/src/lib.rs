@@ -1,11 +1,3 @@
-//! Loading a DLL into a running Windows process: the DLL's path is written into the target
-//! and `LoadLibraryW` runs on a remote thread. `bedrock-inject.exe` wraps this for Wine;
-//! bedrock-mcp on Windows calls it in-process.
-//!
-//! Failures carry the injector's exit code: 3 process not found, 4 OpenProcess failed,
-//! 5 writing the path failed, 6 the remote thread failed to start, 7 LoadLibraryW returned
-//! null, 8 loading timed out.
-
 #[cfg(windows)]
 pub use windows::{Failure, find_process, inject};
 
@@ -37,14 +29,12 @@ mod windows {
 
     const LOAD_TIMEOUT_MS: u32 = 30_000;
 
-    /// An exit code and a message.
     pub type Failure = (i32, String);
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(Some(0)).collect()
     }
 
-    /// Closes a handle when dropped.
     struct Handle(HANDLE);
 
     impl Drop for Handle {
@@ -53,7 +43,6 @@ mod windows {
         }
     }
 
-    /// The text of a NUL-terminated UTF-16 buffer.
     fn text(buffer: &[u16]) -> String {
         let length = buffer
             .iter()
@@ -62,12 +51,10 @@ mod windows {
         String::from_utf16_lossy(&buffer[..length])
     }
 
-    /// The last component of a Windows, NT (`\??\Z:\...`) or Unix path.
     fn basename(path: &str) -> &str {
         path.rsplit(['\\', '/']).next().unwrap_or(path)
     }
 
-    /// Every process as `(pid, executable name)`.
     fn processes() -> Vec<(u32, String)> {
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         if snapshot == INVALID_HANDLE_VALUE {
@@ -85,7 +72,6 @@ mod windows {
         found
     }
 
-    /// The path of the main module of process `pid`, the first module its loader lists.
     fn main_module(pid: u32) -> Option<String> {
         let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid) };
         if snapshot == INVALID_HANDLE_VALUE {
@@ -97,9 +83,6 @@ mod windows {
         (unsafe { Module32FirstW(snapshot, &mut entry) } != 0).then(|| text(&entry.szExePath))
     }
 
-    /// The pid of the first process whose executable is named `name` (case-insensitive). A
-    /// process started from an unusual path (an NT path, or an image a launcher mapped from
-    /// elsewhere) can list no executable name; its main module's name is checked then.
     pub fn find_process(name: &str) -> Option<u32> {
         let all = processes();
         all.iter()
@@ -115,7 +98,6 @@ mod windows {
             .map(|(pid, _)| *pid)
     }
 
-    /// Load the DLL at the Windows path `dll` into process `pid`.
     pub fn inject(dll: &str, pid: u32) -> Result<(), Failure> {
         let access = PROCESS_CREATE_THREAD
             | PROCESS_QUERY_INFORMATION
@@ -152,7 +134,6 @@ mod windows {
             free(remote);
             return Err((5, "could not write the path into the target".into()));
         }
-        // kernel32 is mapped at the same address in every process of a session.
         let kernel32 = unsafe { GetModuleHandleW(wide("kernel32.dll").as_ptr()) };
         let Some(load_library) =
             (unsafe { GetProcAddress(kernel32, c"LoadLibraryW".as_ptr().cast()) })
@@ -180,7 +161,6 @@ mod windows {
         }
         let thread = Handle(thread);
         if unsafe { WaitForSingleObject(thread.0, LOAD_TIMEOUT_MS) } != WAIT_OBJECT_0 {
-            // The thread may still read the path; leaving it allocated avoids a use-after-free.
             return Err((8, "loading the DLL timed out".into()));
         }
         let mut module = 0u32;

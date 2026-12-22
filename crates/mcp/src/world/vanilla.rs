@@ -1,10 +1,3 @@
-//! Reads that vanilla commands answer when the bedrock-mcp Bridge pack is absent (the world
-//! needs cheats): tags, scoreboards, time, weather, game rules, entity properties and blocks.
-//!
-//! The game words its replies in the player's language. The parsers know the English texts of
-//! Mojang's vanilla `resource_pack/texts/en_US.lang` (bedrock-samples), cited at each one, and
-//! fail on any other form instead of guessing.
-
 use serde_json::{Map, Value, json};
 
 use super::{Target, World, dimension_id, number};
@@ -13,30 +6,16 @@ use crate::{
     error::{Error, Result, bail},
 };
 
-/// The selector radius around an entity's querytarget spot: under half the distance to the
-/// nearest other entity, so the spot holds only it, but at most [`MAX_LOCATE_RADIUS`]. A wide
-/// spot keeps a moving entity selected between re-reads.
 const MAX_LOCATE_RADIUS: f64 = 2.0;
-/// The smallest spot radius. querytarget prints positions to more decimals than [`number`]
-/// keeps, so the spot must stay wider than that rounding.
 const MIN_LOCATE_RADIUS: f64 = 0.05;
-/// The share of the distance to the nearest other entity that the spot radius takes.
 const LOCATE_SHARE: f64 = 0.45;
-/// querytarget gives a player's eye, which stands this high above its feet; selectors
-/// measure from the feet.
 const EYE_HEIGHT: f64 = 1.62;
-/// How many times in a row one read may find the entity gone from its spot and read the
-/// spot again before the call fails.
 const MAX_RELOCATIONS: usize = 5;
-/// Integer and float properties are searched in the 32-bit integer range.
 pub const PROPERTY_MIN: f64 = -2_147_483_648.0;
 pub const PROPERTY_MAX: f64 = 2_147_483_647.0;
-/// A float property between two integers is bisected to this precision.
 pub const PROPERTY_PRECISION: f64 = 0.001;
-/// `commands.generic.noTargetMatch`: a selector matched nothing.
 const NO_TARGETS: &str = "No targets matched selector";
 
-/// The failure for a reply in a form the parsers do not know.
 fn unknown_form(command: &str, message: &str) -> Error {
     Error::msg(format!(
         "/{command} answered {message:?}, which is not the English (en_US) reply bedrock-mcp \
@@ -45,7 +24,6 @@ fn unknown_form(command: &str, message: &str) -> Error {
     ))
 }
 
-/// The reply text without `§` formatting codes.
 fn plain(message: &str) -> String {
     let mut text = String::with_capacity(message.len());
     let mut chars = message.chars();
@@ -67,9 +45,6 @@ fn message(body: &Value) -> &str {
     body["statusMessage"].as_str().unwrap_or_default()
 }
 
-/// The tags in a `tag <one target> list` reply: `commands.tag.list.single.success`
-/// (`%1$s has %2$d tags: %3$s`) or `commands.tag.list.single.empty` (`%s has no tags`).
-/// Names can hold " has ", so the first split whose list has the stated count wins.
 pub fn parse_tag_list(message: &str) -> Option<Vec<String>> {
     let text = plain(message);
     let text = text.trim();
@@ -85,7 +60,6 @@ pub fn parse_tag_list(message: &str) -> Option<Vec<String>> {
     })
 }
 
-/// One objective of `scoreboard objectives list`.
 #[derive(Debug, PartialEq)]
 pub struct Objective {
     pub id: String,
@@ -93,7 +67,6 @@ pub struct Objective {
     pub criteria: String,
 }
 
-/// The lines of a reply, trimmed, without blank ones.
 fn lines(message: &str) -> Vec<String> {
     plain(message)
         .lines()
@@ -103,10 +76,6 @@ fn lines(message: &str) -> Vec<String> {
         .collect()
 }
 
-/// `scoreboard objectives list`: `commands.scoreboard.objectives.list.empty`, or
-/// `commands.scoreboard.objectives.list.count` (`Showing %1$d objective(s) on scoreboard:`)
-/// and one `commands.scoreboard.objectives.list.entry`
-/// (`- %1$s: displays as '%2$s' and is type '%3$s'`) per objective.
 pub fn parse_objectives(message: &str) -> Option<Vec<Objective>> {
     let lines = lines(message);
     let (header, entries) = lines.split_first()?;
@@ -134,7 +103,6 @@ pub fn parse_objectives(message: &str) -> Option<Vec<Objective>> {
     (objectives.len() == count).then_some(objectives)
 }
 
-/// One score of `scoreboard players list *`.
 #[derive(Debug, PartialEq)]
 pub struct Score {
     pub participant: String,
@@ -142,11 +110,6 @@ pub struct Score {
     pub score: i64,
 }
 
-/// `scoreboard players list *`: `commands.scoreboard.players.list.empty`, or per participant
-/// `commands.scoreboard.players.list.player.count` (`Showing %1$d tracked objective(s) for
-/// %2$s:`) and one `commands.scoreboard.players.list.player.entry` (`- %2$s: %1$d (%3$s)`:
-/// display name, score, objective id) per score, or
-/// `commands.scoreboard.players.list.player.empty` (`Player %1$s has no scores recorded`).
 pub fn parse_scores(message: &str) -> Option<Vec<Score>> {
     let lines = lines(message);
     if lines == ["There are no tracked players on the scoreboard"] {
@@ -187,8 +150,6 @@ pub fn parse_scores(message: &str) -> Option<Vec<Score>> {
     close(&mut current).then_some(scores)
 }
 
-/// A `time query` value: the reply's `data`, else `commands.time.query.<query>`
-/// (`Daytime is %d`, `Gametime is %d`, `Day is %d`).
 pub fn parse_time(query: &str, body: &Value) -> Option<i64> {
     if let Some(value) = body["data"].as_i64() {
         return Some(value);
@@ -206,8 +167,6 @@ pub fn parse_time(query: &str, body: &Value) -> Option<i64> {
         .ok()
 }
 
-/// The block a failed `testforblock` found: `commands.testforblock.failed.tile`
-/// (`The block at %d,%d,%d is %s (expected: %s).`), the block's display name.
 pub fn parse_testforblock(message: &str) -> Option<String> {
     let text = plain(message);
     let rest = text.trim().strip_prefix("The block at ")?;
@@ -216,8 +175,6 @@ pub fn parse_testforblock(message: &str) -> Option<String> {
     Some(block.to_owned())
 }
 
-/// `weather query`: `commands.weather.query` (`Weather state is: %s`) with
-/// `commands.weather.query.clear|rain|thunder`, as the Script API's `WeatherType` names them.
 pub fn parse_weather(message: &str) -> Option<&'static str> {
     match plain(message).trim().strip_prefix("Weather state is: ")? {
         "clear" => Some("Clear"),
@@ -227,10 +184,6 @@ pub fn parse_weather(message: &str) -> Option<&'static str> {
     }
 }
 
-/// `gamerule` without arguments. en_US.lang has no text for the list; the game prints
-/// `<rule> = <value>` pairs joined by `, `, so a reply in any other shape is refused.
-/// LeviLamina's `GameRuleCommand::createJsonIndex` shows the command also builds a JSON value
-/// per rule, so fields beside the status in the reply are taken when the text does not parse.
 pub fn parse_game_rules(body: &Value) -> Option<Map<String, Value>> {
     let text = plain(message(body));
     let parsed = text
@@ -265,11 +218,6 @@ pub fn parse_game_rules(body: &Value) -> Option<Map<String, Value>> {
     (!fields.is_empty()).then_some(fields)
 }
 
-/// Find a number in [`PROPERTY_MIN`], [`PROPERTY_MAX`] with `within(value)`, which says
-/// whether the property matches `value` (`n` or `low..high`, inclusive). Integer ranges
-/// come first, so an int property only meets integer bounds; a value between two integers
-/// is then bisected to [`PROPERTY_PRECISION`]. `None` when the full range does not match;
-/// the flag says whether the value matched exactly.
 pub fn bisect_property(
     mut within: impl FnMut(&str) -> Result<bool>,
 ) -> Result<Option<(f64, bool)>> {
@@ -305,29 +253,20 @@ pub fn bisect_property(
     )))
 }
 
-/// An entity selected for vanilla commands, which cannot name an entity by id: a player by
-/// name, anything else by a spot around where querytarget saw it (and by its type when
-/// known), checked to hold only that entity. See [`World::on_located`].
 #[derive(Clone, Debug)]
 pub struct Located {
     pub id: String,
     pub selector: String,
     pub target: Target,
-    /// The player's name, for players.
     pub player: Option<String>,
-    /// The entity's type, such as `minecraft:bee`, when a native read knew it.
     pub kind: Option<String>,
 }
 
-/// `selector` with one more argument.
 fn with_argument(selector: &str, argument: &str) -> String {
     let open = selector.strip_suffix(']').unwrap_or(selector);
     format!("{open},{argument}]")
 }
 
-/// The spot radius for `target` among `all` querytarget results; see [`MAX_LOCATE_RADIUS`].
-/// Every other position also counts as a player's eye, whose feet are lower, so a player
-/// beside the entity narrows the spot as much as its feet would.
 fn locate_radius(target: &Target, all: &[Target]) -> f64 {
     let nearest = all
         .iter()
@@ -341,25 +280,19 @@ fn locate_radius(target: &Target, all: &[Target]) -> f64 {
     (nearest * LOCATE_SHARE).clamp(MIN_LOCATE_RADIUS, MAX_LOCATE_RADIUS)
 }
 
-/// What a property probe answered.
 enum Probe {
     Match,
     NoMatch,
-    /// The game refused the selector; its message.
     Refused(String),
 }
 
-/// One entity property read by `has_property` probes.
 #[derive(Debug, PartialEq)]
 pub enum PropertyRead {
-    /// The value; `exact` is false for a float found to [`PROPERTY_PRECISION`].
     Value { value: Value, exact: bool },
-    /// Why no probe matched.
     Unread(String),
 }
 
 impl World {
-    /// A command's tags: `tag <selector> list`, which needs `selector` to match one entity.
     pub fn tags(&self, selector: &str) -> Result<Vec<String>> {
         let command = format!("tag {selector} list");
         let body = self.raw(&command)?;
@@ -372,8 +305,6 @@ impl World {
         Err(unknown_form(&command, message(&body)))
     }
 
-    /// Find entity `id` so commands can select it; see [`Located`]. `kind`, the entity's type
-    /// when known, narrows the selector.
     pub fn locate(&self, id: &str, kind: Option<&str>) -> Result<Located> {
         let players = self.targets("@a")?;
         if let Some(index) = players.iter().position(|target| target.unique_id == id) {
@@ -432,15 +363,10 @@ impl World {
         }
     }
 
-    /// What the located entity's selector picks now.
     fn at_spot(&self, located: &Located) -> Result<Vec<Target>> {
         self.targets(&located.selector)
     }
 
-    /// Run `read` with the located entity's selector. When the spot no longer holds only that
-    /// entity afterwards, the answer may be about another entity or none, so the entity is
-    /// located again from a fresh querytarget and `read` runs again, at most
-    /// [`MAX_RELOCATIONS`] times in a row. Players are selected by name and need no check.
     pub fn on_located<T>(
         &self,
         located: &mut Located,
@@ -468,14 +394,12 @@ impl World {
         )
     }
 
-    /// The display name `testfor` gives for `selector`'s first entity.
     pub fn display_name(&self, selector: &str) -> Result<Option<String>> {
         Ok(self.raw(&format!("testfor {selector}"))?["victim"][0]
             .as_str()
             .map(str::to_owned))
     }
 
-    /// Whether the located entity matches `has_property={name=value}`.
     fn probe(&self, located: &mut Located, name: &str, value: &str) -> Result<Probe> {
         let filter = format!("has_property={{{name}={value}}}");
         self.on_located(located, |selector| {
@@ -490,7 +414,6 @@ impl World {
         })
     }
 
-    /// Like [`World::probe`], but a refusal is an error: used once the type is known.
     fn matches(&self, located: &mut Located, name: &str, value: &str) -> Result<bool> {
         match self.probe(located, name, value)? {
             Probe::Match => Ok(true),
@@ -499,8 +422,6 @@ impl World {
         }
     }
 
-    /// Read entity property `name` with `has_property` probes: each of `enum_values` when
-    /// given, else `true` and `false`, then a bisection over numbers.
     pub fn property(
         &self,
         located: &mut Located,
@@ -560,8 +481,6 @@ impl World {
         Ok(PropertyRead::Unread(with_refusal(reason, refused)))
     }
 
-    /// Time, weather and game rules from `time query`, `weather query` and `gamerule`, and the
-    /// dimension of the player who ran /connect.
     pub fn command_world_info(&self) -> Result<Value> {
         let time = |query: &str| -> Result<i64> {
             let command = format!("time query {query}");
@@ -585,8 +504,6 @@ impl World {
         }))
     }
 
-    /// Objectives and their scores from `scoreboard objectives list` and
-    /// `scoreboard players list *`: every objective, or the one named.
     pub fn command_scores(&self, objective: Option<&str>) -> Result<Vec<Value>> {
         let command = "scoreboard objectives list";
         let body = self.raw(command)?;
@@ -630,7 +547,6 @@ impl World {
     }
 }
 
-/// A reason, with the game's refusal of a probe when there was one.
 fn with_refusal(reason: String, refused: Option<String>) -> String {
     match refused {
         Some(message) => format!("{reason} The game refused a probe: {message}"),
@@ -652,7 +568,6 @@ mod tests {
             parse_tag_list("Bob has 2 tags: §aready§r, §ablue team§r"),
             Some(vec!["ready".to_owned(), "blue team".to_owned()])
         );
-        // A name holding " has " still splits where the count fits.
         assert_eq!(
             parse_tag_list("Zed has 3 friends has 1 tags: x"),
             Some(vec!["x".to_owned()])
@@ -739,7 +654,6 @@ mod tests {
         assert!(parse_game_rules(&json!({"statusCode": 0, "statusMessage": "?"})).is_none());
     }
 
-    /// Whether `value` (`n` or `low..high`) holds `actual`.
     fn holds(value: &str, actual: f64) -> bool {
         match value.split_once("..") {
             Some((low, high)) => {
@@ -780,7 +694,6 @@ mod tests {
         r#"{"dimension":0,"id":-9,"uniqueId":"-9","position":{"x":3.5,"y":64,"z":-2.25},"yRot":0}"#;
     const COW_SPOT: &str = "@e[x=3.5,y=64,z=-2.25,r=2";
 
-    /// A cow at (3.5, 64, -2.25) with tag "pet", wiki:tame true and wiki:age 7.
     fn cow_world(line: &str) -> Value {
         let details =
             |list: &[&str]| json!({"statusCode": 0, "details": format!("[{}]", list.join(","))});
@@ -909,15 +822,12 @@ mod tests {
         assert_eq!(locate_radius(&bee, &alone), MAX_LOCATE_RADIUS);
         let pair = [bee.clone(), at("-3", [1.0, 64.0, 0.0])];
         assert!((locate_radius(&bee, &pair) - 0.45).abs() < 1e-9);
-        // A player's eye 2.62 above the bee puts its feet 1 block above it.
         let player = [bee.clone(), at("-1", [0.0, 66.62, 0.0])];
         assert!((locate_radius(&bee, &player) - 0.45).abs() < 1e-9);
         let crowded = [bee.clone(), at("-3", [0.01, 64.0, 0.0])];
         assert_eq!(locate_radius(&bee, &crowded), MIN_LOCATE_RADIUS);
     }
 
-    /// A bee at (x, 64, 0) without nectar that flies 3 blocks along x during each of the
-    /// next `flights` probes, so the probe looks at the spot it left.
     fn bee_world(flights: usize) -> (World, crate::bridge::fake::Seen) {
         let state = Arc::new(Mutex::new((10.0_f64, flights)));
         game(move |line| {
@@ -976,7 +886,6 @@ mod tests {
             .iter()
             .filter(|line| line.contains("has_property"))
             .count();
-        // true at x=10 (it flew), true at x=13 (it flew), true at x=16, then false.
         assert_eq!(probes, 4, "{seen:?}");
     }
 

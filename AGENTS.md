@@ -23,6 +23,7 @@ work on the code.
 ## Build and check
 
 ```bash
+./check                                        # source policy and live tool inventory (uv)
 cargo build -p bedrock-mcp                      # the server (debug builds are fast)
 scripts/build-windows.sh                        # Linux: the Windows DLLs and injector (MinGW, or Docker)
 cargo clippy --workspace --all-targets -- -D warnings
@@ -85,8 +86,8 @@ It runs inside the game, so a mistake crashes the player's game. Every capabilit
 - reports `pending` until a live call confirms it, and `unavailable` or `failed` with the reason
   when a check fails, without affecting other capabilities or the stable tools.
 
-Cite the public header or document a layout comes from (for example a LeviLamina header) in a
-comment next to the code. The README's Credits list only the projects, with one line each.
+Cite the public header or document a layout comes from (for example a LeviLamina header) with a
+URL next to the code. The README's Credits list only the projects, with one line each.
 
 ## What must not go into the repository
 
@@ -118,6 +119,6 @@ comment next to the code. The README's Credits list only the projects, with one 
 
 ## Style
 
-- Rust: clear names, small functions, comments that explain why. No dead code, no shims.
+- Rust: clear names, small functions, tests for invariants. No dead code, no shims.
 - Prose in docs, descriptions and notes: plain words, active voice, short sentences, no filler.
 - Commit messages say what changed and why.

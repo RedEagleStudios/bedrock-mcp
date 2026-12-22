@@ -1,6 +1,4 @@
-//! Bedrock JSON schemas from rockide/schemas (https://github.com/rockide/schemas): the source
-//! archive of one pinned release, downloaded once with curl into the cache. Its
-//! `scripts/compile.ts` maps pack file globs to the entry schemas under `schema/`.
+// https://github.com/rockide/schemas
 
 use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
@@ -18,31 +16,21 @@ use super::{cache_dir, download};
 use crate::error::{Error, Result, bail};
 
 pub const REPOSITORY: &str = "rockide/schemas";
-/// The rockide/schemas release in use; bump it when a new game release needs newer schemas.
 pub const PINNED: &str = "0.1.4";
-/// The file in the release that lists the document types and their file globs.
 const ENTRIES: &str = "scripts/compile.ts";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
-/// More than the release unpacks to (about 6 MB); stops a broken archive filling the disk.
 const MAX_EXTRACTED: u64 = 256 << 20;
 const MAX_COMPONENTS: usize = 200;
-/// Schema nodes one search follows through `$ref`s at most.
 const MAX_VISITS: usize = 5000;
 
-/// The source archive of a release.
 pub fn archive_url(version: &str) -> String {
     format!("https://github.com/{REPOSITORY}/archive/refs/tags/{version}.zip")
 }
 
-/// An extracted release holds the document list and the schema tree.
 fn is_complete(dir: &Path) -> bool {
     dir.join(ENTRIES).is_file() && dir.join("schema").join("bedrock").is_dir()
 }
 
-/// The release `version` under `home`, fetched with `fetch` (which writes the source archive
-/// to the path it is given) when it is missing or incomplete. It is unpacked in a staging
-/// folder and renamed into place, so an interrupted download is never taken as cached. The
-/// note says when an incomplete copy was replaced.
 fn ensure_in(
     home: &Path,
     version: &str,
@@ -73,7 +61,6 @@ fn ensure_in(
             archive_url(version)
         );
     }
-    // Another server may have finished the same download first; either copy will do.
     if fs::rename(&staging, &dir).is_err() {
         let _ = fs::remove_dir_all(&staging);
         if !is_complete(&dir) {
@@ -83,8 +70,6 @@ fn ensure_in(
     Ok((dir, note))
 }
 
-/// Unpack `schema/**` and the document list from a GitHub source archive, whose members all
-/// sit under one top folder (`schemas-0.1.4/`), into `to`.
 fn extract(archive: &Path, to: &Path) -> Result<()> {
     let zip_error =
         |error: zip::result::ZipError| Error::msg(format!("{}: {error}", archive.display()));
@@ -123,7 +108,6 @@ fn extract(archive: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// One entry of the `*_ENTRIES` lists in `scripts/compile.ts`.
 #[derive(Debug, PartialEq)]
 struct Entry {
     pack: &'static str,
@@ -131,8 +115,6 @@ struct Entry {
     url: String,
 }
 
-/// The entries of `BP_ENTRIES`, `RP_ENTRIES` and `SP_ENTRIES`, which are written one key per
-/// line: `fileMatch: "glob"` or `fileMatch: [` with one glob per line, then `url: "./schema/..."`.
 fn parse_entries(text: &str) -> Vec<Entry> {
     let strings = |line: &str| -> Vec<String> {
         line.split('"')
@@ -179,8 +161,6 @@ fn parse_entries(text: &str) -> Vec<Entry> {
     entries
 }
 
-/// `bp/entities` for `entities/**/*.{json,jsonc,json5}`, `rp/textures/terrain_texture` for
-/// `textures/terrain_texture.{json,jsonc,json5}`: the pack, then the glob's literal parts.
 fn document_id(pack: &str, globs: &[String]) -> String {
     let prefix = match pack {
         "behavior" => "bp",
@@ -208,11 +188,8 @@ fn document_id(pack: &str, globs: &[String]) -> String {
     parts.join("/")
 }
 
-/// A schema file id (`bedrock/server/entity/_index`, its path under `schema/` without
-/// `.json`) and a JSON pointer into it (empty for the whole file).
 type Node = (String, String);
 
-/// `file` with `#pointer` when the pointer is not empty.
 fn node_id((file, pointer): &Node) -> String {
     if pointer.is_empty() {
         file.clone()
@@ -221,8 +198,6 @@ fn node_id((file, pointer): &Node) -> String {
     }
 }
 
-/// The node a `$ref` in `from` points to; None when it leaves the schema tree or is not a
-/// JSON file.
 fn resolve_ref(from: &str, reference: &str) -> Option<Node> {
     let (file, pointer) = reference.split_once('#').unwrap_or((reference, ""));
     if !pointer.is_empty() && !pointer.starts_with('/') {
@@ -245,7 +220,6 @@ fn resolve_ref(from: &str, reference: &str) -> Option<Node> {
     Some((parts.join("/"), pointer.to_owned()))
 }
 
-/// A schema id as given: `file` or `file#/pointer`, with or without `.json`.
 fn parse_id(id: &str) -> Result<Node> {
     let (file, pointer) = id.trim().split_once('#').unwrap_or((id.trim(), ""));
     let file = file.trim_start_matches("./");
@@ -262,7 +236,6 @@ fn parse_id(id: &str) -> Result<Node> {
     Ok((file.to_owned(), pointer.to_owned()))
 }
 
-/// JSON with `//` and `/* */` comments removed, outside strings.
 fn strip_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -306,24 +279,19 @@ fn strip_comments(text: &str) -> String {
     out
 }
 
-/// A format_version with its own schema: `then` of an `if format_version ...` in the entry.
 #[derive(Clone, Debug)]
 struct Variant {
-    /// Its folder, e.g. `1.26.60`.
     name: String,
-    /// The format_version values the entry routes to it.
     accepts: Vec<String>,
     file: String,
 }
 
-/// `1.21.130` as numbers, for ordering.
 fn version_key(text: &str) -> Vec<u32> {
     text.split('.')
         .map(|part| part.parse().unwrap_or(0))
         .collect()
 }
 
-/// The variants an entry schema chooses between by format_version, oldest first.
 fn variants(entry: &str, schema: &Value) -> Vec<Variant> {
     let folder = entry.rsplit_once('/').map_or("", |(folder, _)| folder);
     let mut found: Vec<Variant> = Vec::new();
@@ -370,13 +338,11 @@ fn variants(entry: &str, schema: &Value) -> Vec<Variant> {
     found
 }
 
-/// One pack file type.
 #[derive(Debug)]
 struct Document {
     id: String,
     pack: &'static str,
     globs: Vec<String>,
-    /// The entry schema's file id.
     entry: String,
     title: String,
     description: String,
@@ -384,7 +350,6 @@ struct Document {
 }
 
 impl Document {
-    /// The schema for `format_version`, else the newest variant, else the entry itself.
     fn root(&self, format_version: Option<&str>) -> Result<(String, Option<&str>)> {
         let Some(wanted) = format_version.map(str::trim) else {
             return Ok(match self.variants.last() {
@@ -421,7 +386,6 @@ impl Document {
     }
 }
 
-/// Schema files read during one request, each parsed once.
 struct Files<'a> {
     root: &'a Path,
     loaded: HashMap<String, Option<Rc<Value>>>,
@@ -435,7 +399,6 @@ impl<'a> Files<'a> {
         }
     }
 
-    /// The file `id`, parsed as JSON (with comments allowed); None when missing or invalid.
     fn file(&mut self, id: &str) -> Option<Rc<Value>> {
         if let Some(found) = self.loaded.get(id) {
             return found.clone();
@@ -456,7 +419,6 @@ impl<'a> Files<'a> {
         self.file(file)?.pointer(pointer).cloned()
     }
 
-    /// The node `id` names, or an error saying why it cannot be read.
     fn read(&mut self, node: &Node) -> Result<Value> {
         let Some(schema) = self.file(&node.0) else {
             bail!(
@@ -470,8 +432,6 @@ impl<'a> Files<'a> {
             .ok_or_else(|| Error::msg(format!("Schema {} has no {:?}.", node.0, node.1)))
     }
 
-    /// Breadth first from `start` through `$ref`s: `visit` sees each node once and stops the
-    /// walk by returning Some.
     fn walk<T>(
         &mut self,
         start: Node,
@@ -496,7 +456,6 @@ impl<'a> Files<'a> {
     }
 }
 
-/// Every `$ref` in `value`, resolved from `file`, in document order.
 fn refs_in(file: &str, value: &Value) -> Vec<Node> {
     fn collect(node: &Value, refs: &mut Vec<String>) {
         match node {
@@ -517,13 +476,10 @@ fn refs_in(file: &str, value: &Value) -> Vec<Node> {
         .collect()
 }
 
-/// `~` and `/` escaped for a JSON pointer.
 fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-/// The pointer (relative to `node`) of the first `properties[name]`, depth first, without
-/// following `$ref`s.
 fn find_property(node: &Value, name: &str, path: &str) -> Option<String> {
     match node {
         Value::Object(map) => {
@@ -545,8 +501,6 @@ fn find_property(node: &Value, name: &str, path: &str) -> Option<String> {
     }
 }
 
-/// Every namespaced key (`minecraft:health`) under a `properties` in `node`, without following
-/// `$ref`s; `skip_top` leaves out `node`'s own properties (the file's top-level keys).
 fn namespaced_keys(node: &Value, skip_top: bool, names: &mut BTreeSet<String>) {
     match node {
         Value::Object(map) => {
@@ -563,8 +517,6 @@ fn namespaced_keys(node: &Value, skip_top: bool, names: &mut BTreeSet<String>) {
     }
 }
 
-/// The schema ids `value` (read from `node`) refers to; references back into `node` itself
-/// are left out.
 fn ref_ids(node: &Node, value: &Value) -> Vec<String> {
     let inside = |target: &Node| {
         target.0 == node.0 && (target.1 == node.1 || target.1.starts_with(&format!("{}/", node.1)))
@@ -578,16 +530,13 @@ fn ref_ids(node: &Node, value: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The schemas of one release: `root` is its `schema` folder.
 pub struct Catalog {
     root: PathBuf,
     documents: Vec<Document>,
-    /// The namespaced keys each document's newest schema reaches, computed on first use.
     components: OnceLock<Vec<BTreeSet<String>>>,
 }
 
 impl Catalog {
-    /// Read the document list of the release extracted at `dir`.
     pub fn load(dir: &Path) -> Result<Self> {
         let list = dir.join(ENTRIES);
         let text = fs::read_to_string(&list)
@@ -635,7 +584,6 @@ impl Catalog {
         })
     }
 
-    /// The namespaced keys each document's newest schema reaches through its `$ref`s.
     fn components(&self) -> &[BTreeSet<String>] {
         self.components.get_or_init(|| {
             let mut files = Files::new(&self.root);
@@ -657,8 +605,6 @@ impl Catalog {
         })
     }
 
-    /// Document types whose id, title or description contains `query`, and the components
-    /// whose name contains it.
     pub fn list(&self, query: Option<&str>) -> Value {
         let query = query
             .map(|query| query.trim().to_lowercase())
@@ -709,8 +655,6 @@ impl Catalog {
         result
     }
 
-    /// The document type `kind` names: its id; else its id without the pack (`entities`) or
-    /// its title; else its schema folder (`server/entity`, `entity`).
     fn document(&self, kind: &str) -> Result<&Document> {
         let lower = kind.trim().to_lowercase();
         let short =
@@ -752,15 +696,12 @@ impl Catalog {
         bail!("No schema kind {kind:?}; schema_list shows the kinds.")
     }
 
-    /// A schema node with the ids of the schemas it refers to.
     fn schema(&self, files: &mut Files, node: &Node) -> Result<Value> {
         let schema = files.read(node)?;
         let refs = ref_ids(node, &schema);
         Ok(json!({ "id": node_id(node), "schema": schema, "refs": refs }))
     }
 
-    /// The schema `id` names: a document id (its schema for `format_version`, else the newest)
-    /// or a schema id from refs.
     pub fn get(&self, id: &str, format_version: Option<&str>) -> Result<Value> {
         let mut files = Files::new(&self.root);
         if let Some(document) = self
@@ -789,15 +730,11 @@ impl Catalog {
         Ok(result)
     }
 
-    /// The schema of document type `kind`.
     pub fn kind(&self, kind: &str, format_version: Option<&str>) -> Result<Value> {
         let document = self.document(kind)?;
         self.document_schema(&mut Files::new(&self.root), document, format_version)
     }
 
-    /// The schema of component `name` (`minecraft:` is assumed when no namespace is given) in
-    /// document type `kind`: the first `properties[name]` the document's schema reaches,
-    /// nearest first, and the schema its `$ref` points to when it has one.
     pub fn component(&self, kind: &str, name: &str, format_version: Option<&str>) -> Result<Value> {
         let document = self.document(kind)?;
         let (file, chosen) = document.root(format_version)?;
@@ -832,16 +769,12 @@ impl Catalog {
     }
 }
 
-/// The pinned release's folder, downloaded on first use, and a note when an incomplete
-/// cached copy was replaced.
 pub fn release_dir() -> Result<(PathBuf, Option<String>)> {
     ensure_in(&cache_dir()?.join("rockide-schemas"), PINNED, |archive| {
         download(&archive_url(PINNED), archive, DOWNLOAD_TIMEOUT)
     })
 }
 
-/// The pinned release's catalog, downloaded on first use and kept for the process, and a
-/// note when an incomplete cached copy was replaced.
 fn catalog() -> Result<(Arc<Catalog>, Option<String>)> {
     static LOADED: Mutex<Option<Arc<Catalog>>> = Mutex::new(None);
     let home = cache_dir()?.join("rockide-schemas");
@@ -857,7 +790,6 @@ fn catalog() -> Result<(Arc<Catalog>, Option<String>)> {
     Ok((catalog, note))
 }
 
-/// `fields` after where the schemas came from.
 fn labelled(fields: Value, note: Option<String>) -> Value {
     let mut result = json!({
         "source": "rockide",
@@ -955,7 +887,6 @@ function mapFileMatch(type: string, entry: JsonValidationEntry) {
 }
 "#;
 
-    /// A release laid out like rockide/schemas 0.1.4, as `(path, contents)`.
     fn release() -> Vec<(String, String)> {
         let entity_events = json!({ "type": "object", "title": "Events" });
         let files = [
@@ -1068,7 +999,6 @@ function mapFileMatch(type: string, entry: JsonValidationEntry) {
             .collect()
     }
 
-    /// The release extracted into a folder, and its catalog.
     fn fixture() -> (TestDir, Catalog) {
         let dir = TestDir::new("schemas");
         for (path, text) in release() {
@@ -1080,7 +1010,6 @@ function mapFileMatch(type: string, entry: JsonValidationEntry) {
         (dir, catalog)
     }
 
-    /// The release as GitHub's source archive: everything under `schemas-<version>/`.
     fn write_archive(path: &Path, files: &[(String, String)]) {
         let mut writer = zip::ZipWriter::new(fs::File::create(path).unwrap());
         writer

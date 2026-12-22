@@ -9,8 +9,6 @@ use crate::testdir::TestDir;
 const BP_UUID: &str = "11111111-1111-4111-8111-111111111111";
 const RP_UUID: &str = "22222222-2222-4222-8222-222222222222";
 
-/// A small add-on in which every reference resolves, through the add-on or the fake vanilla
-/// lists of [`vanilla`].
 fn clean() -> Vec<(&'static str, String)> {
     let files: &[(&str, &str)] = &[
         (
@@ -203,14 +201,12 @@ fn tree(files: &[(&str, String)]) -> Tree {
     Tree::from_files(&files)
 }
 
-/// `files` with `from` replaced by `to` in the file at `path`.
 fn edit(files: &mut [(&str, String)], path: &str, from: &str, to: &str) {
     let (_, text) = files.iter_mut().find(|(file, _)| *file == path).unwrap();
     assert!(text.contains(from), "{path} lacks {from}");
     *text = text.replacen(from, to, 1);
 }
 
-/// The line and column (in characters) where `needle` first starts in `path`.
 fn position(files: &[(&str, String)], path: &str, needle: &str) -> (u32, u32) {
     let (_, text) = files.iter().find(|(file, _)| *file == path).unwrap();
     let offset = text.find(needle).unwrap();
@@ -250,7 +246,6 @@ fn a_clean_addon_has_no_diagnostics() {
         ),
         ("BP", "RP")
     );
-    // 19 JSON files and one function; images and sounds are only listed.
     assert_eq!(report.files_scanned, 20);
     assert!(report.notes.is_empty(), "{:?}", report.notes);
 }
@@ -258,7 +253,6 @@ fn a_clean_addon_has_no_diagnostics() {
 #[test]
 fn each_broken_reference_is_reported_where_it_is() {
     let mut files = clean();
-    // One broken reference per rule, each replacing a good one with a quoted name.
     let breaks: &[(&str, &str, &str, &str)] = &[
         (
             "BP/blocks/ore.json",
@@ -337,7 +331,6 @@ fn each_broken_reference_is_reported_where_it_is() {
             Severity::Error,
         ));
     }
-    // A dependency on a pack that is not here may be installed apart: a warning.
     let other = "\"55555555-5555-4555-8555-555555555555\"";
     edit(
         &mut files,
@@ -352,7 +345,6 @@ fn each_broken_reference_is_reported_where_it_is() {
         "manifest-dependency-missing",
         Severity::Warning,
     ));
-    // A command in a function file is located by its own line and column.
     edit(
         &mut files,
         "BP/functions/demo/start.mcfunction",
@@ -365,7 +357,6 @@ fn each_broken_reference_is_reported_where_it_is() {
         "entity-missing",
         Severity::Error,
     ));
-    // A file the game cannot parse.
     files.push((
         "BP/items/broken.json",
         "{\n  \"a\": 1\n  \"b\": 2\n}".into(),
@@ -412,8 +403,6 @@ fn vanilla_names_resolve_and_unknown_ones_depend_on_the_data() {
     let at = |needle| Some(position(&files, "BP/recipes/gem.json", needle));
     let file = || "BP/recipes/gem.json".to_owned();
 
-    // With vanilla data: stone resolves; a minecraft: name vanilla lacks may be a legacy
-    // alias, so it is a warning; another namespace is an error.
     let report = check(&tree(&files), Some(&vanilla()));
     assert_eq!(
         found(&report),
@@ -428,7 +417,6 @@ fn vanilla_names_resolve_and_unknown_ones_depend_on_the_data() {
         ]
     );
 
-    // Without it, every minecraft: name is a warning and the notes say why.
     let report = check(&tree(&files), None);
     let recipe: Vec<_> = found(&report)
         .into_iter()
@@ -477,7 +465,6 @@ fn references_into_a_missing_pack_are_skipped_with_a_note() {
         .filter(|(path, _)| path.starts_with("BP/"))
         .collect();
     let report = check(&tree(&files), Some(&vanilla()));
-    // Only the dependency on the absent resource pack is reported.
     let rules: Vec<_> = found(&report).into_iter().map(|found| found.2).collect();
     assert_eq!(rules, ["manifest-dependency-missing"]);
     assert!(
@@ -528,7 +515,6 @@ fn several_packs_of_a_kind_are_labelled_by_folder() {
         .map(|pack| pack.label.as_str())
         .collect();
     assert_eq!(labels, ["BP/BP", "RP", "BP/packs/extra"]);
-    // Packs of an add-on share their names: demo/start resolves through the first pack.
     let found = found(&report);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0, "BP/packs/extra/functions/tick.json");
@@ -582,7 +568,6 @@ fn reads_a_folder_and_skips_hidden_ones() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    // A tool's copy of the pack in a hidden folder is not a second pack.
     let copy = dir.path().join("project/.regolith/BP");
     fs::create_dir_all(&copy).unwrap();
     fs::write(copy.join("manifest.json"), "{ broken").unwrap();

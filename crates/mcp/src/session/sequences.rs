@@ -1,8 +1,3 @@
-//! Action sequences. The session cannot move to another thread, so every run runs on the
-//! request thread right after the call that queued it is answered or parked, and the calls
-//! that arrive meanwhile are answered at its wait points. A blocking call parks until its run
-//! ends or its blocking limit passes; see [`drivers::Background`].
-
 use std::time::Duration;
 
 use protocol::unstable::Request;
@@ -19,14 +14,9 @@ use crate::{
     world::World,
 };
 
-/// The longest wait at a run's wait point between input lock checks.
 const LOCK_SLICE: Duration = Duration::from_millis(250);
 
 impl Session {
-    /// Queue a sequence. With `background` return its run id and plan at once; otherwise
-    /// park the call ([`Error::Waiting`]): the server calls again with the same arguments,
-    /// and gets the whole result once the run ended, or its run id once blocking_limit_ms
-    /// passed while it goes on in the background.
     pub(crate) fn action_sequence(&mut self, raw: Value) -> Result<Value> {
         if let Some(answer) = self.background.claimed(&raw) {
             return answer;
@@ -50,7 +40,6 @@ impl Session {
         self.background.stop(args)
     }
 
-    /// Run the queued background sequence, if any, answering calls at its wait points.
     pub(super) fn run_background(&mut self, pump: &mut dyn Pump) {
         let Some(queued) = self.background.take_queued() else {
             return;
@@ -62,8 +51,6 @@ impl Session {
         drivers::run_queued(&mut game, queued);
     }
 
-    /// Refuse synthetic input from a call answered while a background run plays the
-    /// connected player.
     pub(super) fn input_free(&self) -> Result<()> {
         if self.background.nested
             && let Some(id) = self.background.driving_self()
@@ -76,9 +63,6 @@ impl Session {
         Ok(())
     }
 
-    /// What names the loaded world: the game process and the number of world loads this
-    /// session saw it make, so it changes when the game restarts or a world loads again.
-    /// None while nothing shows the player in a world.
     pub(crate) fn world_load_key(&mut self) -> Option<String> {
         let pid = self.install.game_pid()?;
         (self.in_world(&mut Vec::new()).0 == Some(true))
@@ -93,8 +77,6 @@ impl Session {
         self.background.warm_key = key;
     }
 
-    /// The local player's attachables from player_render: whether any plays an animation or
-    /// controller, and their names; `None` when the capability is not active.
     pub(crate) fn held_attachable(&mut self) -> Result<Option<Value>> {
         let render = match self.player_render_get(arguments(json!({ "wait_ms": 500 }))?) {
             Ok(render) => render,
@@ -108,7 +90,6 @@ impl Session {
         fn visit(component: &Value, attachables: &mut usize, players: &mut Vec<Value>) {
             for child in component["children"].as_array().into_iter().flatten() {
                 *attachables += 1;
-                // A controller counts once it is in a state that plays animations.
                 for player in child["players"].as_array().into_iter().flatten() {
                     let playing = player["kind"] == "animation"
                         || player["animations"]
@@ -138,8 +119,6 @@ impl Session {
         })))
     }
 
-    /// Entity `id` as the unstable layer's `world_state` capability reads it on the game's
-    /// local server (single player), for the drivers' health readbacks.
     pub(crate) fn native_vitals(&mut self, id: &str) -> NativeRead {
         let mut notes = Vec::new();
         if !self.native_world(&mut notes) {
@@ -175,13 +154,11 @@ impl Session {
         }
     }
 
-    /// Add an event derived from native reads to the merged event stream.
     pub(crate) fn push_native_event(&mut self, name: &str, tick: u64, body: Value) {
         self.events.push_native(name, tick, body);
     }
 }
 
-/// The session while a background run uses it: waits answer other calls.
 struct Pumped<'a> {
     session: &'a mut Session,
     pump: &'a mut dyn Pump,
@@ -211,7 +188,6 @@ impl Game for Pumped<'_> {
     }
 
     fn pause(&mut self, duration: Duration) {
-        // Long waits come in slices, so an F9 take-over stops the run within a slice.
         let mut left = duration;
         loop {
             self.session.check_lock();

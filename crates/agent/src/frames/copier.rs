@@ -1,5 +1,3 @@
-//! Copying a swap chain's back buffer into CPU-readable memory on the GPU.
-
 use std::{
     mem::ManuallyDrop,
     sync::{
@@ -23,11 +21,9 @@ use windows::{
 
 use super::shm::Shape;
 
-/// Readback buffers in flight; a frame is skipped when all are busy.
 pub const BUFFERS: usize = 4;
 const WAIT_MS: u32 = 2000;
 
-/// The CPU side of a copier: what the worker thread needs to read finished copies.
 pub struct Readback {
     pub fence: ID3D12Fence,
     pub buffers: Vec<ID3D12Resource>,
@@ -43,7 +39,6 @@ unsafe impl Send for Readback {}
 unsafe impl Sync for Readback {}
 
 impl Readback {
-    /// Wait until the fence reaches `value`.
     pub fn wait(&self, value: u64) -> bool {
         unsafe {
             if self.fence.GetCompletedValue() >= value {
@@ -63,14 +58,12 @@ impl Drop for Readback {
     }
 }
 
-/// A copy queued on the GPU: the buffer it lands in and the fence value that marks it done.
 pub struct Queued {
     pub readback: Arc<Readback>,
     pub buffer: usize,
     pub fence_value: u64,
 }
 
-/// The GPU side, used only on the thread that presents.
 pub struct Copier {
     swapchain: usize,
     desc: (u64, u32, DXGI_FORMAT),
@@ -93,7 +86,6 @@ fn shape_format(format: DXGI_FORMAT) -> Option<u32> {
     }
 }
 
-/// A borrowed resource pointer for barrier and copy descriptions, which do not own it.
 fn borrow(resource: &ID3D12Resource) -> ManuallyDrop<Option<ID3D12Resource>> {
     // SAFETY: same layout; ManuallyDrop keeps the description from releasing it.
     unsafe { std::mem::transmute_copy(resource) }
@@ -123,12 +115,10 @@ fn error(what: &str, error: windows::core::Error) -> String {
 }
 
 impl Copier {
-    /// Whether this copier fits `swapchain`'s current back buffer `desc`.
     pub fn fits(&self, swapchain: usize, desc: &D3D12_RESOURCE_DESC) -> bool {
         self.swapchain == swapchain && self.desc == (desc.Width, desc.Height, desc.Format)
     }
 
-    /// Resources for copying `buffer`, a back buffer of `swapchain`, on the queue `queue`.
     pub fn new(
         swapchain: usize,
         queue: ID3D12CommandQueue,
@@ -228,7 +218,6 @@ impl Copier {
         }
     }
 
-    /// Queue a copy of `buffer` before the present; `None` when every readback buffer is busy.
     pub fn copy(&mut self, buffer: &ID3D12Resource) -> Result<Option<Queued>, String> {
         let index = self.next;
         if self.readback.busy[index].load(Ordering::Acquire) {
@@ -286,17 +275,14 @@ impl Copier {
 
 impl Drop for Copier {
     fn drop(&mut self) {
-        // Command allocators must outlive the work recorded into them.
         self.readback.wait(self.fence_value);
     }
 }
 
-/// The queue that presents `swapchain`'s images: D3D12 swap chains report it as their device.
 pub fn present_queue(swapchain: &IDXGISwapChain) -> Option<ID3D12CommandQueue> {
     unsafe { swapchain.GetDevice::<ID3D12CommandQueue>() }.ok()
 }
 
-/// `swapchain`'s current back buffer.
 pub fn back_buffer(swapchain: &IDXGISwapChain) -> Result<ID3D12Resource, String> {
     unsafe {
         let swapchain: IDXGISwapChain3 =

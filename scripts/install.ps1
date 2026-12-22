@@ -1,18 +1,5 @@
-# Install or update Bedrock MCP for Minecraft on Windows x86_64:
-#
-#   irm https://github.com/RedEagleStudios/bedrock-mcp/releases/latest/download/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://github.com/RedEagleStudios/bedrock-mcp/releases/latest/download/install.ps1))) v0.1.0
-#
-# Running it again updates in place. Windows cannot overwrite a running bedrock-mcp.exe, so the old
-# files are renamed aside and deleted once nothing uses them, at the latest by the next update.
-# $env:BEDROCK_MCP_RELEASES points it at another release location with the same layout (a mirror,
-# or a local copy for testing).
-
-# A script block keeps the settings and variables below out of the caller's session, and a
-# download cut short runs nothing.
 & {
   $ErrorActionPreference = 'Stop'
-  # Windows PowerShell draws a progress bar for every downloaded chunk, which makes downloads crawl.
   $ProgressPreference = 'SilentlyContinue'
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
@@ -27,7 +14,6 @@
     $Tag = [string]$args[0]
     if (-not $Tag.StartsWith('v')) { $Tag = "v$Tag" }
   } else {
-    # releases/latest redirects to releases/tag/<newest tag>.
     $Request = [Net.WebRequest]::Create("$Releases/latest")
     $Request.Method = 'HEAD'
     $Response = $Request.GetResponse()
@@ -40,7 +26,6 @@
   $Dir = Join-Path $Root 'bin'
   $Exe = Join-Path $Dir 'bedrock-mcp.exe'
   New-Item -ItemType Directory -Force $Dir | Out-Null
-  # Files a previous update renamed aside; the ones still in use stay until next time.
   Get-ChildItem $Dir -Filter '*.old' | Remove-Item -ErrorAction SilentlyContinue
 
   $Tmp = Join-Path $Root ".update-$PID"
@@ -71,7 +56,6 @@
     foreach ($File in Get-ChildItem $New) {
       $Target = Join-Path $Dir $File.Name
       if (Test-Path $Target) {
-        # A running executable or a loaded DLL can be renamed but not overwritten.
         $Old = "$Target.$PID.old"
         Move-Item $Target $Old
         Remove-Item $Old -ErrorAction SilentlyContinue

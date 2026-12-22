@@ -1,12 +1,8 @@
-//! Live data from the unstable layer: content-log cursors and entries, and screen stacks.
-
 use protocol::unstable::{LogEntry, SceneStack};
 use serde_json::{Value, json};
 
 use crate::{content_log::Cursor, error::Result};
 
-/// The game's `LogLevel` and `LogArea` numbers with known names, from LeviLamina's public
-/// `LogLevel.h` and `LogArea.h`. Entries keep their numbers either way.
 const LEVEL_NAMES: &[(u32, &str)] = &[(0, "verbose"), (1, "info"), (2, "warning"), (3, "error")];
 const AREA_NAMES: &[(u32, &str)] = &[
     (0, "Actor"),
@@ -60,7 +56,6 @@ fn name(table: &[(u32, &'static str)], value: u32) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-/// A `content_log_read` cursor: a byte position in a log file, or a live sequence number.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogCursor {
     File(Cursor),
@@ -80,7 +75,6 @@ pub fn live_cursor(seq: u64) -> String {
     format!("{LIVE_PREFIX}{seq}")
 }
 
-/// The name of a live entry's area, when known.
 pub fn area_name(area: u32) -> Option<&'static str> {
     name(AREA_NAMES, area)
 }
@@ -96,13 +90,11 @@ pub fn entry_json(entry: &LogEntry) -> Value {
     })
 }
 
-/// Whether `level` (lower-case name or number) names this live level.
 pub fn level_matches(level: &str, value: u32) -> bool {
     level == value.to_string()
         || name(LEVEL_NAMES, value).is_some_and(|known| known.eq_ignore_ascii_case(level))
 }
 
-/// The top screen of the first stack whose top starts with `prefix`.
 pub fn top_screen_matching<'a>(stacks: &'a [SceneStack], prefix: &str) -> Option<&'a str> {
     stacks
         .iter()
@@ -111,8 +103,6 @@ pub fn top_screen_matching<'a>(stacks: &'a [SceneStack], prefix: &str) -> Option
         .find(|top| top.starts_with(prefix))
 }
 
-/// The top screen of the gameplay stack (the one holding `in_game_play_screen`), or None
-/// when the player is not in a world.
 pub fn gameplay_top(stacks: &[SceneStack]) -> Option<&str> {
     stacks
         .iter()
@@ -126,23 +116,15 @@ pub fn gameplay_top(stacks: &[SceneStack]) -> Option<&str> {
         .map(String::as_str)
 }
 
-/// The Ore UI page the game keeps over the HUD during play; it takes no input of its own. The
-/// game's public `hbui/routes.json` names its file.
 const OREUI_GAMEPLAY: &str = "/hbui/gameplay.html";
 
-/// Whether gameplay has the input: the gameplay stack's top is the HUD itself.
 pub fn hud_on_top(top: &str) -> bool {
     top.starts_with("hud") || top == "in_game_play_screen" || top.ends_with(OREUI_GAMEPLAY)
 }
 
-/// The loading screen; its scene name also names the job it shows.
 const LOADING_SCREEN: &str = "world_loading_progress_screen";
-/// The jobs of a world this game hosts itself.
 const LOCAL_LOADS: [&str; 2] = ["start_local_world_progress", "local_world_load"];
 
-/// What the loading screens in `stacks` show: Some(None) for loading a local world,
-/// Some(Some(job)) for another job, such as joining another host's game (named
-/// `joining_xboxLive_game` for a friend's world), and None when no loading screen names its job.
 pub fn loading_job(stacks: &[SceneStack]) -> Option<Option<&str>> {
     let mut found = None;
     for name in stacks.iter().flat_map(|stack| &stack.screens) {
@@ -161,24 +143,15 @@ pub fn loading_job(stacks: &[SceneStack]) -> Option<Option<&str>> {
     found
 }
 
-/// Where the game is outside play, as the screen stacks show it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Menu<'a> {
-    /// A gameplay stack exists: a world is open.
     InWorld,
-    /// A world is loading.
     Loading,
-    /// The main menu (`start_screen`) is on top.
     Main,
-    /// An Ore UI page (the world list after Play or after leaving a world) is over the main
-    /// menu.
     Page,
-    /// Another screen is on top.
     Other(&'a str),
 }
 
-/// Where the game is outside play. The saving screen that shows while a world closes also
-/// names the loading screen, so it does not count as loading.
 pub fn menu(stacks: &[SceneStack]) -> Menu<'_> {
     if gameplay_top(stacks).is_some() {
         return Menu::InWorld;

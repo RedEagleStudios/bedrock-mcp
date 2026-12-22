@@ -1,6 +1,3 @@
-//! Client for the unstable DLL's endpoint: the stable agent's framing and Hello, with the
-//! `protocol::unstable` messages.
-
 use std::path::Path;
 
 use protocol::Endpoint;
@@ -11,7 +8,6 @@ use crate::{
     error::{Error, Result},
 };
 
-/// Anything that answers unstable requests.
 pub trait Link {
     fn request(&mut self, request: &Request) -> Result<Reply>;
 }
@@ -48,7 +44,6 @@ impl Link for UnstableConnection {
     }
 }
 
-/// Connect to the endpoint named in `dir`, or None when nothing answers there.
 pub fn try_connect(dir: &Path) -> Result<Option<UnstableConnection>> {
     let Some(endpoint) = read_endpoint_file(dir, ENDPOINT_FILE) else {
         return Ok(None);

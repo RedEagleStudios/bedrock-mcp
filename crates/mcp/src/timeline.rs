@@ -1,7 +1,3 @@
-//! The session timeline: one JSON line per tool call in `<agent_dir>/timeline/<start>.jsonl`,
-//! so an agent can see afterwards what it did, how long each call took and where it falls in a
-//! recording.
-
 use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Write},
@@ -16,25 +12,18 @@ use crate::{
     rpc::Content,
 };
 
-/// Longest `args_summary`, in characters.
 const SUMMARY_CHARS: usize = 80;
-/// Longest string argument shown in a summary, in characters.
 const VALUE_CHARS: usize = 32;
-/// Longest `error_head`, in characters.
 const ERROR_CHARS: usize = 160;
-/// Entries `timeline_read` returns without a limit.
 pub const DEFAULT_LIMIT: usize = 50;
 
 pub struct Timeline {
     path: PathBuf,
     file: Option<File>,
-    /// The `seq` of the next entry.
     next: u64,
 }
 
 impl Timeline {
-    /// The timeline of a session that started at `started`, under `agent_dir`. The file is
-    /// created with the first entry.
     pub fn new(agent_dir: &Path, started: SystemTime) -> Self {
         let millis = started
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -51,7 +40,6 @@ impl Timeline {
         &self.path
     }
 
-    /// Append `entry` (an object) as the next line, numbered by a `seq` field.
     pub fn append(&mut self, mut entry: Value) -> Result<()> {
         if self.file.is_none() {
             if let Some(parent) = self.path.parent() {
@@ -72,7 +60,6 @@ impl Timeline {
         Ok(())
     }
 
-    /// The last `limit` entries with a `seq` above `since`, oldest first.
     pub fn read(&self, since: Option<u64>, limit: usize) -> Result<Value> {
         let since = since.unwrap_or(0);
         let mut entries = Vec::new();
@@ -101,7 +88,6 @@ impl Timeline {
     }
 }
 
-/// `text` cut to `max` characters, with an ellipsis when cut.
 fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         None => text.to_owned(),
@@ -109,8 +95,6 @@ fn clip(text: &str, max: usize) -> String {
     }
 }
 
-/// A short form of tool arguments: string values bare and first (they name targets and
-/// commands), then other scalars as `key=value` and arrays and objects by their key and size.
 pub fn summarize_args(arguments: &Value) -> String {
     let Value::Object(map) = arguments else {
         return String::new();
@@ -129,7 +113,6 @@ pub fn summarize_args(arguments: &Value) -> String {
     clip(&parts.join(" "), SUMMARY_CHARS)
 }
 
-/// The first line of an error message, clipped.
 pub fn error_head(message: &str) -> String {
     clip(
         message.lines().next().unwrap_or_default().trim(),
@@ -137,8 +120,6 @@ pub fn error_head(message: &str) -> String {
     )
 }
 
-/// The game tick a JSON reply reports: an action outcome's `tick` (the confirming event's),
-/// else the tick its evidence says the action ran on.
 pub fn reply_tick(content: &[Content]) -> Option<u64> {
     content.iter().find_map(|item| match item {
         Content::Text(text) if text.contains("tick\"") => {
@@ -162,7 +143,6 @@ mod tests {
         let start = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1234);
         let mut timeline = Timeline::new(dir.path(), start);
         assert_eq!(timeline.path(), dir.path().join("timeline/1234.jsonl"));
-        // Nothing written yet reads as empty.
         assert_eq!(timeline.read(None, 10).unwrap()["entries"], json!([]));
         for tool in ["game_status", "attack", "video_stop"] {
             timeline

@@ -1,7 +1,3 @@
-//! A scratch folder and a log for every server a call starts, named by process id and a
-//! per-process counter so calls from several MCP servers never share one. Scratch folders go
-//! after their server stops; logs stay, the newest few per kind.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -9,14 +5,11 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Logs kept per kind; older ones are deleted when a call ends.
 pub const KEEP_LOGS: usize = 40;
-/// Scratch folders this old belong to a server process that died without cleaning up.
 const STALE_SCRATCH: Duration = Duration::from_secs(24 * 60 * 60);
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
-/// What a server run is for; it names the folder and the log.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Gametest,
@@ -32,14 +25,12 @@ impl Kind {
     }
 }
 
-/// The folders under the agent folder.
 #[derive(Clone, Debug)]
 pub struct RunDirs {
     scratch: PathBuf,
     logs: PathBuf,
 }
 
-/// One server's scratch folder and log.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunDir {
     pub scratch: PathBuf,
@@ -54,7 +45,6 @@ impl RunDirs {
         }
     }
 
-    /// A new `<kind>-<pid>-<n>` scratch folder path and log path; nothing is created yet.
     pub fn next(&self, kind: Kind) -> RunDir {
         let name = format!(
             "{}-{}-{}",
@@ -68,8 +58,6 @@ impl RunDirs {
         }
     }
 
-    /// Delete all but the newest [`KEEP_LOGS`] logs of `kind`, and scratch folders left by
-    /// servers that died a day or more ago.
     pub fn tidy(&self, kind: Kind) {
         prune_logs(&self.logs, kind.prefix(), KEEP_LOGS);
         let Ok(entries) = fs::read_dir(&self.scratch) else {

@@ -1,6 +1,3 @@
-//! One frame of the agent's frame copy, saved as a PNG. Windows screenshots are taken this
-//! way: the agent copies the game's own backbuffer, so a covered window still captures.
-
 use std::{fs, path::Path, time::Duration};
 
 use protocol::frames::format;
@@ -11,10 +8,8 @@ use crate::{
     frame_file::FrameFile,
 };
 
-/// How long a capture waits for the game to present a frame, unless its caller has less time.
 pub const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// An 8-bit RGBA frame.
 #[derive(Debug, PartialEq)]
 pub struct Still {
     pub width: u32,
@@ -22,8 +17,6 @@ pub struct Still {
     rgba: Vec<u8>,
 }
 
-/// Wait up to `timeout` in all for the agent to publish a frame in the frame file at `frames`
-/// and copy the newest.
 pub fn grab(frames: &Path, clock: &dyn Clock, timeout: Duration) -> Result<Still> {
     let deadline = clock.now() + timeout;
     let file = poll(clock, timeout, Duration::from_millis(20), || {
@@ -37,7 +30,6 @@ pub fn grab(frames: &Path, clock: &dyn Clock, timeout: Duration) -> Result<Still
     )
 }
 
-/// The newest frame in `file`, waiting up to `timeout` for the first one.
 pub fn from_file(file: &FrameFile, clock: &dyn Clock, timeout: Duration) -> Result<Still> {
     let mut pixels = Vec::new();
     poll(clock, timeout, Duration::from_millis(10), || {
@@ -61,8 +53,6 @@ fn no_frame(timeout: Duration) -> Error {
     ))
 }
 
-/// Opaque RGBA from the agent's pixel `format`. Backbuffer alpha is not coverage, so it is
-/// dropped.
 pub fn to_rgba(pixel_format: u32, pixels: &[u8]) -> Result<Vec<u8>> {
     let pixels = pixels.as_chunks::<4>().0.iter();
     Ok(match pixel_format {
@@ -80,7 +70,6 @@ pub fn to_rgba(pixel_format: u32, pixels: &[u8]) -> Result<Vec<u8>> {
 }
 
 impl Still {
-    /// Area-average this frame down to `width` pixels wide, keeping its aspect ratio.
     pub fn scaled(&self, width: u32) -> Self {
         if width >= self.width || width == 0 {
             return Self {
@@ -128,8 +117,6 @@ impl Still {
             .map_err(|error| Error::msg(error.to_string()))
     }
 
-    /// Write the frame to `path` at full size; return an inline PNG at most `max_width`
-    /// pixels wide when asked.
     pub fn save(&self, path: &Path, max_width: Option<u32>) -> Result<Option<Vec<u8>>> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -159,7 +146,6 @@ mod tests {
         assert!(error.to_string().contains("within 0.3 s"), "{error}");
         writer.publish(0, 10, 1);
         writer.publish(1, 20, 2);
-        // A spent budget still takes a frame that is already there.
         let still = grab(&path, &clock, Duration::ZERO).unwrap();
         assert_eq!((still.width, still.height), (2, 1));
         assert_eq!(still.rgba, [20, 20, 20, 255].repeat(2));
@@ -176,7 +162,6 @@ mod tests {
             to_rgba(format::RGBA8, &[1, 2, 3, 0]).unwrap(),
             [1, 2, 3, 255]
         );
-        // Red 1023, green 512, blue 4 in 10 bits each.
         let packed = (1023u32 | 512 << 10 | 4 << 20).to_le_bytes();
         assert_eq!(
             to_rgba(format::RGB10A2, &packed).unwrap(),

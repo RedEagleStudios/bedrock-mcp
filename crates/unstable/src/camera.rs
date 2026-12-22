@@ -1,27 +1,8 @@
-//! The camera: the player's view perspective, the field of view and the camera the world
-//! is rendered with.
-//!
-//! Two hooks observe calls the game makes anyway:
-//! - `VanillaCameraAPI::getPlayerViewPerspectiveOption` (slot 6 of 8) returns the
-//!   perspective option as a `PlayerViewMode` in a register. Layout reference: LeviLamina's
-//!   `src-client/mc/deps/vanilla_camera/{IVanillaCameraAPI,VanillaCameraAPI}.h` and
-//!   `src/mc/deps/shared_types/v1_21_100/camera/PlayerViewMode.h`. The object's
-//!   `mClientInstance` (+8) names the `ClientInstance`, kept once its vtable checks out.
-//! - `CameraAPI::tryGetFOV` (slot 6 of 17) fills a caller-provided `std::optional<float>`
-//!   (MSVC returns class types from member functions through a hidden pointer); the code
-//!   accepts the value only within (0, π). `src-client/mc/deps/minecraft_camera/ICameraAPI.h`,
-//!   `.../vanilla_camera/CameraAPI.h`.
-//!
-//! The rendered camera is the `mce::Camera` that `getCamera` returns
-//! (`src-client/mc/deps/renderer/Camera.h`: three 64-byte matrix stacks and a 64-byte
-//! matrix, then right, up, forward and position vectors, the aspect ratio and the field of
-//! view). In `src-client/mc/client/game/IClientInstance.h`, `getCamera` is followed by
-//! `getShaderColor`. The code assumes both are one-instruction getters,
-//! `lea rax, [rcx + offset]; ret`, and that the shader colour member follows the camera.
-//! Install decodes the vtable's slots at runtime and accepts only a unique pair of adjacent
-//! getters whose second offset is exactly the camera's 512 bytes past the first; the first is
-//! the camera's offset. The `screens` hook copies the camera on the game thread every few
-//! frames and keeps it only when its basis is orthonormal and its numbers are plausible.
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/deps/shared_types/v1_21_100/camera/PlayerViewMode.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/deps/minecraft_camera/ICameraAPI.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/deps/vanilla_camera/CameraAPI.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/deps/renderer/Camera.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/game/IClientInstance.h
 
 use std::{
     ffi::c_void,
@@ -51,32 +32,23 @@ const CAMERA_API: &str = "CameraAPI";
 const CAMERA_API_SLOTS: usize = 17;
 const TRY_GET_FOV: usize = 6;
 
-/// `sizeof(mce::Camera)`, from the header.
 const CAMERA_SIZE: usize = 512;
-/// Frames between camera reads.
 const CAMERA_FRAMES: u64 = 2;
 
 const CLIENT_INSTANCE: &str = "ClientInstance";
-/// A lower bound on `IClientInstance`'s virtuals, which change between game versions (419
-/// in LeviLamina's 1.26.60 header, fewer in 1.26.70); the code finds the getters it reads.
 const CLIENT_INSTANCE_SLOTS: usize = 300;
 
-/// `mce::Camera`: `mRight`, then `mUp`, `mForward`, `mPosition`, `mAspectRatio`, `mFov`.
 const CAMERA_RIGHT: usize = 256;
 const CAMERA_READ: usize = 312;
 
-/// A world position farther out than this is not plausible.
 const MAX_POSITION: f32 = 1.0e8;
-/// Tolerance of the unit-length and orthogonality checks.
 const BASIS_EPSILON: f32 = 1.0e-2;
 
 type GetPerspective = unsafe extern "system" fn(*mut c_void) -> i32;
 type TryGetFov = unsafe extern "system" fn(*mut c_void, *mut OptionalFloat) -> *mut OptionalFloat;
-/// `lea rax, [rcx + disp32]` and `ret`.
 const LEA_RAX_RCX: [u8; 3] = [0x48, 0x8D, 0x81];
 const RET: u8 = 0xC3;
 
-/// MSVC `std::optional<float>`: the value, then the engaged flag.
 #[repr(C)]
 struct OptionalFloat {
     value: f32,
@@ -85,15 +57,11 @@ struct OptionalFloat {
 
 static ORIGINAL_PERSPECTIVE: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_FOV: AtomicUsize = AtomicUsize::new(0);
-/// `mce::Camera`'s offset in the `ClientInstance`, zero when not found.
 static CAMERA_OFFSET: AtomicUsize = AtomicUsize::new(0);
 static FRAME: AtomicU64 = AtomicU64::new(0);
 static CLIENT_TABLE: AtomicUsize = AtomicUsize::new(0);
-/// The `ClientInstance` the camera API belongs to, once its vtable checked out.
 static CLIENT: AtomicUsize = AtomicUsize::new(0);
 
-/// Milliseconds since [`START`] of the last perspective and FOV reads, zero before one;
-/// the values themselves.
 static PERSPECTIVE: AtomicU32 = AtomicU32::new(u32::MAX);
 static PERSPECTIVE_AT: AtomicU64 = AtomicU64::new(0);
 static FOV: AtomicU32 = AtomicU32::new(0);
@@ -105,13 +73,10 @@ struct View {
 }
 
 static VIEW: Mutex<Option<View>> = Mutex::new(None);
-/// Why the last camera read was rejected; cleared by a good one.
 static VIEW_REJECTED: Mutex<Option<String>> = Mutex::new(None);
-/// The parts that did not install.
 static MISSING: OnceLock<String> = OnceLock::new();
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// Milliseconds since install, at least 1 so zero means never.
 fn now() -> u64 {
     START.elapsed().as_millis() as u64 + 1
 }
@@ -147,7 +112,6 @@ unsafe extern "system" fn perspective_hook(this: *mut c_void) -> i32 {
     mode
 }
 
-/// Publish the camera API's `mClientInstance` when it is a `ClientInstance`.
 fn publish_client(api: usize) {
     let mut memory = Memory::default();
     let Some(client) = memory.read::<usize>(api + VANILLA_API_CLIENT) else {
@@ -160,7 +124,6 @@ fn publish_client(api: usize) {
     }
 }
 
-/// The `ClientInstance` the game's camera uses, or 0 before the camera ran.
 pub fn client() -> usize {
     CLIENT.load(Ordering::Acquire)
 }
@@ -183,7 +146,6 @@ unsafe extern "system" fn fov_hook(
     result
 }
 
-/// Called by the `screens` hook on the game thread after each `SceneStack::update`.
 pub fn frame() {
     let offset = CAMERA_OFFSET.load(Ordering::Acquire);
     let client = CLIENT.load(Ordering::Acquire);
@@ -218,7 +180,6 @@ pub fn frame() {
     }
 }
 
-/// The offset a `lea rax, [rcx + offset]; ret` getter at `function` returns.
 fn getter_offset(function: usize) -> Option<usize> {
     let bytes = Memory::default().read::<[u8; 8]>(function)?;
     (bytes[..3] == LEA_RAX_RCX && bytes[7] == RET)
@@ -226,9 +187,6 @@ fn getter_offset(function: usize) -> Option<usize> {
         .and_then(|offset| usize::try_from(offset).ok())
 }
 
-/// The camera's offset in the `ClientInstance`: the first offset of the one pair of adjacent
-/// getters in `table` whose second returns the member right after a 512-byte first one
-/// (`getCamera`, then `getShaderColor`). None when no pair or several pairs match.
 fn camera_offset(table: &Table) -> Option<usize> {
     let offsets: Vec<Option<usize>> = (0..table.slots)
         .map(|slot| getter_offset(table.get(slot)))
@@ -253,7 +211,6 @@ fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-/// The camera at `address`, checked.
 fn read_view(memory: &mut Memory, address: usize) -> Result<CameraView, String> {
     if !memory.object(address, CAMERA_READ) {
         return Err("layout: the camera is not readable".into());
@@ -279,7 +236,6 @@ fn read_view(memory: &mut Memory, address: usize) -> Result<CameraView, String> 
     {
         return Err("layout: mce::Camera's position is not plausible".into());
     }
-    // The code reports these fields only when they are plausible.
     let fov = (fov > 0.0 && fov < std::f32::consts::PI).then(|| fov.to_degrees());
     let aspect_ratio = (aspect_ratio.is_finite() && aspect_ratio > 0.05 && aspect_ratio < 20.0)
         .then_some(aspect_ratio);

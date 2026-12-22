@@ -1,5 +1,3 @@
-//! Reading the agent's shared-memory frame file; the layout is [`protocol::frames`].
-
 use std::{
     fs::File,
     path::Path,
@@ -11,9 +9,7 @@ use protocol::frames::{self, Header, PRESENT_RING, Slot};
 
 use crate::error::{Error, Result};
 
-/// A mapped frame file.
 pub struct FrameFile {
-    /// The start of `_map`. The agent writes into it, so shared fields are read atomically.
     base: *mut u8,
     _map: Mmap,
     pub width: u32,
@@ -27,17 +23,13 @@ pub struct FrameFile {
 // SAFETY: the mapping is read-only here and owned by this value.
 unsafe impl Send for FrameFile {}
 
-/// Where a frame came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameInfo {
-    /// Which present it was, counted from the start of the capture.
     pub present: u64,
-    /// Its present time, in nanoseconds on the agent's monotonic clock.
     pub present_ns: u64,
 }
 
 impl FrameFile {
-    /// Map the file at `path`; `None` until the agent has published its header.
     pub fn open(path: &Path) -> Result<Option<Self>> {
         let Ok(file) = File::open(path) else {
             return Ok(None);
@@ -46,8 +38,7 @@ impl FrameFile {
         if len < size_of::<Header>() {
             return Ok(None);
         }
-        // SAFETY: a fresh shared read-only mapping of an open file. The agent changes it
-        // underneath; every read below goes through atomics or rechecks a sequence number.
+        // SAFETY: a fresh shared read-only mapping of an open file. The agent changes it underneath; every read below goes through atomics or rechecks a sequence number.
         let map = unsafe { Mmap::map(&file) }
             .map_err(|error| Error::msg(format!("Cannot map {}: {error}", path.display())))?;
         let mut mapped = Self {
@@ -104,7 +95,6 @@ impl FrameFile {
         unsafe { AtomicU64::from_ptr(field) }.load(Ordering::Acquire)
     }
 
-    /// Bytes of one frame: `width * height * 4`.
     pub fn frame_bytes(&self) -> usize {
         self.width as usize * self.height as usize * 4
     }
@@ -113,17 +103,14 @@ impl FrameFile {
         u64::from(self.slots)
     }
 
-    /// Frames published so far.
     pub fn written(&self) -> u64 {
         self.load(unsafe { &raw mut (*self.header()).written })
     }
 
-    /// Frames the game presented while capturing.
     pub fn presents(&self) -> u64 {
         self.load(unsafe { &raw mut (*self.header()).presents })
     }
 
-    /// Frames the agent skipped.
     pub fn dropped(&self) -> u64 {
         self.load(unsafe { &raw mut (*self.header()).dropped })
     }
@@ -133,17 +120,14 @@ impl FrameFile {
         unsafe { AtomicU32::from_ptr(&raw mut (*self.header()).state) }.load(Ordering::Acquire)
     }
 
-    /// Present time of present `n`; valid while `n` is within [`PRESENT_RING`] of `presents()`.
     pub fn present_ns(&self, n: u64) -> u64 {
         let at = (n % PRESENT_RING as u64) as usize;
         self.load(unsafe { &raw mut (*self.header()).present_ns[at] })
     }
 
-    /// Copy frame `n` into `out`; `None` when it is not written yet or was overwritten.
     pub fn read(&self, n: u64, out: &mut Vec<u8>) -> Option<FrameInfo> {
         let index = (n % u64::from(self.slots)) as usize;
-        // SAFETY: slot headers follow the header; pixel slots lie inside the mapping (checked
-        // in `open`).
+        // SAFETY: slot headers follow the header; pixel slots lie inside the mapping (checked in `open`).
         unsafe {
             let slot = self.base.add(size_of::<Header>()).cast::<Slot>().add(index);
             let seq = AtomicU64::from_ptr(&raw mut (*slot).seq);
@@ -174,7 +158,6 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// A writer following the protocol's publication order, for readers to check against.
     pub(crate) struct Writer {
         base: *mut u8,
         _map: MmapMut,
@@ -257,7 +240,6 @@ pub(crate) mod tests {
         let writer = Writer::create(&path, 4, 2);
         let file = FrameFile::open(&path).unwrap().unwrap();
         assert_eq!((file.width, file.height, file.frame_bytes()), (4, 2, 32));
-        // Windows deletes no file that is still mapped.
         drop((file, writer));
         std::fs::remove_file(&path).unwrap();
     }

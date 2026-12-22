@@ -1,7 +1,3 @@
-//! The `actions` toolset: player input and gameplay actions. Gameplay actions run through a
-//! driver (`crate::drivers`): synthetic input for the connected player, GameTest method calls
-//! for a simulated player.
-
 use serde_json::{Value, json};
 
 use super::{
@@ -12,8 +8,6 @@ use super::{
 };
 use crate::drivers::{self, ACTIONS};
 
-/// The bullets and `Returns` line every driver action shares; tools end their own bullets
-/// with it.
 const OUTCOME: &str = concat!(
     "- driver is input for actor self: synthetic input that aims with the Bridge pack's exact look, or /tp in a world with cheats, and checks the crosshair before clicking. It is gametest for a simulated player: SimulatedPlayer calls through the GameTest pack.\n",
     "- confirmed is true only when the game showed the result: a Bridge pack event by this actor (evidence.event, with its tick), a legacy WebSocket event without the pack, or a readback (source names it).\n",
@@ -587,7 +581,6 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
-/// `approach` for attack and entity_interact.
 fn approach() -> Value {
     json!({ "type": "boolean", "description": "Actor self with entity_id: walk toward the entity when it is beyond reach, then click (default false)" })
 }
@@ -596,7 +589,6 @@ fn approach_ms() -> Value {
     json!({ "type": "integer", "minimum": 0, "maximum": 300000, "description": "How long approach may walk (default 5000)" })
 }
 
-/// A condition a sequence checks, in an object with exactly one key.
 fn condition(what: &str) -> Value {
     let actor = describe(actor(), "Whose state counts; default the sequence's actor");
     let any_condition = json!({ "type": "object", "description": "A condition, in the same form" });

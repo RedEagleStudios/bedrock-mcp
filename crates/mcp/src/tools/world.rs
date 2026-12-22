@@ -1,5 +1,3 @@
-//! The `world` toolset: entities, blocks, containers, items and raycasts.
-
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -46,18 +44,14 @@ const COMMAND_SCORES_NOTE: &str = "The bedrock-mcp Bridge pack is not active, so
      objectives list and scoreboard players list * answered (the world needs cheats). \
      participant is the name the game prints; type is null because commands do not say whether \
      it is a player, an entity or a fake player.";
-/// Property names one command read probes at most: each takes up to about 90 commands (a
-/// probe and a check that the spot still holds the entity).
 const MAX_COMMAND_PROPERTIES: usize = 8;
 
-/// The description bullet of a tool that only the Bridge pack answers.
 macro_rules! needs_pack {
     () => {
         "- Needs the bedrock-mcp Bridge pack; without it the call fails with the install steps."
     };
 }
 
-/// A quoted entity id argument; ids are decimal numbers, as `Entity.id` spells them.
 pub fn entity_argument(id: &str) -> Result<String> {
     let digits = id.strip_prefix('-').unwrap_or(id);
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -66,7 +60,6 @@ pub fn entity_argument(id: &str) -> Result<String> {
     quoted(id)
 }
 
-/// The quoted name of an entity type or identifier: letters, digits, `_`, `.`, `:` and `-`.
 fn identifier(text: &str) -> Result<&str> {
     if text.is_empty()
         || !text
@@ -100,7 +93,6 @@ struct EntitiesArgs {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EntityArgs {
-    /// Actions name it `entity_id`; accept both.
     #[serde(alias = "entity_id")]
     id: String,
 }
@@ -178,7 +170,6 @@ struct DynamicPropertiesArgs {
     pack: Option<String>,
 }
 
-/// Run a bridge read and label it; the install hint without the pack.
 fn bridge_read(world: &World, command: &str) -> Result<Value> {
     world.require_bridge()?;
     Ok(labelled(
@@ -495,7 +486,6 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
-/// `x,y,z,dimension` or `entity` options naming a block or an entity.
 fn target_spec(
     location: Option<Vector>,
     dimension: Option<Dimension>,
@@ -527,8 +517,6 @@ fn target_get(world: &World, actor: &Actor) -> Result<Value> {
     Ok(result)
 }
 
-/// A cursor: which list answered (`bridge`, `native` or `command`), its number and the next
-/// offset.
 fn parse_cursor(cursor: &str) -> Result<(&str, u64, usize)> {
     let mut parts = cursor.split(':');
     if let (Some(kind @ ("bridge" | "native" | "command")), Some(list), Some(offset), None) =
@@ -540,8 +528,6 @@ fn parse_cursor(cursor: &str) -> Result<(&str, u64, usize)> {
     bail!("{cursor:?} is not a cursor from entities_list.")
 }
 
-/// `entities_list`: the Bridge pack when the WebSocket is connected and the pack answers, else
-/// the unstable layer's native read, else querytarget and testfor.
 fn list_entities(session: &mut Session, args: &EntitiesArgs) -> Result<Value> {
     let limit = args.limit.unwrap_or(DEFAULT_PAGE).clamp(1, MAX_PAGE);
     let cursor = args.cursor.as_deref().map(parse_cursor).transpose()?;
@@ -551,7 +537,6 @@ fn list_entities(session: &mut Session, args: &EntitiesArgs) -> Result<Value> {
     }
     let world = session.world()?;
     let mut notes = Vec::new();
-    // A bridge or command cursor continues its own list.
     let stable = cursor.is_some() || (world.connected() && world.bridge(true)?);
     if !stable && session.native_world(&mut notes) {
         if !world.connected() {
@@ -577,7 +562,6 @@ fn list_entities(session: &mut Session, args: &EntitiesArgs) -> Result<Value> {
     entities_list(&session.ensure_world()?, args)
 }
 
-/// One page of a list kept by [`World::keep_entity_list`].
 fn kept_page(
     world: &World,
     kind: &str,
@@ -661,8 +645,6 @@ fn entities_list(world: &World, args: &EntitiesArgs) -> Result<Value> {
     )
 }
 
-/// `entity_inspect`: the Bridge pack when the WebSocket is connected and the pack answers,
-/// else the unstable layer's native read (with tags from commands), else vanilla commands.
 fn inspect_entity(session: &mut Session, id: &str) -> Result<Value> {
     let command = format!("re_mcp:entity {}", entity_argument(id)?);
     let world = session.world()?;
@@ -683,8 +665,6 @@ fn inspect_entity(session: &mut Session, id: &str) -> Result<Value> {
     Ok(entity)
 }
 
-/// Add `tags` from `tag list` to a native entity read, which has none; the notes say how it
-/// went. Never connects the WebSocket for it.
 fn add_command_tags(world: &World, id: &str, entity: &mut Value) {
     let note = if !world.connected() {
         "tags were not read: Minecraft's WebSocket is not connected, and the native read has \
@@ -708,7 +688,6 @@ fn add_command_tags(world: &World, id: &str, entity: &mut Value) {
     }
 }
 
-/// `entity_inspect` from querytarget, testfor and tag list.
 fn command_entity(world: &World, id: &str) -> Result<Value> {
     let mut located = world.locate(id, None)?;
     let player_name = located.player.clone();
@@ -738,8 +717,6 @@ fn command_entity(world: &World, id: &str) -> Result<Value> {
     ))
 }
 
-/// An enum property value as entity files may spell it (Microsoft Learn, "Introduction to
-/// Entity Properties": 1 to 32 characters, a letter first, then letters, digits or `_`).
 fn enum_value(text: &str) -> Result<&str> {
     let mut chars = text.chars();
     if text.len() > 32
@@ -753,7 +730,6 @@ fn enum_value(text: &str) -> Result<&str> {
     Ok(text)
 }
 
-/// `entity_properties_get`: the Bridge pack, else `has_property` probes.
 fn entity_properties(session: &mut Session, args: &PropertiesArgs) -> Result<Value> {
     let argument = entity_argument(&args.id)?;
     let mut names = args
@@ -800,8 +776,6 @@ fn entity_properties(session: &mut Session, args: &PropertiesArgs) -> Result<Val
     Ok(read)
 }
 
-/// Entity properties from `has_property` probes; see [`World::property`]. `kind` is the
-/// entity's type when the unstable layer read it.
 fn command_properties(
     world: &World,
     id: &str,
@@ -827,7 +801,6 @@ fn command_properties(
     let mut approximate = false;
     for (index, name) in names.iter().enumerate() {
         if index > 0 {
-            // A fresh spot for each property: the entity may have wandered during the last.
             located = world.locate(id, kind.as_deref())?;
         }
         let candidates = enum_values.get(*name).map(Vec::as_slice);
@@ -854,7 +827,6 @@ fn command_properties(
     ))
 }
 
-/// `world_info`: the Bridge pack, else time query, weather query and gamerule.
 fn world_info(world: &World) -> Result<Value> {
     if world.bridge(true)? {
         return bridge_read(world, "re_mcp:world");
@@ -866,7 +838,6 @@ fn world_info(world: &World) -> Result<Value> {
     ))
 }
 
-/// `scoreboard_get`: the Bridge pack, else the scoreboard list commands.
 fn scoreboard_get(world: &World, objective: Option<&str>) -> Result<Value> {
     if world.bridge(true)? {
         let command = match objective {
@@ -976,7 +947,6 @@ mod tests {
 
     const IDS: [&str; 5] = ["-5", "-6", "-7", "-8", "-9"];
 
-    /// No bridge; the player stands at the origin among five entities at distances 5, 1, 4, 2, 3.
     fn commands(line: &str) -> Value {
         if line.starts_with("re_mcp:") {
             return unknown(line);
@@ -1040,7 +1010,6 @@ mod tests {
         assert_eq!(ids, ["-6", "-8", "-9", "-7", "-5"]);
     }
 
-    /// A bridge whose snapshot 7 holds the five ids in order.
     fn bridge(line: &str) -> Value {
         let page = |offset: usize, limit: usize| {
             let end = (offset + limit).min(IDS.len());
@@ -1120,15 +1089,12 @@ mod tests {
         assert_eq!(entity_argument("-4294967295").unwrap(), "\"-4294967295\"");
     }
 
-    /// No bridge; a cow with tag "pet" and wiki:tame true at (1, 64, 2), the player elsewhere.
-    /// A selector may name the cow's type.
     fn vanilla(line: &str) -> Value {
         let line = line.replace("type=minecraft:cow,", "");
         let line = line.as_str();
         let me = r#"{"dimension":0,"id":-1,"uniqueId":"-1","position":{"x":0,"y":65.62,"z":0},"yRot":0}"#;
         let cow =
             r#"{"dimension":0,"id":-9,"uniqueId":"-9","position":{"x":1,"y":64,"z":2},"yRot":90}"#;
-        // Under half the way to the player's feet at (0, 64, 0).
         let spot = "@e[x=1,y=64,z=2,r=1.0062";
         let details = |list: &str| json!({"statusCode": 0, "details": format!("[{list}]")});
         if line.starts_with("re_mcp:") {

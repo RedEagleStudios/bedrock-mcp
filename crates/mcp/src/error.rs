@@ -1,15 +1,9 @@
-//! The error every tool reports: a message for the MCP client.
-
 use std::fmt;
 
 #[derive(Debug)]
 pub enum Error {
-    /// A user-facing failure.
     Message(String),
-    /// The agent connection broke; the caller may reconnect once.
     Disconnected(String),
-    /// The call waits for a background run's news; the server calls it again later instead
-    /// of answering now.
     Waiting,
 }
 
@@ -44,7 +38,6 @@ impl From<serde_json::Error> for Error {
     }
 }
 
-/// Return early with a formatted [`Error::Message`].
 macro_rules! bail {
     ($($arg:tt)*) => {
         return Err($crate::error::Error::msg(format!($($arg)*)))

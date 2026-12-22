@@ -1,14 +1,3 @@
-"""Serve a folder of release files the way GitHub Releases does, for testing the installers.
-
-    python3 scripts/release-server.py <dist-dir> <tag> [port]
-
-GET/HEAD /releases/latest                   -> 302 to /releases/tag/<tag>
-GET/HEAD /releases/latest/download/<file>   -> 302 to /releases/download/<tag>/<file>
-GET/HEAD /releases/tag/<tag>                -> 200
-GET/HEAD /releases/download/<tag>/<file>    -> <dist-dir>/<file>
-Point the installers at it with BEDROCK_MCP_RELEASES=http://127.0.0.1:<port>/releases.
-"""
-
 import http.server
 import pathlib
 import sys

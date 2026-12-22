@@ -1,5 +1,3 @@
-//! Playing: input, chat and scripted cameras.
-
 use std::{sync::Arc, time::Duration};
 
 use serde::Deserialize;
@@ -13,7 +11,6 @@ use crate::{
     platform,
 };
 
-/// How long a typed chat line gets to come back as a PlayerMessage event.
 const CHAT_CONFIRM_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize)]
@@ -110,7 +107,6 @@ impl Session {
         };
         let world = self.ensure_world()?;
         if let Some(previous) = self.camera.take() {
-            // The new path takes over the camera; failures here are superseded.
             let _ = previous.release(&world);
         }
         let camera = CameraPath::start(

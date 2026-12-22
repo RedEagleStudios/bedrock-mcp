@@ -1,18 +1,5 @@
-//! Perf: the game's frame cadence and its own update timings.
-//!
-//! `MinecraftGame` implements `IMinecraftGame`, whose slot count may change between game
-//! versions. Its `update()` (slot 2, right after `initialize()`; the destructor reuses the
-//! base's slot 0) runs on the main thread, and the code treats each call as one frame. The
-//! hook timestamps each call, times the original, and then calls
-//! `getGameUpdateDurationInSeconds()`, the interface's last virtual and so the vtable's last
-//! slot: a const getter that returns a double. Before it is ever called, install decodes its
-//! body and takes it only when it is a plain load and return, `movsd xmm0, [rcx + offset];
-//! ret`. Slot reference: LeviLamina's `src-client/mc/client/game/IMinecraftGame.h` and
-//! `MinecraftGame.h`.
-//!
-//! The `screens` hook on `SceneStack::update` adds a second, independent cadence: the time
-//! between consecutive updates of one stack. Every source keeps the last [`CAPACITY`] samples
-//! in memory.
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/game/IMinecraftGame.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/game/MinecraftGame.h
 
 use std::{
     collections::VecDeque,
@@ -30,15 +17,11 @@ use crate::{capability, memory::Memory, vtable::Resolver};
 
 const NAME: &str = "perf";
 const CLASS: &str = "MinecraftGame";
-/// The slots up to `update()`, which the string anchors use.
 const SLOTS: usize = 3;
 const UPDATE: usize = 2;
 const CAPACITY: usize = 1024;
-/// A plausible game update, in seconds: anything outside fails the getter's check.
 const MAX_UPDATE_SECONDS: f64 = 60.0;
-/// The cadence follows one scene stack; another takes over after this long without it.
 const STACK_TIMEOUT: Duration = Duration::from_secs(1);
-/// `movsd xmm0, [rcx + disp8]` / `[rcx + disp32]`, then `ret`.
 const MOVSD_XMM0_RCX_DISP8: [u8; 4] = [0xF2, 0x0F, 0x10, 0x41];
 const MOVSD_XMM0_RCX_DISP32: [u8; 4] = [0xF2, 0x0F, 0x10, 0x81];
 const RET: u8 = 0xC3;
@@ -48,13 +31,9 @@ type GetDuration = unsafe extern "system" fn(*mut c_void) -> f64;
 
 static ORIGINAL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static GET_DURATION_FN: AtomicUsize = AtomicUsize::new(0);
-/// Whether the duration getter may be called: set once install decoded it, cleared when it
-/// returns an implausible value. Whether the state was reported.
 static GETTER_OK: AtomicBool = AtomicBool::new(false);
 static REPORTED: AtomicBool = AtomicBool::new(false);
-/// Why install did not take the duration getter.
 static GETTER_REFUSED: OnceLock<String> = OnceLock::new();
-/// Game frames started; zero while `MinecraftGame::update` is not hooked.
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
@@ -82,8 +61,6 @@ struct Samples {
     game_update: Series,
     scene: Series,
     last_update: Option<Instant>,
-    /// The stack the scene cadence follows, when it last updated, and the game frame of that
-    /// update.
     stack: Option<(usize, Instant, u64)>,
 }
 
@@ -96,7 +73,6 @@ static SAMPLES: Mutex<Samples> = Mutex::new(Samples {
     stack: None,
 });
 
-/// Whether the function at `function` only loads a double from its object and returns it.
 fn plain_double_getter(function: usize) -> bool {
     let Some(bytes) = Memory::default().read::<[u8; 9]>(function) else {
         return false;
@@ -147,9 +123,7 @@ unsafe extern "system" fn update_hook(this: *mut c_void) {
     FRAMES.fetch_add(1, Ordering::Relaxed);
     unsafe { original(this) };
     let elapsed = start.elapsed();
-    // SAFETY: the vtable's last slot, decoded at install as a plain load of a double from the
-    // object; called on the object being updated, on the thread that updates it. It stops being
-    // called once it returns an implausible value.
+    // SAFETY: the vtable's last slot, decoded at install as a plain load of a double from the object; called on the object being updated, on the thread that updates it. It stops being called once it returns an implausible value.
     let seconds = if GETTER_OK.load(Ordering::Acquire) {
         let get: GetDuration =
             unsafe { std::mem::transmute(GET_DURATION_FN.load(Ordering::Acquire)) };
@@ -205,8 +179,6 @@ unsafe extern "system" fn update_hook(this: *mut c_void) {
     }
 }
 
-/// Called by the `screens` hook after each `SceneStack::update` of stack `id`. Each stack
-/// updates at least once per frame; the code counts only its first update of each frame.
 pub fn scene_frame(id: usize) {
     let now = Instant::now();
     let frame = FRAMES.load(Ordering::Relaxed);
@@ -236,7 +208,6 @@ pub fn scene_frame(id: usize) {
     }
 }
 
-/// Every sample kept, oldest first.
 pub fn read() -> Perf {
     let now = Instant::now();
     SAMPLES

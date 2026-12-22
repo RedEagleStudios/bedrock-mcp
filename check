@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+uv run --no-project --with tree-sitter==0.25.2 --with tree-sitter-language-pack==0.9.0 python -B scripts/test_checks.py
+uv run --no-project --with tree-sitter==0.25.2 --with tree-sitter-language-pack==0.9.0 python scripts/check_source.py
+cargo build --locked -j 2 -p bedrock-mcp
+python3 scripts/check_features.py "${CARGO_TARGET_DIR:-target}/debug/bedrock-mcp"

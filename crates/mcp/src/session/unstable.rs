@@ -1,6 +1,3 @@
-//! The session's use of the unstable layer. Nothing here fails a stable tool: callers get
-//! `false`/`null` plus a note, and fall back to the stable behaviour.
-
 use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
@@ -8,19 +5,16 @@ use serde_json::{Value, json};
 use super::{Session, hud};
 use crate::{agent::try_connect, clock::poll, error::Result, unstable::live};
 
-/// How often waits poll the unstable layer.
 pub const LIVE_POLL: Duration = Duration::from_millis(50);
 const LIVE_BATCH: u32 = 512;
 
 impl Session {
-    /// Use an agent that already answers in the running game, without injecting one.
     pub(super) fn connect_running_agent(&mut self) {
         if self.agent.is_none() && self.install.game_pid().is_some() {
             self.agent = try_connect(&self.install.agent_dir()).ok().flatten();
         }
     }
 
-    /// Whether capability `name` can be used now; otherwise the reason goes to `notes`.
     pub(super) fn unstable_capability(&mut self, name: &str, notes: &mut Vec<String>) -> bool {
         let usable = self.unstable.ensure(self.agent.is_some()) && self.unstable.active(name);
         if !usable && let Some(note) = self.unstable.note() {
@@ -29,8 +23,6 @@ impl Session {
         usable
     }
 
-    /// Like [`Self::unstable_capability`], but also lets a pending capability answer:
-    /// for capabilities whose first request is what confirms them.
     pub(super) fn unstable_requestable(&mut self, name: &str, notes: &mut Vec<String>) -> bool {
         let usable = self.unstable.ensure(self.agent.is_some()) && self.unstable.requestable(name);
         if !usable && let Some(note) = self.unstable.note() {
@@ -39,8 +31,6 @@ impl Session {
         usable
     }
 
-    /// The screen over gameplay, or None when the HUD has the input or nothing tells: only the
-    /// live gameplay stack of the screens capability shows it.
     pub(super) fn covering_screen(&mut self) -> Option<String> {
         let mut notes = Vec::new();
         if !self.unstable_capability("screens", &mut notes) {
@@ -62,8 +52,6 @@ impl Session {
         report
     }
 
-    /// `state.unstable`: capabilities, screen stacks and the camera when the layer is
-    /// loaded, else null.
     pub(super) fn unstable_state(&mut self) -> Value {
         if !self.unstable.ensure(self.agent.is_some()) {
             return Value::Null;
@@ -91,7 +79,6 @@ impl Session {
         })
     }
 
-    /// The live sequence number after every buffered content-log entry.
     pub(super) fn live_log_end(&mut self) -> Result<u64> {
         let mut seq = 0;
         loop {
@@ -103,7 +90,6 @@ impl Session {
         }
     }
 
-    /// Live entries after `since` whose level matches, waiting up to `wait` for one.
     pub(super) fn read_live_log(
         &mut self,
         since: u64,

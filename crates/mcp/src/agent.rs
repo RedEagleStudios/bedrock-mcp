@@ -1,5 +1,3 @@
-//! Client for the agent DLL inside the game: JSON lines over loopback TCP.
-
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
@@ -16,11 +14,9 @@ use crate::error::{Error, Result};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Anything that answers agent requests; the session uses [`AgentConnection`].
 pub trait Agent {
     fn request(&mut self, request: &Request) -> Result<Reply>;
 
-    /// Send a request that expects `Ok`.
     fn send(&mut self, request: Request) -> Result<()> {
         match self.request(&request)? {
             Reply::Ok => Ok(()),
@@ -35,7 +31,6 @@ pub trait Agent {
         expect_status(self.request(&Request::Status)?, "status")
     }
 
-    /// Lock the player's real input out of the game, or let it in again; the status after.
     fn lock_input(&mut self, locked: bool) -> Result<Status> {
         expect_status(
             self.request(&Request::InputLock { locked })?,
@@ -54,8 +49,6 @@ fn expect_status(reply: Reply, what: &str) -> Result<Status> {
     }
 }
 
-/// JSON lines over a loopback TCP connection: one reply line per request line. Shared by
-/// the stable agent and the unstable layer.
 pub struct LineClient {
     writer: TcpStream,
     reader: BufReader<TcpStream>,
@@ -68,7 +61,6 @@ fn lost(error: impl std::fmt::Display) -> Error {
 }
 
 impl LineClient {
-    /// Connect to `127.0.0.1:port`; failures are [`Error::Disconnected`].
     pub fn connect(port: u16) -> Result<Self> {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT).map_err(lost)?;
@@ -81,7 +73,6 @@ impl LineClient {
         })
     }
 
-    /// Send one request line and read its reply line.
     pub fn exchange<Q: Serialize, R: DeserializeOwned>(&mut self, request: &Q) -> Result<R> {
         self.writer
             .write_all(protocol::encode(request).as_bytes())
@@ -95,7 +86,6 @@ impl LineClient {
     }
 }
 
-/// One authenticated connection; the agent drops the previous client when it accepts this one.
 pub struct AgentConnection(LineClient);
 
 impl AgentConnection {
@@ -123,7 +113,6 @@ impl Agent for AgentConnection {
     }
 }
 
-/// The endpoint file `name` in `dir`.
 pub fn read_endpoint_file(dir: &Path, name: &str) -> Option<Endpoint> {
     serde_json::from_slice(&fs::read(dir.join(name)).ok()?).ok()
 }
@@ -132,8 +121,6 @@ pub fn read_endpoint(dir: &Path) -> Option<Endpoint> {
     read_endpoint_file(dir, ENDPOINT_FILE)
 }
 
-/// Connect to the agent named by the endpoint file in `dir`, or None if none answers.
-/// A refused token or protocol mismatch is an error, not None.
 pub fn try_connect(dir: &Path) -> Result<Option<AgentConnection>> {
     let Some(endpoint) = read_endpoint(dir) else {
         return Ok(None);
@@ -151,16 +138,13 @@ pub mod fake {
 
     use super::*;
 
-    /// Records requests and answers status with a frame counter that advances per poll.
     #[derive(Default)]
     pub struct FakeAgent {
         pub requests: Vec<Request>,
         pub readings: u64,
         pub disconnect_after: Option<usize>,
         pub replies: VecDeque<Reply>,
-        /// The input lock, as [`Request::InputLock`] sets it.
         pub locked: bool,
-        /// F9 take-overs; [`FakeAgent::take_over`] adds one.
         pub takeovers: u64,
     }
 
@@ -186,14 +170,12 @@ pub mod fake {
             }
         }
 
-        /// The player presses F9: a lock ends and counts a take-over.
         pub fn take_over(&mut self) {
             if std::mem::take(&mut self.locked) {
                 self.takeovers += 1;
             }
         }
 
-        /// The input lock requests, in order.
         pub fn locks(&self) -> Vec<bool> {
             self.requests
                 .iter()
@@ -204,7 +186,6 @@ pub mod fake {
                 .collect()
         }
 
-        /// Requests other than status polls.
         pub fn sent(&self) -> Vec<&Request> {
             self.requests
                 .iter()
@@ -239,7 +220,6 @@ pub mod fake {
         }
     }
 
-    /// A loopback JSON-lines server answering each request with `handler`; returns its port.
     pub fn serve_lines<Q, R>(handler: impl Fn(Q) -> R + Send + Sync + 'static) -> u16
     where
         Q: DeserializeOwned + 'static,
@@ -270,7 +250,6 @@ pub mod fake {
         port
     }
 
-    /// A stable agent endpoint that accepts any token and answers as `agent` does.
     pub fn shared_endpoint(agent: std::sync::Arc<std::sync::Mutex<FakeAgent>>) -> Endpoint {
         let port =
             serve_lines(move |request: Request| agent.lock().unwrap().request(&request).unwrap());
@@ -281,7 +260,6 @@ pub mod fake {
         }
     }
 
-    /// A stable agent endpoint that accepts any token and answers status.
     pub fn stable_endpoint() -> Endpoint {
         shared_endpoint(Default::default())
     }
@@ -294,7 +272,6 @@ mod tests {
     use super::*;
     use crate::testdir::TestDir;
 
-    /// A one-connection agent speaking the protocol; returns the requests it saw.
     fn serve(token: &'static str) -> (Endpoint, thread::JoinHandle<Vec<Request>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -366,7 +343,6 @@ mod tests {
         .unwrap();
         assert!(try_connect(dir.path()).is_err());
         server.join().unwrap();
-        // Nobody listens on the port any more.
         endpoint.port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()

@@ -47,7 +47,7 @@ that build goes into the repository.
 ## 3. Re-check what the capabilities read
 
 For each capability file in `crates/unstable/src`, compare every constant it uses with the new
-LeviLamina headers. The file's top comment lists the headers it follows.
+LeviLamina headers. Follow the header URLs in the file.
 
 | File | What to compare |
 | --- | --- |
@@ -66,7 +66,7 @@ Offsets in LeviLamina are not written out: sum the `TypedStorage<align, size, T>
 vtable pointer, respecting alignment. Slots: count `virtual` declarations base class first,
 destructor at 0; an override keeps its base slot. When a header and the code disagree, change
 the code to follow the header, or make the code find the value at runtime with a check, and
-update the comment that cites the header.
+update the header URL.
 
 ## 4. Re-check the game strings the server matches
 
@@ -91,7 +91,7 @@ Remove or replace any string that is gone. Labels come from the public `en_US.la
 - `crates/mcp/src/docs/mct.rs` and `molang.rs` pin package versions, and `schemas.rs` pins the
   rockide/schemas release (`PINNED`); bump each only when the new release needs it, such as a
   new `format_version` the schemas must know.
-- Cite any new LeviLamina header in a code comment. README Credits changes only for a new project.
+- Cite any new LeviLamina header by URL. README Credits changes only for a new project.
 
 ## 6. Check live
 

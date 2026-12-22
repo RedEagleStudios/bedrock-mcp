@@ -1,13 +1,3 @@
-//! The GameTest driver: a simulated player, acted on through the GameTest pack's
-//! `SimulatedPlayer` method calls. The method's result confirms the call; with the Bridge
-//! pack the event the action causes must follow too, and without it vanilla command
-//! readbacks stand in where they can.
-//!
-//! Every action sends its first method call and finishes in [`Pending`] checks, so a sequence
-//! can start its next step while one still runs. With a scheduled tick the first call is sent
-//! ahead and the pack runs it on that tick, so slow command round trips do not delay it; the
-//! checks that need the call's reply (reach, readbacks) run in the pack or afterwards.
-
 use std::{
     thread,
     time::{Duration, Instant},
@@ -30,47 +20,26 @@ use crate::{
 
 const DEFAULT_ARRIVAL: f64 = 1.0;
 const DEFAULT_TRAVEL_MS: u64 = 20_000;
-/// How far above or below the target still counts as arrived, beyond arrival_radius.
 const VERTICAL_SLACK: f64 = 1.0;
-/// How long a travelling simulated player may stand still before it counts as stuck.
 const STUCK: Duration = Duration::from_secs(2);
-/// How far it has to move to count as moving on.
 const STIRRED: f64 = 0.3;
-/// How often the driver checks a running action while it waits for it.
 const POLL: Duration = Duration::from_millis(25);
-/// How long movement keeps going before it is checked when it has no duration.
 const PROBE: Duration = Duration::from_millis(250);
 const MOVED: f64 = 0.05;
-/// Eye height of a standing player, for packs that do not report the eye.
 const EYE_HEIGHT: f64 = 1.62;
-/// How far a simulated player may reach an entity, in blocks; the pack measures from the
-/// eyes to the entity's body when it runs the attack or interaction. SimulatedPlayer
-/// attacks at any distance (Microsoft Learn's SimulatedPlayer reference), so the server
-/// checks reach. The values match the Bedrock entity reach on
-/// https://minecraft.wiki/w/Interaction_range.
+// https://minecraft.wiki/w/Interaction_range
 const REACH: Reach = Reach {
     survival: 3.0,
     creative: 5.0,
 };
-/// How far the server takes a simulated player to reach a block, in survival and in creative.
-/// These are our limits: an unconfirmed block action farther away gets a note that blames
-/// reach. https://minecraft.wiki/w/Interaction_range gives 5 blocks for Bedrock.
 const BLOCK_REACH: f64 = 4.5;
 const CREATIVE_BLOCK_REACH: f64 = 6.0;
-/// Reach counts to a block's nearest point: about half its diagonal off its centre.
 const BLOCK_RADIUS: f64 = 0.87;
-/// How far, in degrees, a look may read back from the angles toward a point, and toward an
-/// entity (SimulatedPlayer.lookAtEntity may aim at another point than the eyes the driver
-/// aims at).
 const LOOK_TOLERANCE: f64 = 3.0;
 const ENTITY_LOOK_TOLERANCE: f64 = 10.0;
-/// How long a look must read back right to count as held.
 const LOOK_HOLD: Duration = Duration::from_millis(150);
-/// How far ahead of the eyes a look toward a yaw and pitch aims.
 const LOOK_REACH: f64 = 16.0;
-/// Ticks an entity ignores further hits after it was hurt.
 const HURT_COOLDOWN: u64 = 10;
-/// How long the end of a timed hold gets to show up after the stop.
 const END_GRACE: Duration = Duration::from_millis(250);
 
 const USING: [&str; 4] = [
@@ -84,14 +53,10 @@ const ENDS: [&str; 3] = ["item_complete_use", "item_release_use", "item_stop_use
 pub struct GameTestDriver {
     pub name: String,
     pub confirm: Duration,
-    /// Hand back actions that still run as [`Outcome::pending`] instead of waiting.
     pub defer: bool,
-    /// The game tick to act on and about how long until it: the first method call is sent
-    /// ahead and the pack runs it on that tick. `None` acts on the next tick.
     pub at: Option<(u64, Duration)>,
 }
 
-/// The simulated player an action drives, owned so a running action can keep it.
 #[derive(Clone)]
 struct Sim {
     name: String,
@@ -107,7 +72,6 @@ impl Sim {
         gametest::act(&self.world, &self.name, action)
     }
 
-    /// The simulated player's state, as `gametest_list` reports it.
     fn player(&self) -> Result<Value> {
         gametest::list(&self.world)?
             .into_iter()
@@ -120,7 +84,6 @@ impl Sim {
             })
     }
 
-    /// The state of a simulated player that can act: fails when it is dead.
     fn living(&self) -> Result<Value> {
         let player = self.player()?;
         if player["alive"] == false {
@@ -182,7 +145,6 @@ fn selected_slot(player: &Value) -> Result<u8> {
         })
 }
 
-/// An entity's eyes: from the bridge, or its querytarget position without it.
 fn entity_eye(world: &World, bridge: bool, id: &str) -> Result<[f64; 3]> {
     if bridge {
         let entity = world.bridge_command(&format!("re_mcp:entity {}", quoted(id)?))?;
@@ -193,8 +155,6 @@ fn entity_eye(world: &World, bridge: bool, id: &str) -> Result<[f64; 3]> {
     entity_point(world, false, id)
 }
 
-/// A note when the block at `at` is beyond the reach of `player`, as an action's reply shows
-/// the player.
 fn block_reach_note(player: &Value, at: [i64; 3]) -> Option<String> {
     let eye = eye_of(player).ok()?;
     let gap = (distance(eye, face_point(at, None)) - BLOCK_RADIUS).max(0.0);
@@ -214,7 +174,6 @@ fn block_reach_note(player: &Value, at: [i64; 3]) -> Option<String> {
     })
 }
 
-/// Why an attack the game refused did not land, from what the pack read of the target.
 fn refusal(target: &Value) -> String {
     if target["valid"] == false
         || target["health"]
@@ -234,12 +193,10 @@ fn refusal(target: &Value) -> String {
     "The target was within reach and the game gave no reason.".to_owned()
 }
 
-/// The difference between two yaws, in degrees, the short way round.
 fn angle_gap(a: f64, b: f64) -> f64 {
     ((a - b + 180.0).rem_euclid(360.0) - 180.0).abs()
 }
 
-/// How the target's height compares with where the player stands, for notes.
 fn height(rise: f64) -> String {
     if rise.abs() <= VERTICAL_SLACK / 2.0 {
         String::new()
@@ -250,15 +207,12 @@ fn height(rise: f64) -> String {
     }
 }
 
-/// Adjusts an outcome once its action finished.
 type Then = Box<dyn FnOnce(&mut Outcome) -> Result<()>>;
 
 fn nothing() -> Then {
     Box::new(|_| Ok(()))
 }
 
-/// The notes on an attack or interaction with entity `id` the game refused: out of reach
-/// (the pack measured it when the action ran), or why an attack did not land.
 fn entity_notes(id: Option<String>, verb: &'static str, attack: bool) -> Then {
     Box::new(move |outcome| {
         let Some(id) = id else { return Ok(()) };
@@ -281,7 +235,6 @@ fn entity_notes(id: Option<String>, verb: &'static str, attack: bool) -> Then {
     })
 }
 
-/// Simulated players walk with GameTest navigation, so they do not take `approach`.
 fn refuse_approach(approach: Option<Duration>) -> Result<()> {
     if approach.is_some() {
         bail!(
@@ -292,16 +245,13 @@ fn refuse_approach(approach: Option<Duration>) -> Result<()> {
     Ok(())
 }
 
-/// How a started action goes on once the pack ran its first method call.
 enum Next {
     Done(Outcome),
     Running(Box<dyn Pending>),
 }
 
-/// What an action does with the reply to its first method call.
 type Continue = Box<dyn FnOnce(&mut dyn Game, Value) -> Result<Next>>;
 
-/// The bridge events that confirm an action.
 struct Watching {
     names: &'static [&'static str],
     matches: Box<dyn Fn(&HubEvent) -> bool>,
@@ -314,21 +264,17 @@ fn any(names: &'static [&'static str]) -> Watching {
     }
 }
 
-/// A confirming event the driver is waiting for.
 struct Watch {
     names: &'static [&'static str],
     player: String,
     matches: Box<dyn Fn(&HubEvent) -> bool>,
     cursor: EventCursor,
-    /// Events from before this game tick (when the action ran) do not count: the cursor can
-    /// be taken well before an action sent ahead runs.
     since: Option<u64>,
     started: Instant,
     timeout: Duration,
 }
 
 impl Watch {
-    /// Watch from `cursor` for the action whose reply is `reply`, for up to `timeout` from now.
     fn new(
         watching: Watching,
         player: &str,
@@ -347,8 +293,6 @@ impl Watch {
         }
     }
 
-    /// The confirmation once the event came or the time ran out; `None` while it may still
-    /// come.
     fn check(&self, game: &mut dyn Game) -> Result<Option<Confirmation>> {
         let since = self.since;
         let matches = |event: &HubEvent| {
@@ -383,7 +327,6 @@ impl GameTestDriver {
         })
     }
 
-    /// Finish a started action: wait for it, or with `defer` hand it back to be polled.
     fn settle(&self, game: &mut dyn Game, mut pending: Box<dyn Pending>) -> Result<Outcome> {
         if self.defer {
             let mut outcome = Outcome::new(&Actor::Named(self.name.clone()), "gametest");
@@ -398,7 +341,6 @@ impl GameTestDriver {
         }
     }
 
-    /// Finish an action that already has its reply.
     fn proceed(&self, game: &mut dyn Game, next: Next) -> Result<Outcome> {
         match next {
             Next::Done(outcome) => Ok(outcome),
@@ -406,9 +348,6 @@ impl GameTestDriver {
         }
     }
 
-    /// Send the action's first method call (ahead, for the scheduled tick, when there is one)
-    /// and go on with `next` once the pack ran it. The outcome's evidence.acted_tick is the
-    /// game tick the call ran on.
     fn first(
         &self,
         game: &mut dyn Game,
@@ -456,8 +395,6 @@ impl GameTestDriver {
         )
     }
 
-    /// Call one method. A `false` result leaves the outcome unconfirmed; otherwise, with the
-    /// bridge, an event `watching` accepts must follow. `then` runs on the finished outcome.
     fn perform(
         &self,
         game: &mut dyn Game,
@@ -481,7 +418,6 @@ impl GameTestDriver {
                 }
             }
             if reply["result"] == false {
-                // A reach refusal gets its note from `then`.
                 let method = reply["action"].as_str().unwrap_or("method");
                 if method == "attack_entity" && reply["refused"].is_null() {
                     outcome.notes.push(
@@ -646,7 +582,6 @@ impl GameTestDriver {
         );
         let walking = forward != 0.0 || strafe != 0.0;
         let jump = movement.jump == Some(true);
-        // moveRelative takes left/right with left positive; strafe is positive to the right.
         let action = if walking {
             Some(Action::MoveRelative {
                 left_right: -strafe,
@@ -716,8 +651,6 @@ impl GameTestDriver {
         }
     }
 
-    /// Use the item in `slot` for `hold`, then stop; confirmed by the use starting, with the
-    /// event that ended it (completed, released or stopped) as evidence.completed.
     fn hold(&self, game: &mut dyn Game, sim: Sim, slot: u8, hold: Duration) -> Result<Outcome> {
         let bridge = sim.world.bridge(true)?;
         let cursor = if bridge { Some(game.cursor()?) } else { None };
@@ -796,7 +729,6 @@ impl GameTestDriver {
         self.first(game, &sim, &Action::UseItemInSlot { slot }, next)
     }
 
-    /// Attack or use an entity by id, within reach, or whatever the view ray hits.
     fn at_entity(
         &self,
         game: &mut dyn Game,
@@ -844,9 +776,6 @@ impl GameTestDriver {
     }
 }
 
-/// Turn simulated player `name` to `yaw` and `pitch` with a continuous look at a point that
-/// far along the direction, which the game keeps, and confirm by readback. `None` when `name`
-/// is not a simulated player (or the GameTest pack is missing).
 pub fn look_toward(
     game: &mut dyn Game,
     name: &str,
@@ -874,8 +803,6 @@ pub fn look_toward(
 }
 
 impl super::Driver for GameTestDriver {
-    /// Turn with a continuous look, so the game keeps the pitch, and confirm by reading the
-    /// rotation back until it holds.
     fn look(&self, game: &mut dyn Game, aim: &Aim) -> Result<Outcome> {
         let sim = self.sim(game)?;
         let bridge = sim.world.bridge(true)?;
@@ -914,7 +841,6 @@ impl super::Driver for GameTestDriver {
         } else {
             LOOK_TOLERANCE
         };
-        // Without the bridge an entity's eyes are unknown, so only its yaw is checked.
         let check_pitch = entity.is_none() || bridge;
         let timeout = self.confirm;
         let looker = sim.clone();
@@ -1267,8 +1193,6 @@ impl super::Driver for GameTestDriver {
         )
     }
 
-    /// Drop `quantity` from the selected stack in one call: the pack splits the stack so
-    /// dropSelectedItem drops only that many, and the slot read in the same tick shows it.
     fn drop_item(&self, game: &mut dyn Game, quantity: Quantity) -> Result<Outcome> {
         let sim = self.sim(game)?;
         let mut outcome = sim.outcome();

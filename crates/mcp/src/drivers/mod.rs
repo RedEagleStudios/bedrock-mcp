@@ -1,9 +1,3 @@
-//! Gameplay actions through interchangeable drivers. The input driver plays the player who
-//! ran /connect with synthetic keyboard and mouse input and checks the result with the events
-//! the action causes; the GameTest driver calls `SimulatedPlayer` methods on a simulated
-//! player. Every action returns an [`Outcome`] that says whether the game confirmed it and
-//! what showed it.
-
 mod background;
 mod condition;
 mod fight;
@@ -50,35 +44,21 @@ use input::InputDriver;
 pub use native::{NativeRead, Vitals};
 pub use warm::{warm_summary, warm_up};
 
-/// How long an action's confirming event gets to arrive.
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(2);
-/// One game tick.
 const TICK: Duration = Duration::from_millis(50);
 const DEFAULT_BREAK_MS: u64 = 10_000;
 const MAX_WAIT_MS: u64 = 300_000;
 const DEFAULT_SEQUENCE_MS: u64 = 60_000;
 const MAX_STEPS: usize = 64;
-/// The most runs a repeated step makes.
 const MAX_RUNS: u32 = 1000;
 const MAX_DROP: u32 = 64;
-/// How often a sequence reads the tick while it waits for a step.
 const TICK_POLL: Duration = Duration::from_millis(10);
-/// How many ticks ahead a sequence sends a simulated player's step, so command round trips
-/// do not delay it; the GameTest pack runs it on its tick.
 const SEND_AHEAD: u64 = 20;
-/// How many ticks ahead a sequence starts an actor self step that aims first (an attack or
-/// interaction with an entity, a use on or placement against a block, breaking a block), so
-/// the click goes out on its tick: aiming takes a `re_mcp:aim` round trip and its result.
 const AIM_LEAD: u64 = 8;
-/// How many ticks ahead a sequence starts an actor self look: its `re_mcp:aim` write runs on
-/// the game tick after the command arrives, so the turn lands about on its tick.
 const TURN_LEAD: u64 = 3;
-/// How many ticks of slack a sequence needs before the next send to check running steps.
 const SERVICE_SLACK: u64 = 4;
-/// How long `approach` walks toward the entity by default.
 const DEFAULT_APPROACH_MS: u64 = 5_000;
 
-/// Every action a sequence step can name.
 pub const ACTIONS: [&str; 13] = [
     "item_use",
     "item_use_on",
@@ -95,70 +75,46 @@ pub const ACTIONS: [&str; 13] = [
     "stop",
 ];
 
-/// What the drivers need from the session. Tests supply a fake game.
 pub trait Game {
-    /// The connected WebSocket world.
     fn world(&mut self) -> Result<World>;
-    /// The end of the merged event stream; take it before acting.
     fn cursor(&mut self) -> Result<EventCursor>;
-    /// The first event after `after` that `matches`, waiting up to `timeout`, and notes on
-    /// sources that were skipped.
     fn wait_event(
         &mut self,
         after: &EventCursor,
         timeout: Duration,
         matches: &dyn Fn(&HubEvent) -> bool,
     ) -> Result<(Option<HubEvent>, Vec<String>)>;
-    /// Synthetic input through the injected agent.
     fn input(&mut self, request: InputRequest) -> Result<()>;
-    /// Let `duration` pass at a sequence's wait point. While a background sequence runs, the
-    /// session answers other tool calls here.
     fn pause(&mut self, duration: Duration) {
         thread::sleep(duration);
     }
-    /// Whether the MCP client went away, so running sequences should stop.
     fn abandoned(&mut self) -> bool {
         false
     }
-    /// Start a screen recording with `video_start`'s arguments; its report.
     fn record_start(&mut self, _args: Value) -> Result<Value> {
         bail!("This game cannot record.")
     }
-    /// Stop the recording; video_stop's report.
     fn record_stop(&mut self) -> Result<Value> {
         bail!("This game cannot record.")
     }
-    /// Mark a chapter in the running recording; nothing without one.
     fn mark(&mut self, _title: &str) {}
-    /// What names the loaded world: it changes with each world load. `None` when unknown.
     fn world_key(&mut self) -> Option<String> {
         None
     }
-    /// The world key of the connected player's last warm-up.
     fn warm_key(&mut self) -> Option<String> {
         None
     }
     fn set_warm_key(&mut self, _key: Option<String>) {}
-    /// Entity `id` as the unstable layer's native read sees it on the game's local server.
     fn native_entity(&mut self, _id: &str) -> NativeRead {
         NativeRead::Unavailable("this game has no unstable layer".to_owned())
     }
-    /// Add an event derived from native reads to the merged event stream.
     fn push_native(&mut self, _name: &str, _tick: u64, _body: Value) {}
-    /// The held item's attachables as the unstable layer's player_render reads them:
-    /// `{animating, players, attachables}`, or `None` when the capability is not active.
     fn attachable(&mut self) -> Result<Option<Value>> {
         Ok(None)
     }
-    /// The connected player as the unstable layer's native read sees it on the game's local
-    /// server; fails with why when it cannot answer.
     fn native_player(&mut self) -> Result<protocol::unstable::NativePlayer> {
         bail!("this game has no unstable layer")
     }
-    /// Entities around the connected player as the unstable layer's native read sees them,
-    /// nearest first, as entities_list entries (id, type, location, distance, health), of
-    /// type `entity_type` when given; fails with why when it cannot answer. Every game
-    /// implements it, so a wrapper never hides the native read from a fight.
     fn native_list(&mut self, radius: f64, entity_type: Option<&str>) -> Result<Vec<Value>>;
 }
 
@@ -245,13 +201,8 @@ impl Game for Session {
     }
 }
 
-/// An action that started and has not finished: its confirming event has not come yet, or it
-/// runs for a while (walking, mining, holding use). A sequence starts its next steps while
-/// earlier ones finish.
 pub trait Pending {
-    /// Check on the action without blocking for long; its outcome once it finished.
     fn poll(&mut self, game: &mut dyn Game) -> Result<Option<Outcome>>;
-    /// The connected player's controls the action still keeps for itself; see [`Controls`].
     fn holds(&self) -> Controls {
         Controls::NONE
     }
@@ -272,21 +223,6 @@ impl fmt::Debug for dyn Pending {
     }
 }
 
-/// The parts of the connected player's input an action uses. A sequence starts an actor self
-/// step while earlier ones still wait for their confirming event, unless an earlier action
-/// still holds a control the step needs; then the step waits for it.
-///
-/// - `VIEW`: where the player looks. Every action that turns or clicks needs it. Walking to a
-///   destination keeps it (it steers), and so do breaking a block and a timed hold of
-///   key.use: turning would move the mining crosshair or change where a release throws.
-/// - `USE`, `ATTACK`: key.use and key.attack. A timed hold keeps key.use and breaking keeps
-///   key.attack until they release it, so a second hold or a click of the same key waits.
-/// - `MOVE`: the movement keys, kept by walking (to a destination, for duration_ms, or while
-///   `approach` closes in on an entity).
-///
-/// So a look then an attack, or attacks every few ticks, overlap: each click goes out on its
-/// tick while the ones before still wait for their events. Two holds of key.use, or an attack
-/// during a walk to a destination, do not.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Controls(u8);
 
@@ -310,10 +246,6 @@ impl std::ops::BitOr for Controls {
     }
 }
 
-/// The game ticks the connected player's clicks and holds went out on, by control, shared by
-/// the actions of one sequence. A running action counts only the events from its own input:
-/// those from its tick until the next input of the same control. It also keeps the item the
-/// player last used, so a later use that fails can look for that item's projectile.
 #[derive(Clone, Default)]
 pub struct Presses {
     inputs: Rc<RefCell<Vec<(&'static str, u64)>>>,
@@ -325,7 +257,6 @@ impl Presses {
         self.inputs.borrow_mut().push((control, tick));
     }
 
-    /// The first tick after `tick` that `control` went out again on.
     fn next_after(&self, control: &str, tick: u64) -> Option<u64> {
         self.inputs
             .borrow()
@@ -339,36 +270,24 @@ impl Presses {
         *self.item.borrow_mut() = Some(item.to_owned());
     }
 
-    /// The item the player last used in this sequence.
     fn last_item(&self) -> Option<String> {
         self.item.borrow().clone()
     }
 }
 
-/// What one action did.
 #[derive(Debug)]
 pub struct Outcome {
-    /// "self" or the simulated player's name.
     pub actor: String,
-    /// "input", "gametest", or "command" for a summon.
     pub driver: &'static str,
-    /// Whether an event or a readback showed the result.
     pub confirmed: bool,
-    /// What `evidence` comes from: "event", "bridge", "command", "gametest" or "input".
     pub source: &'static str,
     pub evidence: Value,
-    /// The game tick of the confirming bridge event.
     pub tick: Option<u64>,
     pub notes: Vec<String>,
-    /// Why an unconfirmed action did not happen: a class (out_of_reach, blocked, cooldown,
-    /// no_item, projectile_in_flight, no_event, error) and what showed it.
     pub reason: Option<(&'static str, String)>,
-    /// Set instead of the fields above when a deferring driver started the action and it
-    /// still runs; poll it for the real outcome.
     pub pending: Option<Box<dyn Pending>>,
 }
 
-/// "self" or the simulated player's name.
 fn actor_name(actor: &Actor) -> String {
     match actor {
         Actor::Me => "self".to_owned(),
@@ -391,7 +310,6 @@ impl Outcome {
         }
     }
 
-    /// Take the events that confirm the action, or the notes on why none came.
     fn confirm_with(&mut self, found: Confirmation) {
         self.notes.extend(found.notes);
         let Some(first) = found.events.first() else {
@@ -426,30 +344,22 @@ impl Outcome {
     }
 }
 
-/// What confirms an action.
 pub struct Expect<'a> {
-    /// Bridge event types.
     pub bridge: &'a [&'a str],
-    /// Legacy WebSocket events, used when the bridge is absent.
     pub ws: &'a [&'a str],
-    /// The player a bridge event must name, for event types that name one.
     pub player: Option<&'a str>,
-    /// Further checks on an event of the right type.
     pub matches: &'a dyn Fn(&HubEvent) -> bool,
 }
 
-/// The events that confirmed an action, and notes on why none did.
 pub struct Confirmation {
     pub events: Vec<HubEvent>,
     pub notes: Vec<String>,
 }
 
-/// Whether one event is enough.
 fn first(found: &[HubEvent]) -> bool {
     !found.is_empty()
 }
 
-/// The field of a bridge event that names the acting entity.
 fn actor_field(event: &str) -> Option<&'static str> {
     match event {
         "entity_hit_entity" | "entity_hit_block" => Some("attacker"),
@@ -458,7 +368,6 @@ fn actor_field(event: &str) -> Option<&'static str> {
     }
 }
 
-/// Subscribe to the legacy events `ws` that confirm an action when the bridge is absent.
 fn listen(world: &World, bridge: bool, ws: &[&str]) {
     if !bridge && !ws.is_empty() {
         let names: Vec<String> = ws.iter().map(|name| (*name).to_owned()).collect();
@@ -466,9 +375,6 @@ fn listen(world: &World, bridge: bool, ws: &[&str]) {
     }
 }
 
-/// Collect the events after `after` that `expect` accepts, until `enough` holds for them or
-/// `timeout` passes; the note on a missing event names `waited`, the whole wait, rather than
-/// this call's `timeout`.
 fn confirm_after(
     game: &mut dyn Game,
     bridge: bool,
@@ -556,7 +462,6 @@ fn confirm_after(
     Ok(Confirmation { events, notes })
 }
 
-/// A point as `[x, y, z]` from `{x, y, z}`.
 fn point_of(value: &Value) -> Option<[f64; 3]> {
     Some([
         value["x"].as_f64()?,
@@ -565,7 +470,6 @@ fn point_of(value: &Value) -> Option<[f64; 3]> {
     ])
 }
 
-/// The block that holds a point.
 fn block_of(value: &Value) -> Option<[i64; 3]> {
     point_of(value).map(|point| point.map(|axis| axis.floor() as i64))
 }
@@ -593,19 +497,16 @@ fn normal(face: Face) -> [i64; 3] {
     }
 }
 
-/// The block next to `at` across `face`: where a block placed on that face goes.
 fn beside(at: [i64; 3], face: Face) -> [i64; 3] {
     let step = normal(face);
     [at[0] + step[0], at[1] + step[1], at[2] + step[2]]
 }
 
-/// The centre of a block's face, or of the block without a face.
 fn face_point(at: [i64; 3], face: Option<Face>) -> [f64; 3] {
     let step = face.map_or([0, 0, 0], normal);
     [0, 1, 2].map(|axis| at[axis] as f64 + 0.5 + 0.5 * step[axis] as f64)
 }
 
-/// A Script API face name (`North`) as a [`Face`].
 fn face_named(name: &str) -> Option<Face> {
     serde_json::from_value(name.to_ascii_lowercase().into()).ok()
 }
@@ -618,8 +519,6 @@ fn rounded(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 
-/// Where to aim at or walk to an entity: halfway between its feet and its eyes with the
-/// bridge, else the querytarget position.
 fn entity_point(world: &World, bridge: bool, id: &str) -> Result<[f64; 3]> {
     if bridge {
         let entity = world.bridge_command(&format!("re_mcp:entity {}", quoted(id)?))?;
@@ -636,7 +535,6 @@ fn entity_point(world: &World, bridge: bool, id: &str) -> Result<[f64; 3]> {
         .ok_or_else(|| Error::msg(format!("No entity with id {id} matched querytarget @e.")))
 }
 
-/// What to look at.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Aim {
     Position([f64; 3]),
@@ -667,7 +565,6 @@ pub enum Whole {
     Stack,
 }
 
-/// How many items to drop: a count, or the whole selected stack.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum Quantity {
@@ -681,7 +578,6 @@ impl Default for Quantity {
     }
 }
 
-/// Where to walk.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(untagged)]
 pub enum Destination {
@@ -703,7 +599,6 @@ pub struct ItemUse {
 }
 
 impl ItemUse {
-    /// How long a hold lasts, in milliseconds; `None` keeps the item in use.
     fn hold_ms(&self) -> Result<Option<u64>> {
         let held = match (self.ms, self.ticks) {
             (Some(_), Some(_)) => bail!("Give ms or ticks, not both."),
@@ -736,14 +631,12 @@ pub struct EntityTarget {
     #[serde(default)]
     actor: Actor,
     entity_id: Option<String>,
-    /// Walk toward the entity first when it is beyond survival reach.
     #[serde(default)]
     approach: bool,
     approach_ms: Option<u64>,
 }
 
 impl EntityTarget {
-    /// How long to walk toward the entity when it is beyond reach; `None` without approach.
     fn approach(&self) -> Result<Option<Duration>> {
         if !self.approach {
             if self.approach_ms.is_some() {
@@ -838,7 +731,6 @@ impl Movement {
         Ok(())
     }
 
-    /// Whether the manual fields ask the player to change position.
     fn moves(&self) -> bool {
         self.forward.is_some_and(|value| value != 0.0)
             || self.strafe.is_some_and(|value| value != 0.0)
@@ -883,7 +775,6 @@ pub struct HotbarSelect {
     slot: u8,
 }
 
-/// One action with its arguments.
 #[derive(Debug)]
 pub enum Request {
     ItemUse(ItemUse),
@@ -947,7 +838,6 @@ impl Request {
         }
     }
 
-    /// The entity the action aims at, walks to or summons, by id.
     fn target(&self) -> Option<&str> {
         match self {
             Self::Attack(args) | Self::Interact(args) => args.entity_id.as_deref(),
@@ -963,7 +853,6 @@ impl Request {
         }
     }
 
-    /// The connected player's controls this action needs free; see [`Controls`].
     fn controls(&self) -> Controls {
         let walks = |args: &EntityTarget| {
             if args.approach {
@@ -984,14 +873,11 @@ impl Request {
             Self::Movement(args) if args.to.is_some() => Controls::VIEW | Controls::MOVE,
             Self::Movement(_) => Controls::MOVE,
             Self::Fight(_) => Controls::VIEW | Controls::MOVE | Controls::ATTACK,
-            // A slot change ends a held use, so it waits for one.
             Self::Hotbar(_) => Controls::USE,
             Self::ItemDrop(_) | Self::Spawn(_) | Self::Stop(_) => Controls::NONE,
         }
     }
 
-    /// How many ticks early a sequence starts this actor self step so it lands on its tick:
-    /// [`AIM_LEAD`] when it aims before it clicks, [`TURN_LEAD`] for a look (one write).
     fn lead(&self) -> u64 {
         if self.aims() {
             AIM_LEAD
@@ -1002,8 +888,6 @@ impl Request {
         }
     }
 
-    /// Whether the input driver turns the player toward a target before it clicks; the
-    /// click then waits for its due tick after aiming.
     fn aims(&self) -> bool {
         match self {
             Self::Attack(args) | Self::Interact(args) => args.entity_id.is_some(),
@@ -1014,13 +898,10 @@ impl Request {
     }
 }
 
-/// Gameplay actions, one method each. Each returns what the game showed of the result.
 pub trait Driver {
     fn look(&self, game: &mut dyn Game, aim: &Aim) -> Result<Outcome>;
-    /// Walk to a destination, or press movement keys (`movement.to` unset).
     fn move_to(&self, game: &mut dyn Game, movement: &Movement) -> Result<Outcome>;
     fn select_slot(&self, game: &mut dyn Game, slot: u8) -> Result<Outcome>;
-    /// Use the held item; `hold_ms` bounds a hold, `None` keeps it in use until a release.
     fn use_item(
         &self,
         game: &mut dyn Game,
@@ -1029,30 +910,24 @@ pub trait Driver {
         hand: Hand,
     ) -> Result<Outcome>;
     fn use_on(&self, game: &mut dyn Game, at: [i64; 3], face: Option<Face>) -> Result<Outcome>;
-    /// Attack an entity by id, or whatever is under the crosshair. `approach` walks toward
-    /// the entity for up to that long when it is beyond reach.
     fn attack(
         &self,
         game: &mut dyn Game,
         entity: Option<&str>,
         approach: Option<Duration>,
     ) -> Result<Outcome>;
-    /// Interact with an entity by id, or whatever is under the crosshair; `approach` as for
-    /// [`Driver::attack`].
     fn interact(
         &self,
         game: &mut dyn Game,
         entity: Option<&str>,
         approach: Option<Duration>,
     ) -> Result<Outcome>;
-    /// Break a block, or the one under the crosshair, giving up after `timeout`.
     fn break_block(
         &self,
         game: &mut dyn Game,
         at: Option<[i64; 3]>,
         timeout: Duration,
     ) -> Result<Outcome>;
-    /// Place the selected (or `slot`) item against `face` of the block at `at`.
     fn place(
         &self,
         game: &mut dyn Game,
@@ -1061,17 +936,10 @@ pub trait Driver {
         slot: Option<u8>,
     ) -> Result<Outcome>;
     fn drop_item(&self, game: &mut dyn Game, quantity: Quantity) -> Result<Outcome>;
-    /// Release held keys and stop moving, using and breaking.
     fn stop(&self, game: &mut dyn Game) -> Result<Outcome>;
-    /// Fight the nearest matching mobs; see [`fight`].
     fn fight(&self, game: &mut dyn Game, args: &fight::Fight) -> Result<Outcome>;
 }
 
-/// When and how a step's action starts: `defer` hands back actions that still run as
-/// [`Outcome::pending`]; `at` is the game tick (with about how long until it) a GameTest
-/// action is sent ahead for; `tick` is the game tick an input action's click is due on (read
-/// just before it starts, or later when it aims first and waits for it); `presses` are the
-/// sequence's inputs so far; `cursor` a recent end of the event stream.
 #[derive(Clone, Default)]
 struct Start {
     defer: bool,
@@ -1081,7 +949,6 @@ struct Start {
     cursor: Option<EventCursor>,
 }
 
-/// The driver for an actor: input for the connected player, GameTest for a named one.
 fn driver(actor: &Actor, confirm: Duration, start: Start) -> Box<dyn Driver> {
     match actor {
         Actor::Me => Box::new(InputDriver {
@@ -1100,12 +967,10 @@ fn driver(actor: &Actor, confirm: Duration, start: Start) -> Box<dyn Driver> {
     }
 }
 
-/// Run one action; `confirm` bounds the wait for a confirming event.
 pub fn perform(game: &mut dyn Game, request: &Request, confirm: Duration) -> Result<Outcome> {
     perform_with(game, request, confirm, Start::default())
 }
 
-/// [`perform`], started as `start` says.
 fn perform_with(
     game: &mut dyn Game,
     request: &Request,
@@ -1157,14 +1022,10 @@ fn perform_with(
     }
 }
 
-/// Run the action a tool names with the tool's arguments; the outcome as JSON.
 pub fn run(game: &mut dyn Game, action: &str, args: Value) -> Result<Value> {
     Ok(perform(game, &Request::parse(action, args)?, CONFIRM_TIMEOUT)?.to_json())
 }
 
-/// Turn simulated player `name` to `yaw` and `pitch` and confirm it by readback; `None` when
-/// `name` is not a simulated player. A teleport's pitch does not last on a simulated player,
-/// so this uses a continuous GameTest look, which the game keeps until the next look.
 pub fn look_simulated(
     game: &mut dyn Game,
     name: &str,
@@ -1188,19 +1049,14 @@ pub struct Step {
     only_if: Option<Check>,
     repeat: Option<Repeat>,
     expect: Option<StepExpect>,
-    /// A name later steps use as `$name` for the entity a spawn step summons.
     #[serde(rename = "as")]
     label: Option<String>,
 }
 
-/// What a step's outcome must show once its confirmation settles; a step that does not
-/// show it counts as a failure.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StepExpect {
-    /// The game confirmed the action.
     confirmed: Option<bool>,
-    /// A condition that holds then; its events count from when the action started.
     holds: Option<Check>,
 }
 
@@ -1214,7 +1070,6 @@ impl StepExpect {
         }
     }
 
-    /// Whether `outcome` shows what was expected, with what showed it.
     fn check(
         &self,
         outcome: &Outcome,
@@ -1245,7 +1100,6 @@ impl StepExpect {
     }
 }
 
-/// Run a step's action again and again.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repeat {
@@ -1256,7 +1110,6 @@ pub struct Repeat {
 }
 
 impl Repeat {
-    /// The runs, `every` in the sequence's clock units: ticks with `by_tick`, else ms.
     fn plan(self, by_tick: bool) -> Result<Runs> {
         if self.times.is_none() && self.until.is_none() {
             bail!("repeat needs times, until or both.");
@@ -1287,8 +1140,6 @@ impl Repeat {
     }
 }
 
-/// How a repeated step runs: at most `times` runs, `every` clock units apart, until `until`
-/// holds.
 struct Runs {
     times: u32,
     every: u64,
@@ -1302,28 +1153,21 @@ pub struct SequenceArgs {
     steps: Vec<Step>,
     timeout_ms: Option<u64>,
     stop_when: Option<Check>,
-    /// Return at once and run the steps while other tool calls are served.
     #[serde(default)]
     pub background: bool,
     #[serde(default)]
     fail_fast: bool,
     max_failures: Option<u32>,
-    /// Record the screen from the first step to the last: true, or video_start's arguments.
     record: Option<Value>,
-    /// How long a blocking call waits before it answers with the run still running.
     blocking_limit_ms: Option<u64>,
-    /// Warm up before the steps: true, false or "auto" (default).
     warm_up: Option<Value>,
-    /// Reply with every step's whole entry, not only the steps that went wrong.
     #[serde(default)]
     pub verbose: bool,
 }
 
-/// How long a blocking action_sequence waits for its run by default.
 const DEFAULT_BLOCKING_LIMIT_MS: u64 = 25_000;
 
 impl SequenceArgs {
-    /// How long a blocking call waits for its run; `None` waits to the end.
     pub fn blocking_limit(&self) -> Option<Duration> {
         match self.blocking_limit_ms.unwrap_or(DEFAULT_BLOCKING_LIMIT_MS) {
             0 => None,
@@ -1331,7 +1175,6 @@ impl SequenceArgs {
         }
     }
 
-    /// video_start's arguments when the run records.
     fn recording(&self) -> Result<Option<Value>> {
         Ok(match &self.record {
             None | Some(Value::Bool(false)) => None,
@@ -1344,24 +1187,18 @@ impl SequenceArgs {
     }
 }
 
-/// A parsed step and when it runs: ticks or milliseconds after the sequence starts.
 struct Planned {
     index: usize,
     action: String,
     at: u64,
     request: Request,
-    /// The arguments as given, to parse again once the entities they name exist.
     args: Value,
-    /// Whether the step names entities that spawn steps summon (`$name`).
     refs: bool,
-    /// The step's `as` name.
     label: Option<String>,
-    /// The condition to wait for, and how long.
     wait_for: Option<(Check, Duration)>,
     only_if: Option<Check>,
     repeat: Option<Runs>,
     expect: Option<StepExpect>,
-    /// How many ticks before `at` the step starts, with the tick clock.
     lead: u64,
 }
 
@@ -1380,12 +1217,10 @@ impl Planned {
             .chain(expect)
     }
 
-    /// Whether the step waits on the game, so it cannot be sent ahead of its tick.
     fn conditional(&self) -> bool {
         self.wait_for.is_some() || self.only_if.is_some() || self.repeat.is_some()
     }
 
-    /// Every `$name` reference in the step's arguments and conditions.
     fn references(&self) -> Vec<String> {
         let mut found = Vec::new();
         refs::in_value(&self.args, &mut found);
@@ -1395,7 +1230,6 @@ impl Planned {
         found
     }
 
-    /// Put the ids of the spawned entities in place of the step's references.
     fn resolve(&mut self, ids: &HashMap<String, String>) -> Result<()> {
         if !self.refs {
             return Ok(());
@@ -1421,7 +1255,6 @@ impl Planned {
     }
 }
 
-/// Check and plan a sequence to run in the background; see [`Background::queue`].
 pub fn prepare_sequence(game: &mut dyn Game, args: SequenceArgs) -> Result<Prepared> {
     prepare(game, args, CONFIRM_TIMEOUT)
 }
@@ -1432,38 +1265,27 @@ fn current_tick(world: &World) -> Result<u64> {
         .ok_or_else(|| Error::msg("re_mcp:ping answered without a tick."))
 }
 
-/// Where an action's outcome goes: its step's entry, or one run of a repeated step.
 #[derive(Clone, Copy)]
 struct Slot {
     entry: usize,
     run: Option<usize>,
 }
 
-/// An action that still runs: where its outcome goes, and the end of the event stream when
-/// it started, which its step's expect counts events from.
 struct Started {
     slot: Slot,
     pending: Box<dyn Pending>,
     since: EventCursor,
 }
 
-/// Sequence steps that started and still run, every step's entry, and the failures so far.
 struct Running {
     steps: Vec<Started>,
-    /// The running step to check next.
     turn: usize,
     entries: Vec<Value>,
-    /// Each entry's expect.
     expects: Vec<Option<StepExpect>>,
-    /// The game tick of the sequence's tick 0, with the tick clock.
     start: Option<u64>,
-    /// Actions and steps that failed: an error, an unconfirmed outcome or an unmet expect.
     failures: u32,
-    /// The index of the last step that failed.
     failed_step: Value,
-    /// Where a background run publishes settled results.
     log: Option<Rc<RefCell<RunLog>>>,
-    /// Which entries the log has in full.
     published: Vec<bool>,
 }
 
@@ -1482,7 +1304,6 @@ impl Running {
         }
     }
 
-    /// Add a step's entry; its index.
     fn push(&mut self, entry: Value, expect: Option<StepExpect>) -> usize {
         self.entries.push(entry);
         self.expects.push(expect);
@@ -1490,7 +1311,6 @@ impl Running {
         self.entries.len() - 1
     }
 
-    /// Add the entry of a step that will not act: skipped, or failed before acting.
     fn settle(&mut self, entry: Value) {
         let failed = entry.get("error").is_some();
         let index = self.push(entry, None);
@@ -1508,7 +1328,6 @@ impl Running {
         }
     }
 
-    /// Count a failure of entry `entry`.
     fn fail(&mut self, entry: usize) {
         self.failures += 1;
         self.failed_step = self.entries[entry]["index"].clone();
@@ -1517,7 +1336,6 @@ impl Running {
         }
     }
 
-    /// Hand entry `entry` to the log once, when nothing more will change in it.
     fn publish(&mut self, entry: usize) {
         if std::mem::replace(&mut self.published[entry], true) {
             return;
@@ -1528,9 +1346,6 @@ impl Running {
         self.sync();
     }
 
-    /// Hand a settled action to the log: its step's entry, or for a run of a repeated step
-    /// the entry with only that run, then the whole entry once the repeat ended and its last
-    /// run settled.
     fn publish_slot(&mut self, slot: Slot) {
         let Some(run) = slot.run else {
             return self.publish(slot.entry);
@@ -1549,7 +1364,6 @@ impl Running {
         self.settle_repeat(slot.entry);
     }
 
-    /// Publish a repeated step's entry once its repeat ended and no run of it still runs.
     fn settle_repeat(&mut self, entry: usize) {
         if self.entries[entry].get("ended").is_some()
             && !self.steps.iter().any(|started| started.slot.entry == entry)
@@ -1560,7 +1374,6 @@ impl Running {
         }
     }
 
-    /// Tell the log which action runs now: the one that started last.
     fn sync(&self) {
         let Some(log) = &self.log else {
             return;
@@ -1583,16 +1396,12 @@ impl Running {
         });
     }
 
-    /// The connected player's controls that running actions still hold.
     fn holding(&self) -> Controls {
         self.steps.iter().fold(Controls::NONE, |held, started| {
             held | started.pending.holds()
         })
     }
 
-    /// Record a finished action, check its step's expect and count a failure; with the tick
-    /// clock, its started_tick is the tick its input went out on or its first GameTest
-    /// method call ran on.
     fn record(
         &mut self,
         slot: Slot,
@@ -1638,7 +1447,6 @@ impl Running {
         self.publish_slot(slot);
     }
 
-    /// Check one running action, taking turns, and record it when it finished.
     fn service(&mut self, game: &mut dyn Game, probe: &Probe) {
         if self.steps.is_empty() {
             return;
@@ -1660,75 +1468,49 @@ impl Running {
     }
 }
 
-/// When a sequence's steps are due.
 #[derive(Clone, Copy)]
 enum Clock {
-    /// Game ticks after `start`.
     Tick { start: u64 },
-    /// Wall time after `start`, `unit` per step time unit.
     Wall { start: Instant, unit: Duration },
 }
 
-/// How a wait for a step's time ended.
 enum Due {
-    /// The time came; the game tick it came on, with the tick clock.
     Now(Option<u64>),
-    /// The sequence's timeout passed first.
     Expired,
-    /// The sequence stopped first: stop_when, sequence_stop, failures or a disconnect.
     Stopped,
 }
 
-/// How a wait for a condition ended.
 enum Held {
-    /// It held; what showed it.
     Yes(Value),
-    /// Its wait ran out first.
     Expired,
-    /// The sequence stopped first.
     Stopped,
 }
 
 const STOPPED_SKIP: &str = "stop_when held before this step started.";
 
-/// The reason class of an action whose target died or went away before it acted.
 const TARGET_DEAD: &str = "target_dead";
 
-/// Whether an action failed because the entity it names is no longer loaded.
 fn gone(error: &Error) -> bool {
     let text = error.to_string();
     text.contains("No loaded entity with id") || text.contains("No entity with id")
 }
 
-/// A sequence while it runs: its clock, the actions that still run, and stop_when.
 struct Run {
     world: World,
     bridge: bool,
-    /// The actor for conditions that do not name one.
     actor: Actor,
     clock: Clock,
     started: Instant,
     deadline: Instant,
     running: Running,
     stop_when: Option<Watch>,
-    /// What showed stop_when holding, or why it could not be checked, once either happened.
     stopped: Option<Value>,
-    /// When stop_when was last checked.
     checked: Option<Instant>,
-    /// The connected player's inputs so far.
     presses: Presses,
-    /// With the tick clock, an end of the event stream read while the sequence had time, so
-    /// an input action need not read one before it acts.
     cursor: Option<EventCursor>,
-    /// How long checking running actions and stop_when took lately.
     idle_cost: Duration,
-    /// What stopped the sequence: stop_when, sequence_stop, disconnect, fail_fast or
-    /// max_failures.
     cause: &'static str,
-    /// How many failures stop the sequence, and the argument that set it.
     limit: Option<(u32, &'static str)>,
-    /// Without the Bridge pack: reads the targets' health natively and reports hurts and
-    /// deaths as `native` events.
     native: Option<native::Tracker>,
 }
 
@@ -1741,15 +1523,12 @@ impl Run {
         }
     }
 
-    /// Without the Bridge pack, read the tracked targets' health so hurts and deaths reach
-    /// the event stream before conditions read it (at most once a tick).
     fn observe(&mut self, game: &mut dyn Game) {
         if let Some(tracker) = self.native.as_mut() {
             tracker.poll(game, false);
         }
     }
 
-    /// Without the Bridge pack, start reading entity `id`'s health.
     fn track(&mut self, game: &mut dyn Game, id: &str) {
         if let Some(tracker) = self.native.as_mut() {
             tracker.track(game, id);
@@ -1760,7 +1539,6 @@ impl Run {
         self.started.elapsed().as_millis() as u64
     }
 
-    /// Start the clock and the timeout again from now, with tick 0 `ahead` ticks away.
     fn restart(&mut self, ahead: u64, timeout: Duration) -> Result<()> {
         self.started = Instant::now();
         self.deadline = self.started + timeout;
@@ -1778,7 +1556,6 @@ impl Run {
         Ok(())
     }
 
-    /// Check one running action.
     fn service(&mut self, game: &mut dyn Game) {
         let probe = Probe {
             world: &self.world,
@@ -1788,7 +1565,6 @@ impl Run {
         self.running.service(game, &probe);
     }
 
-    /// Why a step did not start once the sequence stopped.
     fn skip_note(&self) -> String {
         match self.cause {
             "stop_when" => STOPPED_SKIP.to_owned(),
@@ -1798,7 +1574,6 @@ impl Run {
         }
     }
 
-    /// What happened to an action that still ran when the sequence stopped.
     fn interrupt_note(&self) -> String {
         match self.cause {
             "disconnect" => {
@@ -1815,7 +1590,6 @@ impl Run {
         }
     }
 
-    /// Whether fail_fast or max_failures ends the sequence now; records why.
     fn over_limit(&mut self) -> bool {
         let Some((limit, by)) = self.limit else {
             return false;
@@ -1833,9 +1607,6 @@ impl Run {
         true
     }
 
-    /// Whether the sequence must stop: sequence_stop asked for it, the player took over, the
-    /// client went away, enough steps failed, or stop_when holds (checked at most once a tick
-    /// unless `now`). A condition that cannot be checked stops the sequence too.
     fn stopping(&mut self, game: &mut dyn Game, now: bool) -> bool {
         if self.stopped.is_some() {
             return true;
@@ -1879,9 +1650,6 @@ impl Run {
         self.stopped.is_some()
     }
 
-    /// The work done while waiting: check one running action, read a fresh event cursor and
-    /// check stop_when. Whether the sequence must stop. Remembers how long it took, so waits
-    /// only do it while there is that much slack.
     fn idle(&mut self, game: &mut dyn Game) -> bool {
         let began = Instant::now();
         self.service(game);
@@ -1895,14 +1663,10 @@ impl Run {
         stop
     }
 
-    /// Whether `left` leaves room for [`Run::idle`] before a step is due.
     fn has_slack(&self, left: Duration) -> bool {
         left >= (TICK * SERVICE_SLACK as u32).max(self.idle_cost + TICK * 2)
     }
 
-    /// Wait until `lead` ticks before clock time `at`, while running actions go on and
-    /// stop_when is watched. Running actions and stop_when are only checked while there is
-    /// slack, so checking them does not delay the step.
     fn wait_due(&mut self, game: &mut dyn Game, at: u64, lead: u64) -> Result<Due> {
         loop {
             match self.clock {
@@ -1942,7 +1706,6 @@ impl Run {
         }
     }
 
-    /// Check `watch` once a tick until it holds, `until` passes, or stop_when holds.
     fn wait_check(
         &mut self,
         game: &mut dyn Game,
@@ -1966,7 +1729,6 @@ impl Run {
         }
     }
 
-    /// Clock units since the start: ticks, or wall time in the clock's unit.
     fn position(&self) -> Result<u64> {
         Ok(match self.clock {
             Clock::Tick { start } => current_tick(&self.world)?.saturating_sub(start),
@@ -1976,7 +1738,6 @@ impl Run {
         })
     }
 
-    /// Start an action and record its outcome, or keep it running.
     fn launch(
         &mut self,
         game: &mut dyn Game,
@@ -2016,11 +1777,6 @@ impl Run {
         }
     }
 
-    /// Start `request` as `slot`, due at clock time `at`; `now` is the game tick its wait
-    /// ended on, with the tick clock. An actor self action first waits until no running
-    /// action holds a control it needs (see [`Controls`]), then gets the tick its input is
-    /// due on: the step's tick when it aims first (it waits for that tick after aiming),
-    /// else the tick it starts on. Returns whether the sequence stopped while it waited.
     #[allow(clippy::too_many_arguments)]
     fn start_action(
         &mut self,
@@ -2059,12 +1815,6 @@ impl Run {
         Ok(false)
     }
 
-    /// Run a repeated step's action `runs.every` clock units apart from clock time `first`
-    /// (which the first run is due on and has waited for), until `runs.until` holds (checked
-    /// before each run, with events since `since`), `runs.times` runs started, the timeout
-    /// passed or stop_when held. Later runs start `lead` ticks early, as the step did. Each
-    /// run goes in the entry's runs with the tick it was planned for, and `ended` says what
-    /// ended them.
     #[allow(clippy::too_many_arguments)]
     fn repeat(
         &mut self,
@@ -2086,8 +1836,6 @@ impl Run {
                 break "times";
             }
             let at = first + u64::from(count) * runs.every;
-            // Wait for the run's time first, so until and stop_when are read right before it
-            // starts, with the events that came during the wait.
             if count > 0 {
                 match self.wait_due(game, at, lead)? {
                     Due::Now(tick) => now = tick,
@@ -2136,7 +1884,6 @@ impl Run {
                 break self.cause;
             }
             count += 1;
-            // The target died or went away: later runs would find nothing to act on.
             if self.running.entries[entry]["runs"][count as usize - 1]["reason"]["class"]
                 == TARGET_DEAD
             {
@@ -2149,28 +1896,12 @@ impl Run {
     }
 }
 
-/// Run every step, ordered by its time: `at_tick` counts game ticks from the start (the
-/// Bridge pack's `re_mcp:ping` tick; 50 ms each without it), `after_ms` milliseconds. A step
-/// without a time runs right after the one before it. Simulated player steps start at their
-/// time and finish (confirm, walk, mine, hold) while later steps start; with the tick clock
-/// they are sent [`SEND_AHEAD`] ticks early and the GameTest pack runs them on their tick, and
-/// tick 0 is that far after the call. Steps of actor self finish before the next one starts.
-///
-/// At its time a step first waits for `wait_for`, then runs only if `if` holds, then runs its
-/// action once or as `repeat` says; these conditions count events from when the step before
-/// it started. `stop_when` is checked once a tick throughout: once it holds, the steps not
-/// started are skipped, running actions are left, and every actor that acted gets the stop
-/// action. A failing step is reported and the rest still run, unless `fail_fast` or
-/// `max_failures` says how many failures stop the sequence as stop_when does; an error, an
-/// unconfirmed outcome and an unmet `expect` each count. Steps that would start after
-/// `timeout_ms` are skipped.
 #[cfg(test)]
 fn sequence_with(game: &mut dyn Game, args: SequenceArgs, confirm: Duration) -> Result<Value> {
     let prepared = prepare(game, args, confirm)?;
     execute(game, prepared)
 }
 
-/// A sequence checked and planned, ready to run.
 pub struct Prepared {
     run: Run,
     planned: Vec<Planned>,
@@ -2178,23 +1909,17 @@ pub struct Prepared {
     by_ms: bool,
     ticks: bool,
     reads_events: bool,
-    /// Where the first step's conditions count events from.
     previous: EventCursor,
     notes: Vec<String>,
     confirm: Duration,
-    /// video_start's arguments when the run records.
     record: Option<Value>,
-    /// How many ticks after the call tick 0 is, with the tick clock.
     ahead: u64,
     timeout: Duration,
-    /// Where the summary reads deaths and hits from: the Bridge pack's or native events.
     summary_from: EventCursor,
-    /// Whether the connected player warms up before the steps; see [`warm`].
     warm: bool,
 }
 
 impl Prepared {
-    /// Every actor the steps name.
     pub fn actors(&self) -> Vec<Actor> {
         let mut actors: Vec<Actor> = Vec::new();
         for step in &self.planned {
@@ -2205,12 +1930,10 @@ impl Prepared {
         actors
     }
 
-    /// The clock the steps run by: "tick" or "wall".
     pub fn clock(&self) -> &'static str {
         if self.ticks { "tick" } else { "wall" }
     }
 
-    /// Each step with when it is due, in step order.
     pub fn plan(&self) -> Vec<Value> {
         let mut plan: Vec<(usize, Value)> = self
             .planned
@@ -2229,13 +1952,11 @@ impl Prepared {
         plan.into_iter().map(|(_, entry)| entry).collect()
     }
 
-    /// Publish settled results to `log` while the sequence runs.
     pub fn attach(&mut self, log: Rc<RefCell<RunLog>>) {
         self.run.running.log = Some(log);
     }
 }
 
-/// Check and plan a sequence: everything [`sequence_with`] does before the first step.
 fn prepare(game: &mut dyn Game, args: SequenceArgs, confirm: Duration) -> Result<Prepared> {
     if args.steps.is_empty() {
         bail!("action_sequence needs at least one step.");
@@ -2400,16 +2121,11 @@ fn prepare(game: &mut dyn Game, args: SequenceArgs, confirm: Duration) -> Result
     let reads_state = checks.iter().any(|check| check.reads_state());
     let world = game.world()?;
     let bridge = (by_tick || !checks.is_empty()) && world.bridge(true)?;
-    // Whether the pack answers at all, which decides where kills and hurts come from.
     let world_bridge = bridge || world.bridge(false)?;
     if reads_state && !bridge {
         bail!("state conditions read the Bridge pack's player state. {INSTALL_HINT}");
     }
     let ticks = by_tick && bridge;
-    // With the tick clock a simulated player's step is sent ahead of its tick, unless it
-    // waits on the game. An actor self step that aims starts early enough for its click to go
-    // out on its tick, but not before the self step ahead of it, so the player's steps keep
-    // their order.
     planned.sort_by_key(|step| step.at);
     let mut last_self: Option<u64> = None;
     let mut last_spawn: Option<u64> = None;
@@ -2429,7 +2145,6 @@ fn prepare(game: &mut dyn Game, args: SequenceArgs, confirm: Duration) -> Result
                 }
             }
         };
-        // A step that names a spawned entity starts after its spawn step.
         if step.refs
             && let Some(spawned) = last_spawn
         {
@@ -2450,14 +2165,11 @@ fn prepare(game: &mut dyn Game, args: SequenceArgs, confirm: Duration) -> Result
                 .to_owned(),
         );
     }
-    // Conditions count events from when the step before started; the first step's from now.
     let previous = if reads_events {
         game.cursor()?
     } else {
         EventCursor::default()
     };
-    // The summary reads deaths and hits from here, the pack's or the native tracker's; read
-    // before the clock starts.
     let summary_from = if reads_events {
         previous.clone()
     } else {
@@ -2504,7 +2216,6 @@ fn prepare(game: &mut dyn Game, args: SequenceArgs, confirm: Duration) -> Result
         limit,
         native: (!world_bridge).then(native::Tracker::default),
     };
-    // Auto warms up the connected player only for runs that play it.
     let plays_self = planned
         .iter()
         .any(|step| *step.request.actor() == Actor::Me && step.action != "spawn");
@@ -2528,9 +2239,6 @@ fn prepare(game: &mut dyn Game, args: SequenceArgs, confirm: Duration) -> Result
     })
 }
 
-/// Run a prepared sequence to its end; see [`sequence_with`]. A warm-up runs first when the
-/// plan asks for one. With `record`, a recording then starts before the first step and stops
-/// once the last one settled, also when the run fails. The steps' clock starts after both.
 fn execute(game: &mut dyn Game, mut prepared: Prepared) -> Result<Value> {
     let warmed = prepared.warm.then(|| warm::warm_up(game));
     let record = prepared.record.take();
@@ -2568,7 +2276,6 @@ fn execute(game: &mut dyn Game, mut prepared: Prepared) -> Result<Value> {
     Ok(result)
 }
 
-/// Run the steps of a prepared sequence; see [`execute`].
 fn execute_steps(game: &mut dyn Game, prepared: Prepared) -> Result<Value> {
     let Prepared {
         mut run,
@@ -2584,7 +2291,6 @@ fn execute_steps(game: &mut dyn Game, prepared: Prepared) -> Result<Value> {
         ..
     } = prepared;
     let mut acted: Vec<Actor> = Vec::new();
-    // The entity each actor aimed at last, which its item uses count toward.
     let mut aimed: Vec<(Actor, String)> = Vec::new();
     let mut spawned: Vec<summary::Spawned> = Vec::new();
     let mut ids: HashMap<String, String> = HashMap::new();
@@ -2738,7 +2444,6 @@ fn execute_steps(game: &mut dyn Game, prepared: Prepared) -> Result<Value> {
             }
         }
         if step.action == "spawn" {
-            // A spawn finishes when it starts; its id stands in for its references from now.
             let entry = &run.running.entries[index];
             let last = match entry["runs"].as_array() {
                 Some(runs) => runs.last().unwrap_or(&Value::Null),
@@ -2785,7 +2490,6 @@ fn execute_steps(game: &mut dyn Game, prepared: Prepared) -> Result<Value> {
         }
         game.pause(TICK_POLL);
     }
-    // A last read, so a death in the final moments still reaches the summary.
     if let Some(tracker) = run.native.as_mut() {
         tracker.poll(game, true);
         if let Some(reason) = tracker.stopped() {
@@ -2795,7 +2499,6 @@ fn execute_steps(game: &mut dyn Game, prepared: Prepared) -> Result<Value> {
             ));
         }
     }
-    // A failure of the last action still ends the sequence as fail_fast says.
     if run.stopped.is_none() {
         run.over_limit();
     }

@@ -1,9 +1,3 @@
-# Test scripts\install.ps1 against a local copy of a release, with a throwaway LOCALAPPDATA:
-#
-#   scripts\test-install.ps1 <bedrock-mcp.exe> [files to ship next to it...]
-#
-# Checks a fresh install, an update in place, a pinned tag, a missing release and a bad checksum.
-# The user Path change the installer makes is undone at the end.
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
 $Binary = (Resolve-Path $args[0]).Path
@@ -83,6 +77,4 @@ try {
   [Environment]::SetEnvironmentVariable('Path', $UserPath, 'User')
   Remove-Item -Recurse -Force $Work -ErrorAction SilentlyContinue
 }
-# A failing check throws and never gets here. Without this, the exit code of the last native
-# command (one of the expected failures above) becomes the script's.
 exit 0

@@ -1,9 +1,3 @@
-//! `bedrock-inject <dll> <process name>`: load a DLL into a running process.
-//!
-//! Exit codes: 2 usage, then those of [`bedrock_inject::inject`]: 3 process not found,
-//! 4 OpenProcess failed, 5 writing the path failed, 6 the remote thread failed to start,
-//! 7 LoadLibraryW returned null, 8 loading timed out.
-
 #[cfg(windows)]
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();

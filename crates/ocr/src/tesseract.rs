@@ -1,6 +1,3 @@
-//! Fallback for text the pixel fonts cannot explain (vector fonts, unusual glyphs): the
-//! `tesseract` CLI on one cropped line, if it is installed.
-
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -8,12 +5,9 @@ use std::{
 
 use crate::image::{Image, Rect};
 
-/// Words below this tesseract confidence (0–100) are dropped.
 const MIN_WORD_CONFIDENCE: f32 = 50.0;
-/// Tesseract reads best with text at least this tall.
 const MIN_HEIGHT: u32 = 48;
 
-/// Nearest-neighbour upscale by an integer factor.
 fn upscale(image: &Image, factor: u32) -> Image {
     if factor <= 1 {
         return image.clone();
@@ -30,7 +24,6 @@ fn upscale(image: &Image, factor: u32) -> Image {
     Image::new(w, h, rgba).expect("sized above")
 }
 
-/// Words and mean confidence (0–1) from `tesseract … tsv` output.
 pub(crate) fn parse_tsv(tsv: &str) -> Option<(String, f32)> {
     let mut words = Vec::new();
     let mut total = 0f32;
@@ -55,8 +48,6 @@ pub(crate) fn parse_tsv(tsv: &str) -> Option<(String, f32)> {
     Some((words.join(" "), confidence))
 }
 
-/// Read one line of text in `rect` with tesseract; `None` when it is not installed, fails,
-/// or finds nothing confident.
 pub(crate) fn read_line(image: &Image, rect: Rect) -> Option<(String, f32)> {
     let crop = image.crop(rect);
     let factor = MIN_HEIGHT.div_ceil(rect.height.max(1)).clamp(1, 4);

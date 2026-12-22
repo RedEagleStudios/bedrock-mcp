@@ -1,27 +1,13 @@
-//! UI trees: the controls of the screen on top of each `SceneStack`.
-//!
-//! The `screens` hook on `SceneStack::update` calls [`frame`] on the game thread after each
-//! update of each stack. Each stack updates at least once per frame; the code answers a
-//! request with the first update after it. It reads nothing unless a request is waiting or
-//! the top scene changed, so a quiet update costs one atomic load. Every read happens on the
-//! game thread, between the game's own updates, and only reads: it never frees, locks or
-//! writes game memory. Each pointer is checked against committed, readable pages before it
-//! is followed, and each object against a link back to itself, so a layout that moved stops
-//! the walk instead of crashing the game.
-//!
-//! The path from a scene to its controls, with layouts from LeviLamina's headers under
-//! `src-client/mc/client/gui/`:
-//! - `screens/UIScene.h`: a `UIScene` (a JSON UI screen) owns a `ScreenView`
-//!   (`mScreenView`, after `AbstractScene` and `BaseScreen` in `screens/AbstractScene.h` and
-//!   `screens/BaseScreen.h`).
-//! - `screens/ScreenView.h`: `mVisualTree`, a `VisualTree` (`controls/VisualTree.h`) whose
-//!   `mRootControl` is the root `UIControl`.
-//! - `controls/UIControl.h`: position, size, alpha, flags, name, `mChildren` and
-//!   `mComponents`. Its `enable_shared_from_this` base points back at the control itself.
-//! - `controls/UIComponent.h`: each component's `mOwner` points back at its control; its
-//!   vtable names its class through RTTI.
-//! - `controls/RenderableComponent.h` and `controls/TextComponent.h`: `mLabel`, the text.
-//! - `controls/ToggleComponent.h`: the `mChecked` bit.
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/screens/UIScene.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/screens/AbstractScene.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/screens/BaseScreen.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/screens/ScreenView.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/controls/VisualTree.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/controls/UIControl.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/controls/UIComponent.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/controls/RenderableComponent.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/controls/TextComponent.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/controls/ToggleComponent.h
 
 use std::{
     collections::HashMap,
@@ -41,8 +27,6 @@ const SCENE_CLASS: &str = "UIScene";
 const SCENE_SLOTS: usize = 93;
 const VISUAL_TREE_CLASS: &str = "VisualTree";
 const VISUAL_TREE_SLOTS: usize = 15;
-/// The components `components` reads fields of, or tools act on, with their
-/// slot counts: found by string anchors on a build without RTTI for them.
 const ANCHORED_COMPONENTS: [(&str, usize); 4] = [
     ("TextComponent", 18),
     ("ToggleComponent", 16),
@@ -50,13 +34,10 @@ const ANCHORED_COMPONENTS: [(&str, usize); 4] = [
     ("ScrollViewComponent", 16),
 ];
 
-/// `UIScene::mScreenView`, `ScreenView::mVisualTree`, `VisualTree::mRootControl`.
 const SCENE_SCREEN_VIEW: usize = 64;
 const SCREEN_VIEW_VISUAL_TREE: usize = 80;
 const VISUAL_TREE_ROOT: usize = 8;
 
-/// `UIControl` fields. The code reads `mCachedPosition` as the control's absolute position
-/// while the position-dirty flag is clear, a best-effort reading of the field names.
 const CONTROL_SELF: usize = 0;
 const CONTROL_CACHED_POSITION: usize = 16;
 const CONTROL_FLAGS: usize = 24;
@@ -66,25 +47,19 @@ const CONTROL_SIZE: usize = 72;
 const CONTROL_ALPHA: usize = 96;
 const CONTROL_CHILDREN: usize = 152;
 const CONTROL_COMPONENTS: usize = 184;
-/// Bytes read from a control: through `mComponents`.
 const CONTROL_READ: usize = 208;
 
-/// Bits of the 16 flag bits at [`CONTROL_FLAGS`], in declaration order.
 const FLAG_POSITION_DIRTY: u16 = 1 << 0;
 const FLAG_HOVER: u16 = 1 << 1;
-/// The `Visible` bit of the two-bit `mVisible` flag; the other one is `VisibleInStackPanel`.
 const FLAG_VISIBLE: u16 = 1 << 2;
 const FLAG_ENABLED: u16 = 1 << 5;
 const FLAG_CLIPS_CHILDREN: u16 = 1 << 8;
 
 const COMPONENT_OWNER: usize = 8;
-/// `TextComponent::mLabel` and `mLOCCachedText`. The code reads `mLOCCachedText` as the
-/// localized text the component drew, a best-effort reading of the field name.
 const TEXT_LABEL: usize = 328;
 const TEXT_LOCALIZED: usize = 544;
 const TOGGLE_FLAGS: usize = 144;
 
-/// Hard bounds of one read.
 const MAX_NODES: usize = 2000;
 const MAX_DEPTH: u32 = 64;
 const DEFAULT_DEPTH: u32 = 48;
@@ -92,17 +67,13 @@ const MAX_CHILDREN: usize = 4096;
 const MAX_COMPONENTS: usize = 64;
 const MAX_NAME: usize = 128;
 const MAX_TEXT: usize = 512;
-/// Larger than any UI the game lays out, in UI units.
 const MAX_COORDINATE: f32 = 1.0e6;
 
-/// How long a request waits for the game thread.
 const WAIT: Duration = Duration::from_secs(1);
 
-/// Vtables the walk recognizes, located at install.
 struct Classes {
     scene: usize,
     visual_tree: usize,
-    /// Primary vtable address → short class name, for every class named `*Component`.
     components: HashMap<usize, Arc<str>>,
 }
 
@@ -126,7 +97,6 @@ struct Wanted {
     params: Params,
 }
 
-/// The generation the latest request wants; zero until the first request.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static WANTED: Mutex<Wanted> = Mutex::new(Wanted {
     generation: 0,
@@ -135,7 +105,6 @@ static WANTED: Mutex<Wanted> = Mutex::new(Wanted {
 
 struct Read {
     stack: u64,
-    /// The request generation this read answered; zero for a read on a screen change.
     generation: u64,
     screen: UiScreen,
 }
@@ -171,8 +140,6 @@ pub fn install(resolver: &Resolver<'_>, hooked: Result<(), String>) {
                     );
                 }
             }
-            // Without RTTI for components, name only the ones read or acted on,
-            // through their anchors.
             let mut missing = Vec::new();
             for (class, slots) in ANCHORED_COMPONENTS {
                 if components.values().any(|name| &**name == class) {
@@ -217,8 +184,6 @@ pub fn install(resolver: &Resolver<'_>, hooked: Result<(), String>) {
     }
 }
 
-/// Called by the `screens` hook on the game thread after `SceneStack::update` for `stack`,
-/// whose top scene is `top`. `name` gives the top screen's name.
 pub fn frame(stack: usize, top: usize, top_changed: bool, name: impl FnOnce() -> String) {
     let wanted = GENERATION.load(Ordering::Acquire);
     if wanted == 0 && !top_changed {
@@ -243,7 +208,6 @@ pub fn frame(stack: usize, top: usize, top_changed: bool, name: impl FnOnce() ->
         })
         .flatten()
         .filter(|(_, params)| params.stack.is_none_or(|only| only == stack));
-    // A read on a screen change answers no request: generation zero.
     let (generation, params) = match request {
         Some(request) => request,
         None if top_changed => (0, DEFAULT_PARAMS),
@@ -271,7 +235,6 @@ pub fn frame(stack: usize, top: usize, top_changed: bool, name: impl FnOnce() ->
     READ_DONE.notify_all();
 }
 
-/// Set the capability from a finished read.
 fn report(screen: &UiScreen) {
     let Some(root) = screen.nodes.first() else {
         if let Some(detail) = &screen.detail
@@ -303,7 +266,6 @@ fn empty(detail: impl Into<String>) -> UiScreen {
     }
 }
 
-/// The control tree of scene `top`, or an empty screen with the reason.
 fn read_scene(classes: &Classes, top: usize, params: &Params) -> UiScreen {
     let mut memory = Memory::default();
     if top == 0 {
@@ -348,7 +310,6 @@ fn read_scene(classes: &Classes, top: usize, params: &Params) -> UiScreen {
     screen
 }
 
-/// One control's fields, checked.
 struct Control {
     cached: [f32; 2],
     relative: [f32; 2],
@@ -393,7 +354,6 @@ fn control(memory: &mut Memory, address: usize) -> Option<Control> {
     })
 }
 
-/// Read the tree under `root` into `screen.nodes`, depth first in pre-order.
 fn walk(
     classes: &Classes,
     memory: &mut Memory,
@@ -402,7 +362,6 @@ fn walk(
     screen: &mut UiScreen,
 ) {
     let max_depth = params.max_depth.min(MAX_DEPTH);
-    // (control, parent index, depth, parent's absolute position)
     let mut pending: Vec<(usize, Option<u32>, u32, [f32; 2])> = vec![(root, None, 0, [0.0; 2])];
     while let Some((address, parent, depth, origin)) = pending.pop() {
         if screen.nodes.len() >= MAX_NODES {
@@ -450,7 +409,6 @@ fn walk(
             screen.truncated = true;
             continue;
         }
-        // Reverse, so the first child pops first.
         for child in (0..count).rev() {
             match memory.read::<usize>(first + child * 16) {
                 Some(child) if child != 0 => {
@@ -488,9 +446,6 @@ fn components(
         node.components.push(name.to_string());
         match &*name {
             "TextComponent" => {
-                // The code takes the localized text once drawn, else the label (a key or
-                // literal text). In JSON UI a `#name` is a binding (see the `ui` folder of
-                // Mojang's bedrock-samples), so a label that starts with `#` is no text yet.
                 node.text = [TEXT_LOCALIZED, TEXT_LABEL]
                     .into_iter()
                     .filter_map(|offset| memory.string(component + offset, MAX_TEXT))
@@ -507,8 +462,6 @@ fn components(
     }
 }
 
-/// Ask the game thread for the trees of `stacks` and wait for them; screens it did not
-/// answer in time come from the last read, marked not fresh.
 pub fn read(
     stacks: &[u64],
     stack: Option<u64>,

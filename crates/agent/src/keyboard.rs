@@ -1,5 +1,3 @@
-//! The game window and the key and text messages posted to it.
-
 use std::{
     sync::{
         Mutex,
@@ -19,11 +17,9 @@ use windows_sys::Win32::{
 };
 
 static WINDOW: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
-/// lParam of each key the client holds, by virtual key; 0 when up.
 static HELD: Mutex<[isize; 256]> = Mutex::new([0; 256]);
 const WINDOW_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The game window found by [`find_game_window`].
 pub fn window() -> HWND {
     WINDOW.load(Ordering::Acquire)
 }
@@ -59,7 +55,6 @@ unsafe extern "system" fn visit(hwnd: HWND, search: LPARAM) -> i32 {
     1
 }
 
-/// Remember the process's largest visible top-level window, waiting up to 30 s.
 pub fn find_game_window() -> bool {
     let start = Instant::now();
     while start.elapsed() < WINDOW_TIMEOUT {
@@ -77,7 +72,6 @@ pub fn find_game_window() -> bool {
     false
 }
 
-/// Client size in physical pixels and whether the window has focus.
 pub fn window_state() -> (i32, i32, bool) {
     let mut rect = RECT {
         left: 0,
@@ -97,12 +91,10 @@ fn key_lparam(scan: u8, extended: bool) -> isize {
     1 | (isize::from(scan) << 16) | (isize::from(extended) << 24)
 }
 
-/// Post a message tagged as the agent's, so the input lock lets it through.
 fn post(message: u32, wparam: usize, lparam: isize) -> bool {
     unsafe { PostMessageW(window(), message, wparam, crate::lock::tag(lparam)) != 0 }
 }
 
-/// The screen position of client position `x`, `y` in the game window.
 pub fn client_to_screen(x: i64, y: i64) -> (i64, i64) {
     let mut point = windows_sys::Win32::Foundation::POINT {
         x: x as i32,
@@ -119,7 +111,7 @@ pub fn key_down(vk: u8, scan: u8, extended: bool) -> bool {
     let mut held = HELD.lock().unwrap_or_else(|poison| poison.into_inner());
     let mut lparam = key_lparam(scan, extended);
     if held[usize::from(vk)] != 0 {
-        lparam |= 1 << 30; // auto-repeat
+        lparam |= 1 << 30;
     }
     held[usize::from(vk)] = key_lparam(scan, extended);
     post(WM_KEYDOWN, usize::from(vk), lparam)
@@ -131,7 +123,6 @@ pub fn key_up(vk: u8) -> bool {
     lparam == 0 || post(WM_KEYUP, usize::from(vk), lparam | (0b11 << 30))
 }
 
-/// Post one Unicode scalar value, as a surrogate pair when needed.
 pub fn text(code: u32) -> bool {
     let Some(character) = char::from_u32(code) else {
         return false;
@@ -143,12 +134,6 @@ pub fn text(code: u32) -> bool {
         .all(|&unit| post(WM_CHAR, usize::from(unit), 1))
 }
 
-/// Tell the window the mouse is in use, at client position `x`, `y`.
-///
-/// The agent assumes the game switches to mouse input (pointer, hover,
-/// wheel) only after it sees window mouse messages, and that GameInput
-/// readings alone leave it in keyboard navigation.
-/// Posting the message does not move the system cursor.
 pub fn mouse_activity(x: i64, y: i64) -> bool {
     let lparam = (y.clamp(0, 0x7fff) << 16 | x.clamp(0, 0x7fff)) as isize;
     post(WM_MOUSEMOVE, 0, lparam)

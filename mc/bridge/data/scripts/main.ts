@@ -1,18 +1,3 @@
-/**
- * bedrock-mcp Bridge: `re_mcp:*` commands that answer with JSON in the command's
- * status message, so the bedrock-mcp server reads game state over Bedrock's
- * WebSocket without anything showing in chat. New commands register only
- * when a world loads; `/reload` updates the code behind existing ones.
- *
- * Commands that act on a player take a trailing optional `player` name. The
- * bridge looks it up among world.getPlayers(), which includes GameTest
- * simulated players; without it the command acts on the player who ran it.
- *
- * Custom commands run in restricted execution, where the Script API refuses
- * writes. Writing commands (look, aim, hotbar, player_set) therefore queue a job
- * with system.run and answer `{"write": id}`; `re_mcp:result <id>` answers
- * `{"pending": true}` until the job ran, then the job's outcome.
- */
 import {
 	BlockComponentTypes,
 	CommandPermissionLevel,
@@ -43,7 +28,6 @@ const EVENT_LIMIT = 128;
 const DEFAULT_RADIUS = 32;
 const RAYCAST_DISTANCE = 64;
 const CONTAINER_PAGE = 27;
-/** The most cells one `re_mcp:blocks` reads. */
 const BLOCK_GRID_LIMIT = 4096;
 
 type Parameter = { name: string; type: CustomCommandParamType };
@@ -59,7 +43,6 @@ function fail(message: string): CustomCommandResult {
 	return { status: CustomCommandStatus.Failure, message };
 }
 
-/** Register `re_mcp:<name>`; the handler gets the calling player, then the mandatory and optional arguments. */
 function register(
 	event: StartupEvent,
 	name: string,
@@ -89,7 +72,6 @@ function register(
 	});
 }
 
-/** The player a command acts on: `name` among world.getPlayers(), else the caller. */
 function actor(caller: Player, name: string | undefined): Player {
 	if (!name) return caller;
 	const found = world.getPlayers({ name });
@@ -103,7 +85,6 @@ function entityById(id: string) {
 	return found;
 }
 
-/** `key=value;key=value` options of the commands that take many optional values. */
 function options(spec: string | undefined): Map<string, string> {
 	const parsed = new Map<string, string>();
 	for (const pair of (spec ?? "").split(";")) {
@@ -135,7 +116,6 @@ function vectorOption(
 	return { x: values[0]!, y: values[1]!, z: values[2]! };
 }
 
-/** The block or entity container the `x,y,z,dimension` or `entity` options name. */
 function containerOf(caller: Player, parsed: Map<string, string>): Container {
 	const entityId = parsed.get("entity");
 	if (entityId) {
@@ -174,7 +154,6 @@ function entityPage(snapshot: number, offset: number, limit: number, origin: Vec
 const writes = new Map<number, Record<string, unknown> | null>();
 let lastWrite = 0;
 
-/** Queue a write for the next tick; `re_mcp:result` reports its outcome. */
 function defer(job: () => Record<string, unknown>): CustomCommandResult {
 	const id = ++lastWrite;
 	writes.set(id, null);
@@ -189,14 +168,12 @@ function defer(job: () => Record<string, unknown>): CustomCommandResult {
 	return ok({ write: id });
 }
 
-/** Turn a player: setRotation does not turn players, a teleport in place does. */
 function turn(target: Player, yaw: number, pitch: number) {
 	target.teleport(target.location, { rotation: { x: pitch, y: yaw } });
 	const rotation = target.getRotation();
 	return { yaw: describe.round(rotation.y), pitch: describe.round(rotation.x) };
 }
 
-/** The Bedrock yaw and pitch that face `to` from `from`. */
 function facing(from: Vector, to: Vector) {
 	const [dx, dy, dz] = [to.x - from.x, to.y - from.y, to.z - from.z];
 	const degrees = 180 / Math.PI;
@@ -204,13 +181,11 @@ function facing(from: Vector, to: Vector) {
 	return { yaw: Math.atan2(-dx, dz) * degrees, pitch: Math.max(-90, Math.min(90, pitch)) };
 }
 
-/** The unit view direction of a Bedrock yaw and pitch. */
 function direction(yaw: number, pitch: number): Vector {
 	const [y, p] = [yaw * Math.PI / 180, pitch * Math.PI / 180];
 	return { x: -Math.sin(y) * Math.cos(p), y: -Math.sin(p), z: Math.cos(y) * Math.cos(p) };
 }
 
-/** The block and the first other entity along a player's sight from its eyes: along `along` when given, else its view direction. */
 function sight(target: Player, along?: Vector) {
 	const eye = target.getHeadLocation();
 	const options = { maxDistance: RAYCAST_DISTANCE };
@@ -245,7 +220,6 @@ function sight(target: Player, along?: Vector) {
 	};
 }
 
-/** Turn a player toward an entity's middle (halfway between its feet and eyes) or a point, measured from its eyes on the tick the job runs; the tick, the angles, and what lies along the new sight. With `turn=0` it only measures: yaw and pitch stay the player's own, since a teleport also stops a walking player. */
 function aim(target: Player, parsed: Map<string, string>) {
 	const id = parsed.get("entity");
 	let point = vectorOption(parsed, "x", "y", "z");
@@ -273,7 +247,6 @@ function aim(target: Player, parsed: Map<string, string>) {
 	};
 }
 
-/** One letter per cell for the server's walking pathfinder: `.` open (air, or a block that flowing water washes away, which has no collision), `#` solid, `t` a fence or wall (too high to step onto), `w` water, `l` lava, `?` not loaded. */
 function cellLetter(dimension: Dimension, location: Vector): string {
 	const block = describe.attempt(() => dimension.getBlock(location));
 	if (!block?.isValid) return "?";
@@ -283,7 +256,6 @@ function cellLetter(dimension: Dimension, location: Vector): string {
 	return /fence|_wall$/.test(block.typeId) ? "t" : "#";
 }
 
-/** The cells of the box at `x,y,z` spanning `dx,dy,dz` in the caller's dimension, x fastest, then z, then y. */
 function blockGrid(dimension: Dimension, parsed: Map<string, string>) {
 	const origin = vectorOption(parsed, "x", "y", "z");
 	const size = vectorOption(parsed, "dx", "dy", "dz");
@@ -303,7 +275,6 @@ function blockGrid(dimension: Dimension, parsed: Map<string, string>) {
 	return { origin: describe.vector(origin), size: [sx, sy, sz], cells };
 }
 
-/** Apply each `player_set` option on its own; a refused option lands in `rejected` with the game's reason. */
 function setPlayer(target: Player, parsed: Map<string, string>) {
 	const applied: string[] = [];
 	const rejected: Record<string, string> = {};
@@ -715,8 +686,6 @@ system.beforeEvents.startup.subscribe((event) => {
 
 subscribe();
 
-/** `/scriptevent re_mcp:log <text>` writes `[bedrock-mcp] <text>` to the content log as a warning,
- * so tools can confirm they see content-log messages. */
 system.afterEvents.scriptEventReceive.subscribe((event) => {
 	if (event.id === "re_mcp:log") console.warn(`[bedrock-mcp] ${event.message}`);
 });

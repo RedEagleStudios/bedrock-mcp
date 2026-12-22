@@ -1,12 +1,9 @@
-//! Controls: W3C key codes, mouse buttons, and `key.*` bindings from options.txt.
-
 use std::collections::BTreeMap;
 
 use protocol::mouse;
 
 use crate::error::{Result, bail};
 
-/// A Windows key: virtual key, set-1 scan code, and whether it is an extended key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Key {
     pub vk: u8,
@@ -14,31 +11,24 @@ pub struct Key {
     pub extended: bool,
 }
 
-/// What a resolved control presses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Key(Key),
-    /// A [`protocol::mouse`] bit.
     Button(u32),
 }
 
-/// A physical control, named the way the MCP client sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Control {
     pub name: String,
     pub kind: Kind,
 }
 
-/// Keyboard-and-mouse bindings by action (`key.jump`); positive codes are virtual keys,
-/// negative ones mouse buttons.
 pub type Bindings = BTreeMap<String, Vec<i32>>;
 
 const fn k(name: &'static str, vk: u8, scan: u8, extended: bool) -> (&'static str, Key) {
     (name, Key { vk, scan, extended })
 }
 
-/// W3C UI Events `code` names. Order matters for [`key_for_vk`]: the first non-extended
-/// entry for a virtual key names it.
 #[rustfmt::skip]
 const KEYS: &[(&str, Key)] = &[
     k("KeyA", 0x41, 0x1E, false), k("KeyB", 0x42, 0x30, false), k("KeyC", 0x43, 0x2E, false),
@@ -93,9 +83,6 @@ const BUTTONS: &[(&str, u32)] = &[
     ("MouseForward", mouse::FORWARD),
 ];
 
-/// options.txt mouse codes, in [`BUTTONS`] order. Left -99, right -98 and middle -97 match
-/// the defaults the public game writes to options.txt for key.attack, key.use and
-/// key.pickItem. Back -96 and forward -95 continue the sequence; that is our assumption.
 const MOUSE_CODES: [i32; 5] = [-99, -98, -97, -96, -95];
 
 pub fn key(name: &str) -> Option<Key> {
@@ -111,14 +98,12 @@ fn button(name: &str) -> Option<u32> {
         .map(|(_, bit)| *bit)
 }
 
-/// The main key for a virtual key code: non-extended, left-hand first.
 fn key_for_vk(vk: u8) -> Option<(&'static str, Key)> {
     let mut matching = KEYS.iter().filter(|(_, key)| key.vk == vk);
     let first = matching.clone().next().copied();
     matching.find(|(_, key)| !key.extended).copied().or(first)
 }
 
-/// Resolve a W3C key code, mouse button, or `key.*` binding to the control it presses.
 pub fn resolve(name: &str, bindings: &Bindings) -> Result<Control> {
     if let Some(key) = key(name) {
         return Ok(Control {
@@ -170,7 +155,6 @@ pub fn resolve(name: &str, bindings: &Bindings) -> Result<Control> {
     )
 }
 
-/// `keyboard_type_0_key.<action>:<code>[,<code>]` lines of options.txt, as `key.<action>`.
 pub fn bindings(options: &BTreeMap<String, String>) -> Bindings {
     options
         .iter()

@@ -1,15 +1,3 @@
-//! The input driver: the player who ran /connect, played with synthetic keyboard and mouse
-//! input. With the Bridge pack it aims with `re_mcp:aim`, which turns the player toward the
-//! target on a game tick and answers with what then lies along its sight, so one write both
-//! turns and checks the crosshair; without the pack it turns with /tp in a world with cheats.
-//! It confirms with the events the action causes: Bridge script events, or legacy WebSocket
-//! events without the pack.
-//!
-//! Every action sends its input and then finishes as an [`InputPending`]: it waits for its
-//! confirming events, ends a timed hold or walks. Outside a sequence the driver polls it until
-//! it finished; in a sequence (`defer`) it runs while later steps start, and keeps the
-//! [`Controls`] it holds until it lets go of them.
-
 use std::{
     thread,
     time::{Duration, Instant},
@@ -36,70 +24,43 @@ use crate::{
     world::{World, distance, facing, number, shortest_turn},
 };
 
-/// Dropped items spawn this close to the player.
 const DROP_RADIUS: f64 = 4.0;
 const DEFAULT_ARRIVAL: f64 = 1.0;
 const DEFAULT_TRAVEL_MS: u64 = 20_000;
-/// How often walking turns toward the destination.
 const STEER_INTERVAL: Duration = Duration::from_millis(150);
-/// How long movement keys are watched when they stay held.
 const PROBE: Duration = Duration::from_millis(250);
-/// Less movement than this counts as standing still.
 const MOVED: f64 = 0.05;
-/// How close a turn has to land, in degrees.
 const LOOK_TOLERANCE: f64 = 1.0;
-/// How far a player reaches an entity, in blocks along its sight to the entity's body: the
-/// Bedrock entity reach on https://minecraft.wiki/w/Interaction_range.
+// https://minecraft.wiki/w/Interaction_range
 const SURVIVAL_REACH: f64 = 3.0;
 const CREATIVE_REACH: f64 = 5.0;
-/// How far inside reach `approach` walks before it clicks, so a step or a push does not put
-/// the entity back out of reach by the time the click lands.
 const APPROACH_MARGIN: f64 = 0.5;
-/// How far, in degrees, the player may face off the entity while `approach` walks before it
-/// turns again; each turn is a teleport, which also stops the walk for a moment.
 const STEER_TOLERANCE: f64 = 15.0;
-/// How long `approach` walks without getting [`STALL_PROGRESS`] blocks closer before it gives
-/// up as blocked.
 const STALL_WINDOW: Duration = Duration::from_millis(700);
 const STALL_PROGRESS: f64 = 0.3;
-/// How often the driver checks its own action when it waits for it.
 const POLL: Duration = Duration::from_millis(10);
-/// The events that end a use of an item.
 const USE_ENDS: [&str; 3] = ["item_release_use", "item_complete_use", "item_stop_use"];
 
 #[derive(Clone)]
 pub struct InputDriver {
     pub confirm: Duration,
-    /// Hand back actions that still run as [`Outcome::pending`] instead of waiting.
     pub defer: bool,
-    /// The game tick the input is due on, read just before the action started. An action
-    /// that aims first and finishes aiming early waits for it.
     pub tick: Option<u64>,
-    /// The sequence's inputs so far, so each action counts only its own events.
     pub presses: Presses,
-    /// A recent end of the event stream that the sequence read while it had time, used with
-    /// a due tick instead of reading one: the tick window keeps older events out.
     pub cursor: Option<EventCursor>,
 }
 
-/// What one action knows about the world.
 #[derive(Clone)]
 struct Scene {
     world: World,
     bridge: bool,
-    /// The player's name, from the bridge.
     name: Option<String>,
 }
 
-/// What a started action still does: poll it, with the controls it holds, until it gives
-/// its outcome. It sets the controls to [`Controls::NONE`] once it let go of them.
 type Step = Box<dyn FnMut(&mut dyn Game, &mut Controls) -> Result<Option<Outcome>>>;
 
-/// How an action finishes its outcome with the events that confirmed it (or the notes on
-/// why none came).
 type Then = Box<dyn FnOnce(&mut dyn Game, &mut Outcome, Confirmation) -> Result<()>>;
 
-/// A started input action and the controls it keeps meanwhile.
 struct InputPending {
     holds: Controls,
     step: Step,
@@ -115,39 +76,29 @@ impl Pending for InputPending {
     }
 }
 
-/// Whether the events found so far confirm an input.
 type Enough = Box<dyn Fn(&[HubEvent]) -> bool>;
 
-/// How a walk ended (`None`: the time ran out), with the last position and the goal.
 type Travelled = (Option<Walked>, [f64; 3], [f64; 3]);
 
-/// What confirms an input.
 struct Confirm {
-    /// Bridge event types.
     names: &'static [&'static str],
-    /// Legacy WebSocket events, used when the bridge is absent.
     ws: &'static [&'static str],
     matches: Box<dyn Fn(&HubEvent) -> bool>,
     enough: Enough,
     timeout: Duration,
 }
 
-/// The events that confirm one input, collected while other work goes on.
 struct Watch {
     bridge: bool,
     player: Option<String>,
     confirm: Confirm,
     cursor: EventCursor,
-    /// The control pressed and the game tick it went out on: events from before that tick,
-    /// or from the next input of the same control on, belong to other inputs.
     press: Option<(&'static str, u64)>,
     presses: Presses,
     started: Instant,
 }
 
 impl Watch {
-    /// The confirmation once enough events came or the time ran out; `None` while they may
-    /// still come.
     fn check(&self, game: &mut dyn Game) -> Result<Option<Confirmation>> {
         let window = self
             .press
@@ -181,8 +132,6 @@ impl Watch {
     }
 }
 
-/// What a turn did: the angles it aimed at and, with the bridge, the `re_mcp:aim` reply
-/// (the tick it ran on, the player's angles and its new sight).
 struct Turned {
     yaw: f64,
     pitch: f64,
@@ -198,7 +147,6 @@ impl Turned {
         self.reply.as_ref().and_then(|reply| reply["tick"].as_u64())
     }
 
-    /// The block and entity along the new sight, as `re_mcp:target` reports them.
     fn sight(&self) -> Option<Value> {
         self.reply
             .as_ref()
@@ -206,18 +154,12 @@ impl Turned {
     }
 }
 
-/// Whether an entity can be clicked from where the player stands.
 enum Reach {
-    /// Within reach, or nothing tells (no bridge).
     Within,
-    /// Something else is in the crosshair; the note says what.
     Blocked(String),
-    /// On the crosshair but beyond reach.
     Far { distance: f64, reach: f64 },
 }
 
-/// Whether the entity `id` lies on `turned`'s new sight and within the reach of the player's
-/// game mode, less `margin` blocks.
 fn reach_of(turned: &Turned, id: &str, margin: f64) -> Reach {
     let Some(reply) = &turned.reply else {
         return Reach::Within;
@@ -243,8 +185,6 @@ fn reach_of(turned: &Turned, id: &str, margin: f64) -> Reach {
     }
 }
 
-/// How far the measured point is from the player's eyes: from an aim reply's eye and point,
-/// else the entity distance on the sight.
 fn gap_of(turned: &Turned) -> f64 {
     let Some(reply) = &turned.reply else {
         return f64::NAN;
@@ -255,8 +195,6 @@ fn gap_of(turned: &Turned) -> f64 {
     }
 }
 
-/// What stands between the player and the point it walks to, `gap` blocks away: the block on
-/// its sight, else a block a feet-level ray toward the point meets.
 fn obstacle(scene: &Scene, measured: &Turned, gap: f64) -> String {
     let Some(reply) = &measured.reply else {
         return "nothing tells what is in the way without the Bridge pack".to_owned();
@@ -320,7 +258,6 @@ fn release(control: &str) -> InputRequest {
     }
 }
 
-/// Hold or release key.forward.
 fn forward(down: bool) -> InputRequest {
     InputRequest {
         r#move: Some(Axes {
@@ -339,14 +276,12 @@ fn cannot_aim(error: &Error) -> String {
     )
 }
 
-/// Whether `target` (a `re_mcp:target` reply) shows the block at `at`, on `face` when given.
 fn on_block(target: &Value, at: [i64; 3], face: Option<Face>) -> bool {
     block_of(&target["block"]["location"]) == Some(at)
         && face
             .is_none_or(|face| target["block"]["face"].as_str().and_then(face_named) == Some(face))
 }
 
-/// What the crosshair shows, for notes.
 fn under_crosshair(target: &Value) -> String {
     if let Some(id) = target["entity"]["id"].as_str() {
         return format!("it shows entity {id} ({})", target["entity"]["type"]);
@@ -360,7 +295,6 @@ fn under_crosshair(target: &Value) -> String {
     }
 }
 
-/// The `re_mcp:aim` options that aim at `aim`.
 fn aim_spec(aim: &Aim) -> String {
     let point = |[x, y, z]: [f64; 3]| format!("x={};y={};z={}", number(x), number(y), number(z));
     match aim {
@@ -370,7 +304,6 @@ fn aim_spec(aim: &Aim) -> String {
     }
 }
 
-/// Finish with the events as they are.
 fn confirmed() -> Then {
     Box::new(|_, outcome, found| {
         outcome.confirm_with(found);
@@ -378,7 +311,6 @@ fn confirmed() -> Then {
     })
 }
 
-/// Wait for `watch`, then finish `outcome` with `then`.
 fn awaiting(outcome: Outcome, watch: Watch, then: Then) -> Step {
     let mut done = Some((outcome, then));
     Box::new(move |game, _| {
@@ -391,7 +323,6 @@ fn awaiting(outcome: Outcome, watch: Watch, then: Then) -> Step {
     })
 }
 
-/// Poll an attack's health readback until it finishes `outcome`.
 fn read_back(outcome: Outcome, mut readback: Readback) -> Step {
     let mut done = Some(outcome);
     Box::new(move |game, _| {
@@ -400,11 +331,9 @@ fn read_back(outcome: Outcome, mut readback: Readback) -> Step {
     })
 }
 
-/// The clicks an entity action makes, and the events that confirm them.
 #[derive(Clone, Copy)]
 struct Click {
     control: &'static str,
-    /// What the action does, for notes: "attacked" or "interacted with".
     verb: &'static str,
     on_entity: &'static [&'static str],
     on_anything: &'static [&'static str],
@@ -416,8 +345,6 @@ impl InputDriver {
         Outcome::new(&Actor::Me, "input")
     }
 
-    /// The world and whether the bridge answers; with `named`, the player's name too (actions
-    /// that aim get it from the aim instead).
     fn scene(&self, game: &mut dyn Game, named: bool) -> Result<Scene> {
         let world = game.world()?;
         let bridge = world.bridge(true)?;
@@ -435,9 +362,6 @@ impl InputDriver {
         })
     }
 
-    /// Turn the player toward `aim`: one `re_mcp:aim` write with the bridge, else /tp from
-    /// the querytarget eye. `None`, with the reason in the notes, when it cannot be turned: no
-    /// bridge and no cheats.
     fn turn(&self, scene: &mut Scene, aim: &Aim, outcome: &mut Outcome) -> Result<Option<Turned>> {
         if scene.bridge {
             return Self::aim_write(scene, &aim_spec(aim)).map(Some);
@@ -469,13 +393,10 @@ impl InputDriver {
         }
     }
 
-    /// Where `aim` lies from the player's eyes and what its sight toward it shows, without
-    /// turning; needs the bridge.
     fn measure(&self, scene: &mut Scene, aim: &Aim) -> Result<Turned> {
         Self::aim_write(scene, &format!("{};turn=0", aim_spec(aim)))
     }
 
-    /// One `re_mcp:aim` write with options `spec`.
     fn aim_write(scene: &mut Scene, spec: &str) -> Result<Turned> {
         let reply = scene
             .world
@@ -491,7 +412,6 @@ impl InputDriver {
         })
     }
 
-    /// The crosshair read with the bridge.
     fn crosshair(&self, scene: &Scene) -> Result<Option<Value>> {
         if scene.bridge {
             Ok(Some(scene.world.bridge_command("re_mcp:target")?))
@@ -500,8 +420,6 @@ impl InputDriver {
         }
     }
 
-    /// Where the events that confirm the input start: the sequence's recent cursor with a
-    /// due tick, else the end of the stream now.
     fn cursor(&self, game: &mut dyn Game) -> Result<EventCursor> {
         match (&self.cursor, self.tick) {
             (Some(cursor), Some(_)) => Ok(cursor.clone()),
@@ -509,8 +427,6 @@ impl InputDriver {
         }
     }
 
-    /// The game tick the input goes out on. After an aim that ran on tick `aimed`, wait for
-    /// the due tick when the aim finished early, so the click lands on its tick.
     fn send_tick(&self, scene: &Scene, aimed: Option<u64>) -> Result<Option<u64>> {
         let Some(aimed) = aimed else {
             return Ok(self.tick);
@@ -527,8 +443,6 @@ impl InputDriver {
         Ok(Some(now))
     }
 
-    /// Send `request`, an input of `control` that goes out on game tick `sent`, and watch
-    /// for the events after `cursor` that confirm it.
     #[allow(clippy::too_many_arguments)]
     fn fire(
         &self,
@@ -558,7 +472,6 @@ impl InputDriver {
         })
     }
 
-    /// What confirms an input: one event of `names` (or `ws`) that `matches` accepts.
     fn confirming(
         &self,
         names: &'static [&'static str],
@@ -574,7 +487,6 @@ impl InputDriver {
         }
     }
 
-    /// Finish a started action: wait for it, or with `defer` hand it back to be polled.
     fn settle(&self, game: &mut dyn Game, holds: Controls, step: Step) -> Result<Outcome> {
         let mut pending = InputPending { holds, step };
         if self.defer {
@@ -590,8 +502,6 @@ impl InputDriver {
         }
     }
 
-    /// Attack or interact: aim at the entity, check the crosshair and the reach, walk closer
-    /// with `approach`, click.
     fn entity_click(
         &self,
         game: &mut dyn Game,
@@ -633,8 +543,6 @@ impl InputDriver {
         }
         match reach_of(&turned, id, 0.0) {
             Reach::Within => {
-                // Without the Bridge pack no event reports a melee hit; the target's health,
-                // read natively before and after the swing, can.
                 if !scene.bridge && click.control == ATTACK.control {
                     match Readback::before(game, id, self.confirm, &mut outcome)? {
                         Ok(readback) => {
@@ -679,7 +587,6 @@ impl InputDriver {
         }
     }
 
-    /// Click entity `id`, which the crosshair shows, and watch for the event it causes.
     #[allow(clippy::too_many_arguments)]
     fn entity_fire(
         &self,
@@ -709,8 +616,6 @@ impl InputDriver {
         )
     }
 
-    /// Walk at entity `id` until it is within reach, then click it; give up after `budget`.
-    /// Each turn aims at the entity, so key.forward walks toward it.
     fn approach(
         &self,
         mut scene: Scene,
@@ -725,7 +630,6 @@ impl InputDriver {
         let mut next = started;
         let mut outcome = Some(outcome);
         let mut watch: Option<Watch> = None;
-        // When the gap to the entity last shrank by STALL_PROGRESS, and that gap.
         let mut progress: Option<(Instant, f64)> = None;
         let mut stalled: Option<f64> = None;
         Box::new(move |game, holds| {
@@ -750,14 +654,12 @@ impl InputDriver {
             let current = outcome.as_mut().expect("a finished action is not polled");
             let aim = Aim::Entity(id.clone());
             let mut step = || -> Result<Option<Turned>> {
-                // Measure without turning: a turn is a teleport, which also stops the walk.
                 let measured = driver.measure(&mut scene, &aim)?;
                 let reach = reach_of(&measured, &id, APPROACH_MARGIN);
                 if !matches!(reach, Reach::Far { .. }) || started.elapsed() >= budget {
                     return Ok(Some(measured));
                 }
                 if walking {
-                    // Give up early when walking stopped closing the gap.
                     let gap = gap_of(&measured);
                     match progress {
                         Some((_, best)) if best - gap >= STALL_PROGRESS => {
@@ -790,7 +692,6 @@ impl InputDriver {
                 Ok(Some(measured)) => Ok(measured),
                 Err(error) => Err(error),
             };
-            // Done walking, or failed (the entity may have died or gone): let go first.
             if walking {
                 game.input(forward(false))?;
             }
@@ -864,7 +765,6 @@ impl InputDriver {
         })
     }
 
-    /// The player's feet: the bridge location, or the querytarget eye position lowered.
     fn position(scene: &Scene) -> Result<[f64; 3]> {
         if scene.bridge {
             return point_of(&scene.world.bridge_command("re_mcp:state")?["location"])
@@ -890,8 +790,6 @@ impl InputDriver {
         }
     }
 
-    /// Walk to `to` along a path, one [`Walker`] step each tick, until arrived, blocked or
-    /// out of time.
     fn travel(
         &self,
         game: &mut dyn Game,
@@ -1003,7 +901,6 @@ impl InputDriver {
         self.settle(game, Controls::VIEW | Controls::MOVE, step)
     }
 
-    /// Fight the nearest matching mobs, one [`Fighter`] tick at a time.
     fn fight_with(&self, game: &mut dyn Game, args: &Fight) -> Result<Outcome> {
         let mut fighter = Fighter::start(game, args)?;
         let step: Step = Box::new(move |game, holds| {
@@ -1020,7 +917,6 @@ impl InputDriver {
         )
     }
 
-    /// Press the manual movement keys, for `duration_ms` or until released later.
     fn walk(&self, game: &mut dyn Game, scene: Scene, movement: &Movement) -> Result<Outcome> {
         let mut outcome = self.outcome();
         let from = Self::position(&scene);
@@ -1040,7 +936,6 @@ impl InputDriver {
         }
         let zero = |value: Option<f64>| value.map(|_| 0.0);
         let up = |flag: Option<bool>| flag.filter(|down| *down).map(|_| false);
-        // Released when a duration ends; the keys stay held without one.
         let letting_go = movement.duration_ms.map(|ms| {
             let request = InputRequest {
                 r#move: axes.map(|axes| Axes {
@@ -1107,9 +1002,6 @@ impl InputDriver {
         self.settle(game, holds, step)
     }
 
-    /// Aim at the block `at` (on `face`) and check the crosshair shows it; the face the
-    /// crosshair shows, or `None` (with the note) when something else is there. Without the
-    /// bridge nothing reads the crosshair, so `face` comes back as given.
     fn aim_block(
         &self,
         scene: &mut Scene,
@@ -1138,7 +1030,6 @@ impl InputDriver {
     }
 }
 
-/// The item in the connected player's hand, as `re_mcp:item` reports it; `None` when empty.
 fn held_item(world: &World, hand: Hand) -> Result<Option<Value>> {
     let spec = match hand {
         Hand::Offhand => "equipment=Offhand".to_owned(),
@@ -1153,7 +1044,6 @@ fn held_item(world: &World, hand: Hand) -> Result<Option<Value>> {
     Ok((!item.is_null()).then_some(item))
 }
 
-/// Whether an entity of type `entity` is a projectile the item `item` throws or shoots.
 fn projectile_of(item: &str, entity: &str) -> bool {
     let name = |id: &str| id.rsplit(':').next().unwrap_or(id).to_owned();
     let (item, entity) = (name(item), name(entity));
@@ -1171,8 +1061,6 @@ fn projectile_of(item: &str, entity: &str) -> bool {
     vanilla.is_some_and(|kind| entity == kind) || entity.contains(&item) || item.contains(&entity)
 }
 
-/// What an item use needs to tell why the game showed no use: the hand, the item held before
-/// the click (read outside sequences) and the sequence's last used item.
 struct Usage {
     world: World,
     bridge: bool,
@@ -1182,7 +1070,6 @@ struct Usage {
 }
 
 impl Usage {
-    /// Remember a confirmed use's item; give an unconfirmed one its reason.
     fn settle(&self, outcome: &mut Outcome) {
         if outcome.confirmed {
             if let Some(id) = outcome.evidence["event"]["body"]["item"]["id"].as_str() {
@@ -1235,8 +1122,6 @@ impl Usage {
             }
         }
         let Some(item) = held else {
-            // The hand emptied after a use of an item that is now nowhere in the inventory: it
-            // was thrown and has not come back yet, whatever its projectile entity is called.
             if let Some(item) = &known {
                 let inventory = self.world.bridge_command("re_mcp:inventory")?;
                 let carried = inventory["slots"]
@@ -1291,7 +1176,6 @@ impl Usage {
     }
 }
 
-/// The key an entity click presses, as a control it needs.
 fn controls_of(click: Click) -> Controls {
     if click.control == "key.attack" {
         Controls::ATTACK
@@ -1449,7 +1333,6 @@ impl super::Driver for InputDriver {
         };
         let mut confirm = self.confirming(names, ws, |_| true);
         if let Some(held) = timed {
-            // A timed hold releases, so wait for the event that ends the use too.
             confirm.enough = Box::new(|found: &[HubEvent]| {
                 found
                     .iter()
@@ -1461,7 +1344,6 @@ impl super::Driver for InputDriver {
             world: scene.world.clone(),
             bridge: scene.bridge,
             hand,
-            // Outside a sequence a read before the click costs no timing.
             before: (!self.defer && scene.bridge)
                 .then(|| held_item(&scene.world, hand).ok().flatten())
                 .flatten(),
@@ -1720,7 +1602,6 @@ impl super::Driver for InputDriver {
             None => !found.is_empty(),
             Some(count) => found.iter().map(amount).sum::<u64>() >= count,
         });
-        // A drop names no player, so it is matched by where the item appears.
         let scene = Scene {
             name: None,
             ..scene
@@ -1775,8 +1656,6 @@ impl super::Driver for InputDriver {
 }
 
 impl InputDriver {
-    /// Hold key.attack on the block `at` (or whatever the crosshair shows) until it breaks or
-    /// `timeout` passes, then let go; read the block when it did not break.
     #[allow(clippy::too_many_arguments)]
     fn mine(
         &self,

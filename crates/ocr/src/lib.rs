@@ -1,15 +1,3 @@
-//! Text recognition for Minecraft Bedrock screenshots.
-//!
-//! Minecraft draws text with pixel fonts: every font pixel is a square block of screen
-//! pixels. Instead of generic OCR, this finds text-like pixels, measures each line's
-//! font-pixel size and grid phase, resamples the line to one value per font pixel and
-//! matches the result against glyph bitmaps rasterized from the game's own fonts
-//! (`Mojangles` for the classic UI, `Minecraft-Seven`/`-Ten`/`-Five` for OreUI screens).
-//! Lines no font explains can fall back to the `tesseract` CLI when it is installed.
-//!
-//! The fonts are read from the game installation at runtime ([`Fonts::load`]); no glyph
-//! data ships with this crate.
-
 mod detect;
 mod font;
 mod grid;
@@ -28,7 +16,6 @@ pub use crate::{
     image::{Image, Rect},
 };
 
-/// An error loading fonts or images.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Error(pub String);
 
@@ -40,17 +27,13 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Which recognizer produced a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Engine {
-    /// Matched against the game's pixel-font glyphs.
     Glyphs,
-    /// Read by the tesseract CLI fallback.
     Tesseract,
 }
 
-/// One recognized line of text; the box is in image pixels.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Line {
     pub text: String,
@@ -58,11 +41,8 @@ pub struct Line {
     pub y: u32,
     pub width: u32,
     pub height: u32,
-    /// Image pixels per font pixel (0 for tesseract lines).
     pub scale: f32,
-    /// The matched font (empty for tesseract lines).
     pub font: String,
-    /// 0–1: share of the line's ink the glyphs explain (tesseract's own confidence there).
     pub confidence: f32,
     pub engine: Engine,
 }
@@ -78,16 +58,10 @@ impl Line {
     }
 }
 
-/// What to read and how.
 #[derive(Clone, Debug)]
 pub struct Options {
-    /// Only read this part of the image (image pixels); the whole image when `None`.
     pub region: Option<Rect>,
-    /// Ask the `tesseract` CLI (if installed) about text-like rows no font explains. Off by
-    /// default: each row costs a process start (~150 ms) and on game captures it mostly
-    /// reads icons and textures as noise.
     pub tesseract: bool,
-    /// Glyph-matched lines below this confidence are dropped.
     pub min_confidence: f32,
 }
 
@@ -101,10 +75,8 @@ impl Default for Options {
     }
 }
 
-/// At most this many unexplained rows are passed to tesseract per call.
 const MAX_TESSERACT_LINES: usize = 8;
 
-/// Recognize the text lines of `image`, top to bottom, then left to right.
 pub fn recognize(image: &Image, fonts: &Fonts, options: &Options) -> Vec<Line> {
     let full = Rect::new(0, 0, image.width(), image.height());
     let region = options
@@ -164,7 +136,6 @@ pub fn recognize(image: &Image, fonts: &Fonts, options: &Options) -> Vec<Line> {
     lines
 }
 
-/// Whether a reading is text rather than a texture or icon that happens to match glyphs.
 fn plausible(reading: &Reading, min_confidence: f32) -> bool {
     let glyphs: Vec<char> = reading
         .text
@@ -178,8 +149,6 @@ fn plausible(reading: &Reading, min_confidence: f32) -> bool {
         && (alphanumeric >= 2 || (glyphs.len() == 1 && reading.confidence >= 0.97))
 }
 
-/// Drop lines mostly covered by a more confident line (a shadow read as dark text, or the
-/// same text found under both polarities).
 fn dedupe(mut lines: Vec<Line>) -> Vec<Line> {
     lines.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
     let mut kept: Vec<Line> = Vec::new();
@@ -195,7 +164,6 @@ fn dedupe(mut lines: Vec<Line>) -> Vec<Line> {
     kept
 }
 
-/// Tesseract readings of text-like rows the fonts did not explain.
 fn fallback(
     image: &Image,
     region: Rect,

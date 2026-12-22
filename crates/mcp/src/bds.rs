@@ -1,9 +1,3 @@
-//! GameTests on a Bedrock Dedicated Server (BDS) with no client: a scratch server folder that
-//! links the user's server files, a fresh or copied world with the Beta APIs experiment, and
-//! a console driver that runs `/gametest` and reads the results from the server's output.
-//! A call can hold several runs, and a run can split its tests across shards; every run and
-//! shard gets its own server, started in parallel up to what the machine can hold.
-
 mod dirs;
 mod discover;
 mod plan;
@@ -47,7 +41,6 @@ const BINARY: &str = "bedrock_server.exe";
 #[cfg(not(windows))]
 const BINARY: &str = "bedrock_server";
 const LEVEL_NAME: &str = "gametest";
-/// Top-level server entries the run makes itself instead of linking.
 const FRESH: [&str; 7] = [
     "server.properties",
     "worlds",
@@ -57,8 +50,6 @@ const FRESH: [&str; 7] = [
     "logs",
     "minecraftpe",
 ];
-/// Server files smaller than this are copied, so a server that rewrites its config files
-/// writes the copies.
 const COPY_LIMIT: u64 = 1 << 20;
 const BETA_EXPERIMENTS: [&str; 3] = [
     "gametest",
@@ -73,53 +64,38 @@ const GAMERULES: [&str; 3] = [
 ];
 const START_TIMEOUT: Duration = Duration::from_secs(180);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
-/// Results are complete once every expected test has one and output stayed quiet this long.
 const SETTLE: Duration = Duration::from_secs(5);
-/// Between a shard's steps: long enough for a last result line, short enough to keep pace
-/// with `runset`, which starts the next batch at once.
 const STEP_SETTLE: Duration = Duration::from_secs(1);
-/// A command's reply: the lines that arrive until output is quiet this long.
 const REPLY_QUIET: Duration = Duration::from_millis(300);
 const REPLY_FIRST: Duration = Duration::from_secs(5);
 const REPLY_MAX: Duration = Duration::from_secs(10);
-/// An ERROR this soon after the gametest command, before any test activity, is its answer.
 const ANSWER_WINDOW: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(100);
-/// Lines of the log quoted when the server does not start.
 const LOG_TAIL: usize = 20;
-/// A load check stops once output was quiet this long after "Server started.", which covers
-/// the scripts' first run and function loading.
 const CHECK_QUIET: Duration = Duration::from_secs(2);
-/// ... or this long after the start, for packs whose scripts keep logging.
 const CHECK_AFTER_START: Duration = Duration::from_secs(15);
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 900_000;
 pub const DEFAULT_IDLE_MS: u64 = 120_000;
 
-/// One `gametest_server` run: a world with its packs and the tests to run in it.
 pub struct RunSpec {
     pub label: Option<String>,
     pub packs: Vec<PathBuf>,
-    /// A client world to copy, and the client's `com.mojang` folder its packs come from.
     pub world: Option<(WorldFolder, PathBuf)>,
     pub commands: Vec<String>,
     pub run: Run,
-    /// Servers to split the tests across; 1 runs them on one server.
     pub shards: usize,
 }
 
-/// A `gametest_server` call.
 pub struct Options {
     pub server: PathBuf,
     pub dirs: RunDirs,
     pub runs: Vec<RunSpec>,
-    /// The call used the single-run arguments, so the reply is that run's own.
     pub single: bool,
     pub timeout: Duration,
     pub idle: Duration,
 }
 
-/// `$BEDROCK_MCP_BDS`, else the usual install folder.
 pub fn default_server() -> PathBuf {
     if let Some(path) = env::var_os(SERVER_SETTING).filter(|path| !path.is_empty()) {
         return PathBuf::from(path);
@@ -151,8 +127,6 @@ pub fn development_dir(kind: Kind) -> &'static str {
     }
 }
 
-/// Run every run's tests, each run or shard on its own server, and report; see the
-/// `gametest_server` tool for the reply.
 pub fn run(options: &Options) -> Result<Value> {
     let began = Instant::now();
     let capacity = Capacity::read();
@@ -232,8 +206,6 @@ pub fn run(options: &Options) -> Result<Value> {
     }))
 }
 
-/// Refuse a call that asks for more servers than [`plan::MAX_REQUESTED`], and say when the
-/// servers run in waves.
 fn request_notes(servers: usize, capacity: Capacity) -> Result<Vec<String>> {
     if servers > plan::MAX_REQUESTED {
         bail!(
@@ -256,7 +228,6 @@ fn request_notes(servers: usize, capacity: Capacity) -> Result<Vec<String>> {
     })
 }
 
-/// A run's reply with its label first, or its error.
 fn labeled(label: &Option<String>, reply: Result<Value>) -> Value {
     let mut entry = json!({ "label": label });
     match reply {
@@ -282,7 +253,6 @@ fn failed_runs(runs: &[Value]) -> Vec<String> {
     )]
 }
 
-/// Run `work` on every item, at most `limit` at a time, and return the results in item order.
 fn parallel<T: Send, R: Send>(items: Vec<T>, limit: usize, work: impl Fn(T) -> R + Sync) -> Vec<R> {
     let workers = limit.clamp(1, items.len().max(1));
     let count = items.len();
@@ -310,11 +280,8 @@ fn parallel<T: Send, R: Send>(items: Vec<T>, limit: usize, work: impl Fn(T) -> R
         .collect()
 }
 
-/// How a run uses its servers.
 struct RunPlan {
-    /// Set when the run's tests split across shards.
     shards: Option<Sharded>,
-    /// How the tests were found, for a run that asked for shards.
     discovery: Option<Value>,
     notes: Vec<String>,
 }
@@ -328,18 +295,12 @@ impl RunPlan {
 }
 
 struct Sharded {
-    /// The selected tests in registration order.
     order: Vec<String>,
-    /// Each shard's test ids.
     tests: Vec<Vec<String>>,
-    /// Each shard's steps.
     plans: Vec<plan::ShardPlan>,
-    /// Blocks between neighbouring test structures.
     cell: i32,
 }
 
-/// Find the run's tests and split them when it asks for shards; otherwise, or when the tests
-/// cannot all be known, one server runs the usual `/gametest` command.
 fn plan_run(spec: &RunSpec) -> RunPlan {
     let whole = |discovery: Option<Value>, note: String| RunPlan {
         shards: None,
@@ -437,7 +398,6 @@ fn plan_run(spec: &RunSpec) -> RunPlan {
     }
 }
 
-/// The behavior pack folders a run loads: the given ones and those its copied world applies.
 fn behavior_pack_folders(spec: &RunSpec) -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = user_packs(&spec.packs)
         .unwrap_or_default()
@@ -463,7 +423,6 @@ fn behavior_pack_folders(spec: &RunSpec) -> Vec<PathBuf> {
     folders
 }
 
-/// What one server printed and did.
 struct Served {
     output: Output,
     outcome: Outcome,
@@ -475,8 +434,6 @@ struct Served {
     ended: Instant,
 }
 
-/// Start one server in `dir`, run the commands and the tests (all of the run's, or one shard's
-/// share placed on a grid of `cell` blocks), stop it and remove its scratch folder.
 fn serve(
     options: &Options,
     spec: &RunSpec,
@@ -585,8 +542,6 @@ fn serve_in(
     })
 }
 
-/// `/gametest run` places every test at the same spot next to the command's origin, so each
-/// test of a shard gets its own grid cell through `execute positioned`. One list per step.
 fn shard_commands(shard: &plan::ShardPlan, cell: i32, rotation: Option<u8>) -> Vec<Vec<String>> {
     let rotation = rotation
         .map(|turns| format!(" {turns}"))
@@ -656,7 +611,6 @@ fn empty_stack_note(pack_stack: &[String], spec: &RunSpec) -> Option<String> {
 const NO_TESTS: &str = "No test ran. Check that the pack registers tests with that id or tag and \
                         that the pack stack lists the pack; errors show why a pack did not load.";
 
-/// The reply for a run on one server.
 fn run_reply(
     options: &Options,
     spec: &RunSpec,
@@ -717,7 +671,6 @@ fn run_reply(
     reply
 }
 
-/// Why a shard left tests without a result, if it did.
 fn shard_failure(served: &Result<Served>, options: &Options) -> Option<String> {
     match served {
         Err(error) => Some(error.to_string()),
@@ -725,16 +678,12 @@ fn shard_failure(served: &Result<Served>, options: &Options) -> Option<String> {
     }
 }
 
-/// One shard's share and what came of it.
 struct ShardResults<'a> {
     tests: &'a [String],
     results: &'a [TestResult],
     failure: Option<&'a str>,
 }
 
-/// Every test's result in `order`, from the shard that ran it; a test its shard left without
-/// a result fails with the shard's reason and `errored: true`. Results for tests outside the
-/// plan come last.
 fn merge_results(order: &[String], shards: &[ShardResults]) -> Vec<Value> {
     let mut merged = Vec::new();
     for test in order {
@@ -769,7 +718,6 @@ fn merge_results(order: &[String], shards: &[ShardResults]) -> Vec<Value> {
     merged
 }
 
-/// The reply for a run split across shards, in the one-server shape plus `shards`.
 fn sharded_reply(
     options: &Options,
     spec: &RunSpec,
@@ -880,26 +828,20 @@ fn sharded_reply(
     })
 }
 
-/// One `bds_check` run: packs to load in a fresh flat world.
 pub struct CheckSpec {
     pub label: Option<String>,
     pub packs: Vec<PathBuf>,
     pub beta_apis: bool,
 }
 
-/// A `bds_check` call.
 pub struct CheckOptions {
     pub server: PathBuf,
     pub dirs: RunDirs,
     pub runs: Vec<CheckSpec>,
-    /// The call used the single-run arguments, so the reply is that run's own.
     pub single: bool,
-    /// Each check: world creation, start and the quiet wait.
     pub timeout: Duration,
 }
 
-/// Check every run's packs, each on its own server started in parallel; see the `bds_check`
-/// tool for the reply.
 pub fn check(options: &CheckOptions) -> Result<Value> {
     let began = Instant::now();
     let capacity = Capacity::read();
@@ -957,7 +899,6 @@ pub fn check(options: &CheckOptions) -> Result<Value> {
     }))
 }
 
-/// One load check's server.
 struct CheckJob<'a> {
     server: &'a Path,
     dir: &'a RunDir,
@@ -1036,7 +977,6 @@ fn check_loaded(job: &CheckJob, scratch: Scratch, began: Instant) -> Result<Valu
     }))
 }
 
-/// An error for each given pack the server's pack stack does not list.
 fn unloaded_packs(roots: &[PackRoot], user: &[UserPack], pack_stack: &[String]) -> Vec<Diagnostic> {
     user.iter()
         .zip(roots)
@@ -1069,10 +1009,8 @@ fn unloaded_packs(roots: &[PackRoot], user: &[UserPack], pack_stack: &[String]) 
         .collect()
 }
 
-/// A given pack: its kind, manifest and canonical folder.
 pub type UserPack = (Kind, Pack, PathBuf);
 
-/// What a scratch server needs.
 struct ScratchSpec<'a> {
     server: &'a Path,
     dir: &'a Path,
@@ -1080,19 +1018,15 @@ struct ScratchSpec<'a> {
     packs: &'a [PathBuf],
     world: Option<&'a (WorldFolder, PathBuf)>,
     beta_apis: bool,
-    /// For making a fresh world.
     timeout: Duration,
 }
 
-/// A scratch server folder ready to start: its log, the given packs and notes so far.
 struct Scratch {
     log: BufWriter<fs::File>,
     user: Vec<UserPack>,
     notes: Vec<String>,
 }
 
-/// Recreate `dir` as a server folder that links the server's files, holds a copy of the
-/// client world or a fresh flat one, and applies the given packs to it.
 fn prepare_scratch(spec: &ScratchSpec) -> Result<Scratch> {
     if !spec.server.join(BINARY).is_file() {
         bail!(
@@ -1157,12 +1091,10 @@ fn prepare_scratch(spec: &ScratchSpec) -> Result<Scratch> {
     Ok(Scratch { log, user, notes })
 }
 
-/// For `gametest run`, the number of runs; the server prints no count for it.
 fn single_test_runs(run: &Run) -> Option<usize> {
     run.test.as_ref().map(|_| run.repeat.unwrap_or(1) as usize)
 }
 
-/// The given pack folders with their kind; the manifest decides.
 pub fn user_packs(paths: &[PathBuf]) -> Result<Vec<UserPack>> {
     let mut found = Vec::new();
     for path in paths {
@@ -1191,7 +1123,6 @@ pub fn user_packs(paths: &[PathBuf]) -> Result<Vec<UserPack>> {
     Ok(found)
 }
 
-/// Link the installed packs a copied world applies into the run's development folders.
 fn link_world_packs(
     world: &Path,
     shared: &Path,
@@ -1223,7 +1154,6 @@ fn link_world_packs(
     Ok(())
 }
 
-/// `parent/<source's name>`, numbered when that name is taken.
 fn unique_child(parent: &Path, source: &Path) -> PathBuf {
     let name = source
         .file_name()
@@ -1238,7 +1168,6 @@ fn unique_child(parent: &Path, source: &Path) -> PathBuf {
     target
 }
 
-/// Link the server's files into `dir`, except the ones the run makes itself.
 fn link_server(server: &Path, dir: &Path) -> Result<()> {
     for entry in fs::read_dir(server)? {
         let entry = entry?;
@@ -1271,13 +1200,11 @@ fn link_dir(source: &Path, target: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(source, target)
 }
 
-/// A hard link, or a copy across volumes.
 #[cfg(windows)]
 fn link_file(source: &Path, target: &Path) -> io::Result<()> {
     fs::hard_link(source, target).or_else(|_| fs::copy(source, target).map(drop))
 }
 
-/// A directory symlink (it needs Developer Mode), else a tree of linked files.
 #[cfg(windows)]
 fn link_dir(source: &Path, target: &Path) -> io::Result<()> {
     if std::os::windows::fs::symlink_dir(source, target).is_ok() {
@@ -1312,7 +1239,6 @@ pub fn copy_dir(source: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// A UDP port whose successor is free too, for IPv4 and IPv6.
 fn free_ports() -> Result<(u16, u16)> {
     for _ in 0..32 {
         let v4 = UdpSocket::bind("0.0.0.0:0")?;
@@ -1352,7 +1278,6 @@ fn write_properties(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Let the server make a world, then empty its chunks so the flat generator takes over.
 fn create_world(
     dir: &Path,
     world: &Path,
@@ -1377,7 +1302,6 @@ fn create_world(
     Ok(())
 }
 
-/// Turn on the Beta APIs experiment when asked, and the flat generator for a fresh world.
 fn prepare_level(path: &Path, flat: bool, beta_apis: bool) -> Result<()> {
     let data = fs::read(path)
         .map_err(|error| Error::msg(format!("Cannot read {}: {error}", path.display())))?;
@@ -1402,7 +1326,6 @@ fn log_tail(path: &Path) -> String {
     lines[lines.len().saturating_sub(LOG_TAIL)..].join("\n")
 }
 
-/// `[2026-01-02 03:04:05:678 INFO] message` → (level, message).
 fn split_prefix(line: &str) -> Option<(&str, &str)> {
     let rest = line.strip_prefix('[')?;
     let (head, message) = rest.split_once(']')?;
@@ -1415,7 +1338,6 @@ fn split_prefix(line: &str) -> Option<(&str, &str)> {
     Some((level, message.strip_prefix(' ').unwrap_or(message)))
 }
 
-/// `[Scripting] message` → ("Scripting", "message"); no area gives "".
 fn split_area(message: &str) -> (&str, &str) {
     message
         .strip_prefix('[')
@@ -1425,9 +1347,6 @@ fn split_area(message: &str) -> (&str, &str) {
         .unwrap_or(("", message))
 }
 
-// The console strings matched below ("Version: ", "Server started.", "Pack Stack - ",
-// "Running N tests with tag", "Running test batch", "onTestPassed: ", "onTestFailed: ") come
-// from the console output of the public Bedrock Dedicated Server download (DOWNLOAD).
 fn gametest_line(line: &str) -> bool {
     line.starts_with("onTest") || line.starts_with("Running test batch")
 }
@@ -1439,28 +1358,22 @@ struct TestResult {
     message: String,
 }
 
-/// What the server printed, read line by line.
 #[derive(Debug, Default)]
 struct Output {
     version: Option<String>,
     started: bool,
-    /// From `Running N tests with tag`, else the sum of the batch sizes.
     expected: Option<usize>,
     batch_total: usize,
-    /// One per test, its last result, in first-result order.
     results: Vec<TestResult>,
     result_lines: usize,
-    /// GameTest lines seen: batches, structure loads and results.
     activity: usize,
     pack_stack: Vec<String>,
-    /// ERROR and WARN entries in order, continuation lines joined.
     problems: Vec<Problem>,
     pending: Option<(String, String)>,
     exited: bool,
     exited_cleanly: bool,
 }
 
-/// A console ERROR or WARN entry: `[2026-01-02 03:04:05:678 ERROR] [Recipes] message`.
 #[derive(Debug, PartialEq)]
 struct Problem {
     level: String,
@@ -1560,41 +1473,32 @@ fn parse_result(line: &str) -> Option<TestResult> {
 
 enum Outcome {
     Done,
-    /// The gametest command was refused with this message.
     Answer(String),
     Idle,
     Timeout,
     Exited,
 }
 
-/// When a run's results are complete.
 #[derive(Clone, Copy)]
 enum Expect {
-    /// `gametest run` of one test: this many result lines, one per repeat.
     Lines(usize),
-    /// One `gametest run` per test: a result for this many distinct tests.
     Tests(usize),
-    /// `runset`: as many tests as the server says it runs.
     FromServer,
 }
 
-/// How long tests may take, and whether a repeated test stops at its first failure.
 struct Limits {
     timeout: Duration,
     idle: Duration,
     stop_on_failure: bool,
-    /// How long output must stay quiet after the last result.
     settle: Duration,
 }
 
-/// A running server: its console input and its output lines.
 struct Server {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Receiver<String>,
     log: BufWriter<fs::File>,
     output: Output,
-    /// When the last line arrived.
     last_line: Instant,
 }
 
@@ -1647,7 +1551,6 @@ impl Server {
         })
     }
 
-    /// The next line within `timeout`; `None` on timeout or once the server closed its output.
     fn next(&mut self, timeout: Duration) -> Option<String> {
         match self.lines.recv_timeout(timeout) {
             Ok(line) => {
@@ -1673,7 +1576,6 @@ impl Server {
         self.output.started
     }
 
-    /// Read until no line arrives for `quiet`; false when `limit` passed first.
     fn wait_quiet(&mut self, quiet: Duration, limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
         loop {
@@ -1696,7 +1598,6 @@ impl Server {
         }
     }
 
-    /// Send a console command and return the lines it printed.
     fn command(&mut self, line: &str) -> Vec<String> {
         self.send(line);
         let sent = Instant::now();
@@ -1726,8 +1627,6 @@ impl Server {
         reply
     }
 
-    /// Send the gametest commands and read until the results are complete, the tests stall or
-    /// the time is up.
     fn run_tests(&mut self, commands: &[String], expect: Expect, limits: &Limits) -> Outcome {
         let problems_before = self.output.problems.len();
         for command in commands {
@@ -1748,7 +1647,6 @@ impl Server {
             }
             let results_changed = self.output.result_lines != seen.1;
             seen = (self.output.activity, self.output.result_lines);
-            // With one command per test, an error answers only one of them.
             if !matches!(expect, Expect::Tests(_))
                 && self.output.activity == 0
                 && now - sent <= ANSWER_WINDOW + TICK
@@ -1784,8 +1682,6 @@ impl Server {
         }
     }
 
-    /// Send `stop`, wait for the server to quit (killing it after a while), and return what
-    /// it printed.
     fn stop(mut self) -> Output {
         if !self.output.exited {
             self.send("stop");

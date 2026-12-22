@@ -1,6 +1,3 @@
-//! Every MCP tool, declared once: its toolset, behaviour hints, handler and the definition
-//! `tools/list` shows (name, description, input schema). One module per toolset.
-
 mod actions;
 mod automation;
 mod dev;
@@ -26,11 +23,8 @@ use crate::{
     session::Session,
 };
 
-/// Lists the toolsets to offer, comma-separated; unset or empty offers all of them.
 pub const TOOLSETS_SETTING: &str = "BEDROCK_MCP_TOOLSETS";
 
-/// Tools are offered by toolset, so a client can list only what its work needs; `summary`
-/// says what each covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Toolset {
     Game,
@@ -71,7 +65,6 @@ impl Toolset {
         }
     }
 
-    /// What the toolset covers, for the generated reference.
     pub fn summary(self) -> &'static str {
         match self {
             Self::Game => {
@@ -94,7 +87,6 @@ impl Toolset {
     }
 }
 
-/// The toolsets a session offers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toolsets(Vec<Toolset>);
 
@@ -103,7 +95,6 @@ impl Toolsets {
         Self(Toolset::ALL.to_vec())
     }
 
-    /// Parse a comma-separated list of toolset names; empty means all.
     pub fn parse(spec: &str) -> Result<Self> {
         let mut chosen = Vec::new();
         for name in spec
@@ -138,7 +129,6 @@ impl Toolsets {
     }
 }
 
-/// MCP tool annotations: what calling the tool does to the game and the files around it.
 #[derive(Clone, Copy, Debug)]
 pub struct Hints {
     read_only: bool,
@@ -148,32 +138,27 @@ pub struct Hints {
 }
 
 impl Hints {
-    /// Only reads.
     pub const READ: Self = Self {
         read_only: true,
         destructive: false,
         idempotent: true,
         open_world: false,
     };
-    /// Changes something; calling again acts again.
     pub const ACT: Self = Self {
         read_only: false,
         destructive: false,
         idempotent: false,
         open_world: false,
     };
-    /// Changes something to a given state; calling again changes nothing more.
     pub const SET: Self = Self {
         idempotent: true,
         ..Self::ACT
     };
-    /// Ends or replaces something that cannot be brought back by calling again.
     pub const DESTROY: Self = Self {
         destructive: true,
         ..Self::ACT
     };
 
-    /// Also reaches beyond this machine (remote servers).
     pub const fn open_world(self) -> Self {
         Self {
             open_world: true,
@@ -188,12 +173,10 @@ pub struct Tool {
     toolset: Toolset,
     hints: Hints,
     run: Handler,
-    /// `name`, `title`, `description` and `inputSchema`.
     definition: Value,
 }
 
 impl Tool {
-    /// A tool from its `name`, `description` and `inputSchema`; `title` is its display name.
     pub fn new(
         toolset: Toolset,
         hints: Hints,
@@ -214,7 +197,6 @@ impl Tool {
         self.definition["name"].as_str().unwrap_or_default()
     }
 
-    /// The `tools/list` entry, with the hints as annotations.
     fn listed(&self) -> Value {
         let mut entry = self.definition.clone();
         entry["annotations"] = json!({
@@ -245,7 +227,6 @@ static REGISTRY: LazyLock<Vec<Tool>> = LazyLock::new(|| {
     .collect()
 });
 
-/// The `tools/list` entries of the offered toolsets.
 pub fn definitions(offered: &Toolsets) -> Vec<Value> {
     REGISTRY
         .iter()
@@ -260,12 +241,10 @@ fn find(offered: &Toolsets, name: &str) -> Option<&'static Tool> {
         .find(|tool| tool.name() == name && offered.contains(tool.toolset))
 }
 
-/// Whether an offered toolset holds `name`.
 pub fn offers(offered: &Toolsets, name: &str) -> bool {
     find(offered, name).is_some()
 }
 
-/// Run an offered tool.
 pub fn call(
     offered: &Toolsets,
     session: &mut Session,
@@ -278,13 +257,11 @@ pub fn call(
     (tool.run)(session, arguments)
 }
 
-/// Deserialize tool arguments, reporting schema mismatches as tool errors.
 pub fn arguments<T: DeserializeOwned>(arguments: Value) -> Result<T> {
     serde_json::from_value(arguments)
         .map_err(|error| Error::msg(format!("Invalid arguments: {error}")))
 }
 
-/// A tool result that is one JSON value.
 pub fn reply(value: Value) -> Result<Vec<Content>> {
     Ok(vec![Content::json(&value)])
 }

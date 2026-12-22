@@ -1,5 +1,3 @@
-//! The files `pack_check` reads, from a folder or a pack archive, and the packs among them.
-
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     ffi::OsStr,
@@ -14,22 +12,15 @@ use crate::{
     error::{Error, Result, bail},
 };
 
-/// More files than any add-on has; stops a walk of a whole drive.
 const MAX_FILES: usize = 200_000;
-/// Larger pack files are skipped rather than read.
 const MAX_TEXT: u64 = 16 << 20;
-/// Bytes of text read from one archive at most.
 const MAX_ARCHIVE_TEXT: u64 = 1 << 30;
-/// How deep below the checked folder a pack's manifest.json may be (`a/b/c/BP/manifest.json`).
 const MAX_PACK_DEPTH: usize = 4;
 
-/// Every file path under the checked folder (`/`-separated, relative), and the text of the
-/// files the checks read: `.json` and `.mcfunction`.
 #[derive(Default)]
 pub struct Tree {
     files: BTreeSet<String>,
     texts: BTreeMap<String, String>,
-    /// What was skipped while reading.
     pub notes: Vec<String>,
 }
 
@@ -38,7 +29,6 @@ fn is_text(path: &str) -> bool {
 }
 
 impl Tree {
-    /// Read a folder, or a .mcpack, .mcaddon, .mcworld or .zip file.
     pub fn load(path: &Path) -> Result<Self> {
         let path = std::path::absolute(path)?;
         let mut tree = Self::default();
@@ -57,7 +47,6 @@ impl Tree {
         Ok(tree)
     }
 
-    /// Add one file; `text` reads it when the checks need its text.
     fn add(
         &mut self,
         path: String,
@@ -83,8 +72,6 @@ impl Tree {
         Ok(())
     }
 
-    /// Hidden folders (`.git`, `.regolith`) and `node_modules` hold no pack files of the
-    /// project, only tooling and copies.
     fn walk(&mut self, root: &Path, dir: &Path) -> Result<()> {
         let mut entries: Vec<_> = fs::read_dir(dir)?.flatten().collect();
         entries.sort_by_key(|entry| entry.file_name());
@@ -114,8 +101,6 @@ impl Tree {
         Ok(())
     }
 
-    /// The members of a zip archive under `prefix`; a .mcaddon's inner .mcpack files are read
-    /// as folders named after them when `nested` allows it.
     fn read_archive(
         &mut self,
         reader: impl Read + io::Seek,
@@ -175,7 +160,6 @@ impl Tree {
         tree
     }
 
-    /// Every file under `folder` (empty or ending with `/`), by its path below it.
     pub fn files_under<'a>(&'a self, folder: &str) -> impl Iterator<Item = &'a str> + use<'a> {
         let folder = folder.to_owned();
         self.files
@@ -183,7 +167,6 @@ impl Tree {
             .map_while(move |path| path.strip_prefix(folder.as_str()))
     }
 
-    /// The text files under `folder`, by their path below it.
     pub fn texts_under<'a>(
         &'a self,
         folder: &str,
@@ -197,8 +180,6 @@ impl Tree {
     }
 }
 
-/// The pack type a manifest declares by its module types; None for skin packs, world
-/// templates and anything else this check does not cover.
 fn pack_kind(manifest: &Node) -> Option<PackKind> {
     let types: Vec<&str> = manifest
         .get("modules")
@@ -218,8 +199,6 @@ fn pack_kind(manifest: &Node) -> Option<PackKind> {
     }
 }
 
-/// The behavior and resource packs in `tree`: folders with a manifest.json, shallowest
-/// first, not inside another pack. A second pack with the same header uuid is skipped.
 pub fn packs(tree: &Tree, diagnostics: &mut Vec<Diagnostic>, notes: &mut Vec<String>) -> Vec<Pack> {
     let mut manifests: Vec<&String> = tree
         .texts

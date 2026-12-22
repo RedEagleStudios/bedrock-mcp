@@ -1,26 +1,14 @@
-//! Ore UI pages from the unstable layer's `oreui` capability, as UI screens: `ui_tree` shows
-//! them and `ui_click` clicks through them like JSON UI control trees.
-//!
-//! A page becomes a [`UiScreen`] whose root is the view's viewport in CSS pixels, so
-//! [`crate::ui_tree::Scale`] maps it to logical window pixels by the window's logical size
-//! over `innerWidth`/`innerHeight`. Each element gets the JSON UI component that matches its
-//! role, so the same rules find buttons, their labels and their scroll views.
-
 use protocol::unstable::{OreUiElement, OreUiView, UiNode, UiScreen};
 
-/// Whether a scene stack's screen name names an Ore UI page (the game names them by URL).
 pub fn is_page(scene: &str) -> bool {
     scene.contains("://") && scene.ends_with(".html")
 }
 
-/// The file name of a page URL, without its route or query.
 fn file(url: &str) -> &str {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// The view that draws scene `scene`: the same URL, else the same page file. A page that
-/// several views load (split screen) matches the first.
 pub fn view_for<'a>(scene: &str, views: &'a [OreUiView]) -> Option<&'a OreUiView> {
     views
         .iter()
@@ -39,7 +27,6 @@ fn input_type(element: &OreUiElement) -> Option<&str> {
     (element.tag == "input").then(|| element.input_type.as_deref().unwrap_or("text"))
 }
 
-/// The JSON UI component that does what the element does, if any.
 fn component(element: &OreUiElement) -> Option<&'static str> {
     let input = input_type(element);
     if element.checked.is_some()
@@ -72,7 +59,6 @@ fn component(element: &OreUiElement) -> Option<&'static str> {
     None
 }
 
-/// The page of `view` as the screen on top of stack `stack`, named `scene`.
 pub fn screen(view: &OreUiView, stack: u64, scene: &str) -> UiScreen {
     let [width, height] = view.viewport;
     let mut nodes = Vec::with_capacity(view.elements.len() + 1);
@@ -98,14 +84,12 @@ pub fn screen(view: &OreUiView, stack: u64, scene: &str) -> UiScreen {
             if element.scrolls {
                 components.push("ScrollViewComponent".into());
             }
-            // Index 0 is the viewport, so element i is node i + 1.
             let parent = element
                 .parent
                 .filter(|parent| *parent < count)
                 .map_or(0, |parent| parent + 1);
             nodes.push(UiNode {
                 parent: Some(parent),
-                // Test ids describe the element; focus ids are numbers the page hands out.
                 name: element
                     .test_id
                     .clone()
@@ -175,8 +159,6 @@ mod tests {
         [button, text]
     }
 
-    /// An 800×600 world list: a scrolling list showing y 100..400 with rows 100 apart, the
-    /// last one below the list.
     fn worlds() -> OreUiView {
         let mut list = element(None, "div", [100.0, 100.0, 600.0, 300.0]);
         list.scrolls = true;
@@ -232,7 +214,6 @@ mod tests {
         assert_eq!(found[0].label, "Creative");
         assert_eq!(screen.nodes[found[0].node].name, "w2");
         assert!(found[0].shown());
-        // The fourth row lies below the list: ui_click scrolls down over the list first.
         let hidden = candidates(std::slice::from_ref(&screen), "Hardcore", true, |_, _| true);
         assert!(!hidden[0].shown());
         assert_eq!(hidden[0].scroll_at(), ([400.0, 250.0], true));
@@ -245,7 +226,6 @@ mod tests {
             controls[1]["rect"],
             serde_json::json!([200.0, 220.0, 1200.0, 120.0])
         );
-        // Labels inside buttons are not listed again.
         assert_eq!(controls.len(), 5);
     }
 

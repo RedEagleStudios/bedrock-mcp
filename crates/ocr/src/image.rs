@@ -1,12 +1,9 @@
-//! RGBA images and rectangles.
-
 use std::{io::Cursor, path::Path};
 
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
 
-/// A rectangle in image pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: u32,
@@ -25,7 +22,6 @@ impl Rect {
         }
     }
 
-    /// This rectangle clipped to `width`×`height`.
     pub fn clamp(self, width: u32, height: u32) -> Self {
         let x = self.x.min(width);
         let y = self.y.min(height);
@@ -38,7 +34,6 @@ impl Rect {
     }
 }
 
-/// An 8-bit RGBA image.
 #[derive(Clone, Debug)]
 pub struct Image {
     width: u32,
@@ -61,7 +56,6 @@ impl Image {
         })
     }
 
-    /// Decode a PNG of any colour type into RGBA.
     pub fn from_png(bytes: &[u8]) -> Result<Self, Error> {
         let error = |error: png::DecodingError| Error(format!("cannot decode PNG: {error}"));
         let mut decoder = png::Decoder::new(Cursor::new(bytes));
@@ -115,7 +109,6 @@ impl Image {
         &self.rgba
     }
 
-    /// Rec. 601 luma of `rect` (assumed inside the image), row-major.
     pub(crate) fn luma(&self, rect: Rect) -> Vec<u8> {
         let mut out = Vec::with_capacity(rect.width as usize * rect.height as usize);
         for y in rect.y..rect.y + rect.height {
@@ -129,7 +122,6 @@ impl Image {
         out
     }
 
-    /// `rect` (assumed inside the image) as a new image.
     pub fn crop(&self, rect: Rect) -> Self {
         let mut rgba = Vec::with_capacity(rect.width as usize * rect.height as usize * 4);
         for y in rect.y..rect.y + rect.height {

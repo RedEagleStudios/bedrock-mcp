@@ -1,5 +1,3 @@
-//! Client worlds: list them, set their packs, and open or leave one through the menus.
-
 use std::{path::Path, time::Duration};
 
 use serde::Deserialize;
@@ -20,41 +18,21 @@ use crate::{
 };
 use protocol::unstable::UiScreen;
 
-/// How long opening a world may take by default, from the click to the player in it.
 const DEFAULT_OPEN_TIMEOUT: Duration = Duration::from_secs(120);
-/// How long the world list or main menu may take to show.
 const MENU_WAIT: Duration = Duration::from_secs(20);
-/// How long a menu gets to open after a click.
 const MENU_SETTLE: Duration = Duration::from_millis(1500);
-/// How long leaving gets to reach the main menu, and how often it looks.
 const LEAVE_TIMEOUT: Duration = Duration::from_secs(60);
 const LEAVE_POLL: Duration = Duration::from_millis(250);
-/// How long a world gets to show it started loading after a click on it reported an error:
-/// the game may not present frames while a world loads, so the click's own wait for the
-/// release frame can give up although the click landed, and the code polls for the load to
-/// start.
 const LOADING_START: Duration = Duration::from_secs(10);
-/// How long the HUD gets to take the input once the player is in the world.
 const HUD_WAIT: Duration = Duration::from_secs(20);
-/// The play screen's tab of local worlds, by its label and its control (both in the game's
-/// public Ore UI data).
 const WORLDS_TAB: &str = "Worlds";
 const WORLDS_TAB_CONTROL: &str = "play-screen-tab-bar-all";
-/// Wheel scrolls a world list may take to bring the card into view.
 const WORLD_SCROLLS: u32 = 10;
-/// The world list shows a page of cards at a time, with a button per page number named
-/// `pagination-index-<n>` (in the game's public Ore UI scripts). Pages world_open turns at most.
 const PAGE_BUTTON: &str = "pagination-index-";
 const WORLD_PAGES: u32 = 100;
-/// The play screen warns before it loads a world with experiments on; this button (the
-/// public `options.loadWorldAnyway` text) loads it. How long the code looks for the warning
-/// after the click on the world, unless loading starts first.
 const EXPERIMENTAL_BUTTON: &str = "Load World Anyway";
 const EXPERIMENTAL_WAIT: Duration = Duration::from_secs(5);
 
-/// Look for something on each page of a paged list: the page showing first, then pages 1, 2,
-/// … up to `max_pages`, each opened by `open`, which returns false when the list has no such
-/// page and so ends the search.
 fn search_pages<S, T>(
     max_pages: u32,
     mut find: impl FnMut(&mut S) -> Result<Option<T>>,
@@ -75,10 +53,6 @@ fn search_pages<S, T>(
     Ok(None)
 }
 
-/// Whether a play screen control is a local world's card: the game's public Ore UI scripts
-/// name the main button of a local world's card `world-card-primary-action-<n>` or
-/// `multiplayer-world-card-primary-action-<n>`, unless the card brings its own name, as other
-/// cards in the list do.
 fn local_card(control: &str) -> bool {
     control
         .strip_prefix("multiplayer-")
@@ -87,16 +61,11 @@ fn local_card(control: &str) -> bool {
         .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// Which menu `world_open` sees.
 enum Shown {
     Main,
-    /// The world list (an Ore UI page over the main menu).
     List,
-    /// A world is loading or open.
     Loading,
-    /// Another screen is on top.
     Other(String),
-    /// Nothing tells: no screens capability.
     Unknown,
 }
 
@@ -123,7 +92,6 @@ pub struct WorldsListArgs {
     world: Option<String>,
 }
 
-/// A world's applied packs of one kind, with the name of each where it is installed.
 fn applied(shared: &std::path::Path, world: &WorldFolder, kind: Kind) -> Result<Vec<Value>> {
     let available = worlds::available_packs(shared, world, kind);
     let list = packs::read_pack_list(&world.path.join(kind.world_list()))?;
@@ -142,7 +110,6 @@ fn applied(shared: &std::path::Path, world: &WorldFolder, kind: Kind) -> Result<
         .collect())
 }
 
-/// A world with every applied pack in full.
 fn world_json(shared: &std::path::Path, world: &WorldFolder) -> Result<Value> {
     Ok(json!({
         "name": world.name,
@@ -153,7 +120,6 @@ fn world_json(shared: &std::path::Path, world: &WorldFolder) -> Result<Value> {
     }))
 }
 
-/// A world with only the name of each applied pack, or its uuid when it is not installed.
 fn world_summary(shared: &std::path::Path, world: &WorldFolder) -> Result<Value> {
     let names = |kind| -> Result<Vec<Value>> {
         Ok(applied(shared, world, kind)?
@@ -173,8 +139,6 @@ fn world_summary(shared: &std::path::Path, world: &WorldFolder) -> Result<Value>
     }))
 }
 
-/// The `worlds_list` reply for the worlds under `shared`: every world in short, or with
-/// `verbose` or a `world` filter each in full.
 fn worlds_reply(shared: &Path, args: &WorldsListArgs) -> Result<Value> {
     let (worlds, full) = match &args.world {
         Some(key) => (worlds::matching(shared, key)?, true),
@@ -260,9 +224,6 @@ impl Session {
         let timeout = args
             .timeout_ms
             .map_or(DEFAULT_OPEN_TIMEOUT, Duration::from_millis);
-        // The menus show no folder id. The code assumes worlds that share a name show a card
-        // each, most recently played first, and picks this world's card by its place among
-        // them; it checks which folder loaded and leaves on a mismatch.
         let namesakes = worlds::namesakes(&worlds::list(&shared), &world.name);
         let card = (namesakes.len() > 1).then(|| {
             namesakes
@@ -272,18 +233,13 @@ impl Session {
         });
         let mut clicked = Vec::new();
         let mut notes = Vec::new();
-        // The code clicks Play only on the main menu; on the world list it clicks this
-        // world's card.
         let clock = self.clock.clone();
         let deadline = clock.now() + MENU_WAIT;
         let mut seen = String::new();
         let mut failed = None;
-        // The world's files as they were before the click on it, to tell whether the click
-        // loads that world.
         let mut before = None;
         loop {
             match self.menu_now() {
-                // A click on a menu that is still building can fail; the next look decides.
                 Shown::Main => match self.click_label("Play", false, false) {
                     Ok(play) => clicked.push(play),
                     Err(error) => failed = Some(error.to_string()),
@@ -304,8 +260,6 @@ impl Session {
                     break;
                 }
                 Shown::Unknown => {
-                    // Without the screens capability: the world list may be up, else the
-                    // main menu's Play button opens it.
                     let written = Written::now(&shared, &world.name);
                     if let Ok(entry) =
                         self.click_world_card(&world.name, card, false, Duration::ZERO)
@@ -348,8 +302,6 @@ impl Session {
             self.confirm_local(before, &world.name, &mut notes)?;
         }
         let mut waited = self.wait_in_world(timeout, &mut notes)?;
-        // The code expects loading a local world to write its files, and treats files left
-        // unwritten as another host's game, whatever the screens showed.
         if let Some(before) = &before
             && !before.changed()
         {
@@ -359,7 +311,6 @@ impl Session {
                 true,
             ));
         }
-        // Worlds that share the name: the click must have loaded this folder, not another.
         if let Some(before) = &before
             && card.is_some()
             && !before.changed_paths().any(|path| path == world.path)
@@ -382,9 +333,6 @@ impl Session {
                 world.folder
             );
         }
-        // The player can be in the world while the loading screen still closes; tools that
-        // type into chat need gameplay on screen (the HUD, or a pause or chat screen that
-        // Escape closes), so wait for it.
         if waited["satisfied"] == true {
             let hud = self.clock.now();
             let clock = self.clock.clone();
@@ -417,9 +365,6 @@ impl Session {
         }))
     }
 
-    /// Show the local worlds, then click the card of the world named exactly `name`: the
-    /// `card`-th of the cards so labelled when several worlds share the name. Returns the click
-    /// and the world files as they were before it.
     fn click_world(
         &mut self,
         shared: &Path,
@@ -435,9 +380,6 @@ impl Session {
         Ok((entry, before))
     }
 
-    /// Load a world with experiments on: when the game warns about them instead of loading,
-    /// click its button that loads the world anyway. The agent asked for this world, and the
-    /// note tells it the world has experiments on.
     fn accept_experimental(&mut self, notes: &mut Vec<String>) -> Result<()> {
         let clock = self.clock.clone();
         let warned = poll(&*clock, EXPERIMENTAL_WAIT, LEAVE_POLL, || {
@@ -456,8 +398,6 @@ impl Session {
         Ok(())
     }
 
-    /// Whether the warning before an experimental world shows its button: in the UI tree
-    /// when the unstable layer reads the play screen, else by OCR.
     fn experimental_warning(&mut self) -> bool {
         let mut notes = Vec::new();
         if self.reads_play_screen(&mut notes)
@@ -474,8 +414,6 @@ impl Session {
         })
     }
 
-    /// Wait up to `timeout` for the player to be in the world: by the screens capability or
-    /// the WebSocket, else, as a last resort, until OCR reads no menu or loading text.
     fn wait_in_world(&mut self, timeout: Duration, notes: &mut Vec<String>) -> Result<Value> {
         let mut reasons = Vec::new();
         if self.in_world(&mut reasons).1.is_some() {
@@ -505,15 +443,11 @@ impl Session {
         }))
     }
 
-    /// Whether the UI tree reads the Ore UI play screen, which names each card.
     fn reads_play_screen(&mut self, notes: &mut Vec<String>) -> bool {
         self.unstable_requestable(ui::CAPABILITY, notes)
             && self.unstable_requestable(ui::OREUI, notes)
     }
 
-    /// The play screen's Worlds tab, which holds the local worlds; Realms and Servers list
-    /// other hosts' games. Looks again for up to [`MENU_WAIT`] while the page builds. Without
-    /// the UI tree the list stays as it is.
     fn select_worlds_tab(&mut self, notes: &mut Vec<String>) {
         let mut reasons = Vec::new();
         let tab = TreeClick {
@@ -547,12 +481,6 @@ impl Session {
         ));
     }
 
-    /// Click the local world card labelled exactly `name`, or with `card` the card-th of the
-    /// cards so labelled (several worlds share the name). Waits up to `wait` for the list to
-    /// build (a page that just opened has no control tree yet); with `scroll` it scrolls each
-    /// page of the list and then turns the pages by their number buttons until the card
-    /// shows. With the UI tree it never falls back to OCR, which cannot tell a friend's world
-    /// card from a local one.
     fn click_world_card(
         &mut self,
         name: &str,
@@ -618,7 +546,6 @@ impl Session {
         }
     }
 
-    /// Whether the play screen's world list has built: it shows a local card or page buttons.
     fn world_list_ready(&mut self) -> bool {
         let Ok(mut screens) = self.unstable.ui_tree(None, None, true) else {
             return false;
@@ -630,7 +557,6 @@ impl Session {
             .any(|node| local_card(&node.name) || node.name.starts_with(PAGE_BUTTON))
     }
 
-    /// Open page `page` of the world list by its number button; false when it has none.
     fn turn_page(&mut self, page: u32) -> Result<bool> {
         let number = page.to_string();
         let button = TreeClick {
@@ -648,10 +574,6 @@ impl Session {
         Ok(turned)
     }
 
-    /// Click the `index`-th local card labelled exactly `name` (0 the first), counted in list
-    /// order from the first page: several worlds share the name, and the code assumes the
-    /// list shows them most recently played first. Without `scroll` it looks only at the page
-    /// showing.
     fn click_namesake_card(
         &mut self,
         name: &str,
@@ -665,7 +587,6 @@ impl Session {
             clock.sleep(LEAVE_POLL);
         }
         if scroll {
-            // A list of one page has no page buttons; it shows page 1 anyway.
             self.turn_page(1)?;
         }
         let (mut skip, mut page, mut seen) = (index, 1, 0);
@@ -712,9 +633,6 @@ impl Session {
         )
     }
 
-    /// Make sure the click loads a local world: its loading screen names a local job or the
-    /// world's files change. Another host's game (a friend's world, a Realm or a server) is
-    /// cancelled and fails the call: an agent must never join someone else's game by accident.
     fn confirm_local(
         &mut self,
         before: &Written,
@@ -743,9 +661,6 @@ impl Session {
         }
     }
 
-    /// What the game started loading after the click: Some(None) for the local world (its
-    /// files changed), Some(Some(job)) when a loading screen shows another host's game, None
-    /// before either shows.
     fn join_seen(&mut self, before: &Written) -> Option<Option<String>> {
         if self.unstable_capability("screens", &mut Vec::new())
             && let Ok(stacks) = self.unstable.screens()
@@ -756,8 +671,6 @@ impl Session {
         before.changed().then_some(None)
     }
 
-    /// Cancel joining another host's game, or leave it when the player already `entered` it
-    /// (or the screens say so), and say what happened.
     fn refuse_join(&mut self, name: &str, what: &str, entered: bool) -> Error {
         let outcome = match self.cancel_join(entered) {
             Ok(outcome) => outcome,
@@ -808,9 +721,6 @@ impl Session {
         })
     }
 
-    /// The click on a world's name, or, when it failed but a world started loading (loading
-    /// stopped the frames the click waited for, or the click landed while the list scrolled),
-    /// a note saying so.
     fn loading_after(&mut self, entry: Result<Value>, notes: &mut Vec<String>) -> Result<Value> {
         let error = match entry {
             Ok(entry) => return Ok(entry),
@@ -827,7 +737,6 @@ impl Session {
         Ok(Value::Null)
     }
 
-    /// Which menu is up, from the screen stacks; Unknown without the screens capability.
     fn menu_now(&mut self) -> Shown {
         let mut notes = Vec::new();
         if self.unstable_capability("screens", &mut notes)
@@ -854,8 +763,6 @@ impl Session {
         }
         let screens = self.unstable_capability("screens", &mut notes);
         let mut clicked = Vec::new();
-        // Save & Quit is on the pause menu. Without the screens capability nothing tells
-        // whether it is open, so look for the button before pressing Escape.
         let first = if screens && self.covering_screen().is_none() {
             None
         } else {
@@ -872,8 +779,6 @@ impl Session {
         let clock = self.clock.clone();
         let started = clock.now();
         if screens {
-            // Saving shows a screen over the menus after the gameplay stack is gone; wait for
-            // the main menu or the world list, so world_open can follow at once.
             let left = poll(&*clock, LEAVE_TIMEOUT, LEAVE_POLL, || {
                 Ok(matches!(self.menu_now(), Shown::Main | Shown::List).then_some(()))
             })?;
@@ -906,8 +811,6 @@ impl Session {
         }))
     }
 
-    /// Click the on-screen text `label`, scrolling the list when asked. `exact` takes only a
-    /// label equal to it (ignoring case), never one that contains it or looks like it.
     fn click_label(&mut self, label: &str, scroll: bool, exact: bool) -> Result<Value> {
         self.click_text(serde_json::from_value(
             json!({ "text": label, "scroll": scroll, "exact": exact }),
@@ -915,7 +818,6 @@ impl Session {
     }
 }
 
-/// Whether `menu` shows a world loading within [`LOADING_START`].
 fn loading_starts(clock: &dyn Clock, mut menu: impl FnMut() -> Shown) -> Result<bool> {
     let loading = poll(clock, LOADING_START, LEAVE_POLL, || {
         Ok(matches!(menu(), Shown::Loading).then_some(()))
@@ -923,8 +825,6 @@ fn loading_starts(clock: &dyn Clock, mut menu: impl FnMut() -> Shown) -> Result<
     Ok(loading.is_some())
 }
 
-/// The controls of the local world cards labelled exactly `name` (ignoring case), in the
-/// order the list shows them: top to bottom, then left to right.
 fn cards_named(screens: &[UiScreen], name: &str) -> Vec<String> {
     let mut cards: Vec<ui_tree::Target> = ui_tree::candidates(screens, name, true, |_, _| true)
         .into_iter()
@@ -949,8 +849,6 @@ mod tests {
     use protocol::unstable::UiNode;
     use std::fs;
 
-    /// A shared folder with `count` worlds, each applying `behavior` installed behavior packs
-    /// and one resource pack that is not installed.
     fn many_worlds(dir: &Path, count: usize, behavior: usize) {
         for index in 0..behavior {
             let pack = dir.join(format!("development_behavior_packs/pack_{index}"));
@@ -1015,7 +913,6 @@ mod tests {
         assert_eq!(world["folder"], "folder000=");
         assert_eq!(world["last_played"], "2025-11-01 12:26 UTC");
         assert_eq!(world["behavior_packs"][3], "Pack 3");
-        // A pack the world applies but nothing installs shows by its uuid.
         assert_eq!(
             world["resource_packs"],
             json!(["ffffffff-0000-0000-0000-000000000000"])
@@ -1035,7 +932,6 @@ mod tests {
         );
         assert_eq!(world["resource_packs"][0]["name"], Value::Null);
 
-        // One world, by folder id or name, comes in full.
         let one = worlds_reply(dir.path(), &list_args(json!({"world": "folder007="}))).unwrap();
         assert_eq!(one["worlds"].as_array().unwrap().len(), 1);
         assert_eq!(one["worlds"][0]["behavior_packs"][0]["folder"], "pack_0");
@@ -1076,7 +972,6 @@ mod tests {
         }
     }
 
-    /// A local world card at `y` (and `x`) labelled `label`; its label node follows it.
     fn card(nodes: &mut Vec<UiNode>, control: &str, label: &str, x: f32, y: f32) {
         let parent = nodes.len() as u32;
         nodes.push(UiNode {
@@ -1094,7 +989,6 @@ mod tests {
     #[test]
     fn namesake_cards_come_in_list_order() {
         let mut nodes = vec![node(None, "play_screen", [0.0, 0.0, 500.0, 500.0])];
-        // Tree order differs from the order on screen.
         card(
             &mut nodes,
             "world-card-primary-action-2",
@@ -1145,7 +1039,6 @@ mod tests {
 
     #[test]
     fn a_failed_click_counts_when_loading_shows_later() {
-        // Loading stalls the frames, so the screens still show the world list for a moment.
         let clock = FakeClock::new();
         let mut looks = 0;
         let started = loading_starts(&clock, || {
@@ -1179,7 +1072,6 @@ mod tests {
 
     #[test]
     fn card_search_turns_pages_until_the_card_or_the_last_page() {
-        // Pages of a three-page list; the card is on page 3, and page 2 is showing.
         let pages = [vec!["a", "b"], vec!["c"], vec!["d", "Demo"]];
         let find = |showing: &mut usize| Ok(pages[*showing].contains(&"Demo").then_some(*showing));
         let open = |showing: &mut usize, page: u32| {
@@ -1188,7 +1080,6 @@ mod tests {
         };
         let mut showing = 1;
         assert_eq!(search_pages(10, find, open, &mut showing).unwrap(), Some(2));
-        // Already on the card's page: no page is turned.
         let mut showing = 2;
         let mut turned = 0;
         let counting = |showing: &mut usize, page: u32| {
@@ -1200,7 +1091,6 @@ mod tests {
             Some(2)
         );
         assert_eq!(turned, 0);
-        // Missing everywhere: the search stops after the last page, or at the cap.
         let missing = |_: &mut usize| Ok(None::<usize>);
         let mut opened = Vec::new();
         let record = |showing: &mut usize, page: u32| {

@@ -1,8 +1,3 @@
-//! References from sequence steps to the entities earlier `spawn` steps summoned: `$A` names
-//! the spawn step labelled `as: "A"`, `$spawn:2` the spawn step at index 2. They stand for the
-//! entity id in step arguments and in conditions; an event condition whose `contains` is just
-//! a reference matches the id as a JSON string value, so other ids that contain it do not.
-
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -10,7 +5,6 @@ use serde_json::Value;
 use super::condition::Check;
 use crate::error::{Result, bail};
 
-/// The references `text` makes, without their `$`.
 pub fn tokens(text: &str) -> Vec<&str> {
     let mut found = Vec::new();
     let mut rest = text;
@@ -27,7 +21,6 @@ pub fn tokens(text: &str) -> Vec<&str> {
     found
 }
 
-/// `text` with each reference replaced by its id.
 fn replace(text: &str, ids: &HashMap<String, String>) -> Result<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -52,7 +45,6 @@ fn replace(text: &str, ids: &HashMap<String, String>) -> Result<String> {
     Ok(out)
 }
 
-/// Every reference in the strings of `value`.
 pub fn in_value(value: &Value, found: &mut Vec<String>) {
     match value {
         Value::String(text) => found.extend(tokens(text).into_iter().map(str::to_owned)),
@@ -62,7 +54,6 @@ pub fn in_value(value: &Value, found: &mut Vec<String>) {
     }
 }
 
-/// Replace the references in the strings of `value`.
 pub fn substitute(value: &mut Value, ids: &HashMap<String, String>) -> Result<()> {
     match value {
         Value::String(text) if text.contains('$') => *text = replace(text, ids)?,
@@ -81,13 +72,10 @@ pub fn substitute(value: &mut Value, ids: &HashMap<String, String>) -> Result<()
     Ok(())
 }
 
-/// Every reference in a condition.
 pub fn in_check(check: &Check, found: &mut Vec<String>) {
     check.visit(&mut |text| found.extend(tokens(text).into_iter().map(str::to_owned)));
 }
 
-/// Replace the references in a condition; a `contains` that is one reference becomes the id
-/// in quotes.
 pub fn substitute_check(check: &mut Check, ids: &HashMap<String, String>) -> Result<()> {
     let mut failed = None;
     check.visit_mut(&mut |text| {

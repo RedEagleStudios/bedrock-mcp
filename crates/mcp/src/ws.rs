@@ -1,7 +1,3 @@
-//! Bedrock's WebSocket automation protocol, server side. The game connects out to us when
-//! the player runs `/connect 127.0.0.1:<port>`; we then run commands as that player and
-//! receive the events we subscribed to.
-
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
     hash::{BuildHasher, Hasher, RandomState},
@@ -22,17 +18,11 @@ use tungstenite::{Message, WebSocket};
 
 use crate::error::{Result, bail};
 
-/// Command syntax version (`body.version`): 1 is the legacy syntax, and newer values select newer
-/// syntax, such as the current `execute` (zh.minecraft.wiki/w/Tutorial:WebSocket). With 100 the
-/// public 1.26.62 build runs the current `execute` syntax.
 pub const COMMAND_VERSION: u32 = 100;
-/// Bedrock drops command requests beyond about 100 outstanding ones.
 pub const MAX_IN_FLIGHT: usize = 64;
 const EVENT_HISTORY: usize = 512;
-/// Subscribed on every connection and never unsubscribed: chat confirmation relies on it.
 pub const ALWAYS_SUBSCRIBED: &str = "PlayerMessage";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-/// The poller key of a connection's socket; the poller watches nothing else.
 const SOCKET_KEY: usize = 0;
 
 pub fn command_request(command: &str, request_id: &str) -> Value {
@@ -71,14 +61,12 @@ fn subscription_request(purpose: &str, event: &str) -> Value {
     })
 }
 
-/// A random version-4 UUID.
 pub fn uuid() -> String {
     let mut bytes = [0u8; 16];
     if std::fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(&mut bytes))
         .is_err()
     {
-        // Each RandomState is seeded from the system's randomness with distinct keys.
         let random = || RandomState::new().build_hasher().finish();
         bytes = (u128::from(random()) << 64 | u128::from(random())).to_le_bytes();
     }
@@ -100,36 +88,27 @@ pub struct Event {
     pub seq: u64,
     pub name: String,
     pub body: Value,
-    /// When the server received it, in Unix milliseconds.
     pub received_at: u64,
 }
 
-/// Counters and subscriptions for status reports.
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
-    /// Every subscribed event name, [`ALWAYS_SUBSCRIBED`] included, sorted.
     pub subscriptions: Vec<String>,
-    /// Event names received so far, sorted.
     pub observed: Vec<String>,
     pub events_received: u64,
-    /// Events pushed out of the history ring by newer ones.
     pub events_dropped: u64,
-    /// Commands whose connection closed before the game answered.
     pub commands_lost: u64,
 }
 
 enum Pending {
-    /// Sent on the link with this id.
     Waiting(u64),
     Done(Value),
     Lost,
 }
 
-/// The live game connection's outgoing side.
 struct Link {
     id: u64,
     outgoing: mpsc::Sender<String>,
-    /// Wakes the connection's I/O thread out of its wait.
     waker: Arc<Poller>,
     closed: Arc<AtomicBool>,
 }
@@ -157,13 +136,11 @@ struct State {
     events_dropped: u64,
     commands_lost: u64,
     connections: u64,
-    /// Subscribed besides [`ALWAYS_SUBSCRIBED`]; sent again on every new connection.
     subscriptions: BTreeSet<String>,
     observed: BTreeSet<String>,
 }
 
 impl State {
-    /// Queue subscription messages on the live connection, if any.
     fn send_subscriptions<'a>(
         &self,
         purpose: fn(&str) -> Value,
@@ -207,7 +184,6 @@ impl Shared {
     }
 }
 
-/// Listens on loopback for the game; one game connection at a time, newest wins.
 pub struct GameSocket {
     port: u16,
     shared: Arc<Shared>,
@@ -233,12 +209,10 @@ impl GameSocket {
         self.shared.lock().link.is_some()
     }
 
-    /// Connections accepted so far.
     pub fn connections(&self) -> u64 {
         self.shared.lock().connections
     }
 
-    /// Commands sent and not yet answered.
     pub fn in_flight(&self) -> usize {
         self.shared
             .lock()
@@ -261,7 +235,6 @@ impl GameSocket {
         true
     }
 
-    /// Run `command` as the player and return the response body.
     pub fn command(&self, command: &str, timeout: Duration) -> Result<Value> {
         let deadline = Instant::now() + timeout;
         let request_id = uuid();
@@ -312,13 +285,10 @@ impl GameSocket {
         }
     }
 
-    /// Sequence number the next event will get; also the number of events received.
     pub fn event_count(&self) -> u64 {
         self.shared.lock().event_count
     }
 
-    /// Events numbered `after` or later still in the history, at most `limit`, and how many
-    /// such events the history already dropped.
     pub fn events_after(&self, after: u64, limit: usize) -> (Vec<Event>, u64) {
         let state = self.shared.lock();
         let oldest = state
@@ -335,8 +305,6 @@ impl GameSocket {
         (events, oldest.saturating_sub(after))
     }
 
-    /// Subscribe to legacy events by name, now and on every later connection. Returns the
-    /// names that were not subscribed before.
     pub fn subscribe(&self, names: &[String]) -> Vec<String> {
         let mut state = self.shared.lock();
         let added: Vec<String> = names
@@ -349,9 +317,6 @@ impl GameSocket {
         added
     }
 
-    /// Stop receiving events by name; their events are ignored from now on even if the game
-    /// still sends them. Returns the names that were subscribed.
-    /// [`ALWAYS_SUBSCRIBED`] cannot be unsubscribed.
     pub fn unsubscribe(&self, names: &[String]) -> Result<Vec<String>> {
         if names.iter().any(|name| name == ALWAYS_SUBSCRIBED) {
             bail!("{ALWAYS_SUBSCRIBED} stays subscribed: chat confirmation relies on it.");
@@ -380,7 +345,6 @@ impl GameSocket {
         }
     }
 
-    /// The first event numbered `after` or later that matches, waiting up to `timeout`.
     pub fn wait_event(
         &self,
         after: u64,
@@ -427,7 +391,6 @@ fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) {
             state.next_id += 1;
             state.connections += 1;
             let id = state.next_id;
-            // Replacing the link drops the old one, which closes its connection.
             state.link = Some(Link {
                 id,
                 outgoing,
@@ -463,8 +426,6 @@ fn would_block(error: &tungstenite::Error) -> bool {
     matches!(error, tungstenite::Error::Io(error) if error.kind() == ErrorKind::WouldBlock)
 }
 
-/// Pump one non-blocking connection: queue outgoing messages, read what arrived, flush,
-/// then sleep in the poller until the socket is ready or the link wakes it.
 fn serve_connection(
     mut socket: WebSocket<TcpStream>,
     poller: &Poller,
@@ -480,7 +441,6 @@ fn serve_connection(
     let _ = poller.delete(socket.get_ref());
 }
 
-/// [`serve_connection`]'s loop, until the connection ends.
 fn pump(
     socket: &mut WebSocket<TcpStream>,
     poller: &Poller,
@@ -524,7 +484,6 @@ fn pump(
         } else {
             PollEvent::readable(SOCKET_KEY)
         };
-        // Interest is one-shot: re-arm it before every wait.
         if poller.modify(socket.get_ref(), interest).is_err() {
             return;
         }
@@ -542,13 +501,11 @@ fn dispatch(shared: &Shared, text: &str) {
     let mut state = shared.lock();
     match header["messagePurpose"].as_str() {
         Some("event") => {
-            // Current versions name the event in the header, old ones in the body.
             let name = header["eventName"]
                 .as_str()
                 .or_else(|| body["eventName"].as_str())
                 .unwrap_or_default()
                 .to_owned();
-            // Events still in flight after an unsubscribe are ignored.
             if name != ALWAYS_SUBSCRIBED && !state.subscriptions.contains(&name) {
                 return;
             }
@@ -651,7 +608,6 @@ mod tests {
             assert_eq!(request["body"]["commandLine"], "time query daytime");
             assert_eq!(request["body"]["version"], COMMAND_VERSION);
             assert_eq!(request["body"]["origin"]["type"], "player");
-            // An unrelated response must not answer this request.
             send(
                 &mut client,
                 &json!({"header": {"messagePurpose": "commandResponse", "requestId": "other"}, "body": {}}),
@@ -689,7 +645,6 @@ mod tests {
         let mut client = game.join().unwrap();
         client.close(None).unwrap();
         while client.read().is_ok() {}
-        // Whether or not the server has seen the close yet, the command cannot be answered.
         assert!(server.command("say gone", Duration::from_secs(5)).is_err());
     }
 
@@ -700,7 +655,6 @@ mod tests {
         next_json(&mut first);
         let mut second = connect(&server);
         next_json(&mut second);
-        // The server closes the first connection.
         while let Ok(message) = first.read() {
             assert!(!matches!(message, Message::Text(_)));
         }
@@ -723,7 +677,6 @@ mod tests {
         json!({"header": {"messagePurpose": "event", "eventName": name}, "body": body})
     }
 
-    /// The (purpose, event name) of the next `count` subscription messages.
     fn subscriptions(client: &mut Client, count: usize) -> Vec<(String, String)> {
         (0..count)
             .map(|_| {
@@ -761,7 +714,6 @@ mod tests {
             ]
         );
         assert!(server.wait_connected(Duration::from_secs(5)));
-        // Already subscribed names are not sent again.
         assert_eq!(
             server.subscribe(&names(&["ItemUsed", "BlockBroken", "PlayerMessage"])),
             ["ItemUsed"]
@@ -791,7 +743,6 @@ mod tests {
             subscriptions(&mut first, 1),
             [pair("unsubscribe", "BlockBroken")]
         );
-        // A late event the game sent before seeing the unsubscribe is not delivered.
         send(&mut first, &event("BlockBroken", json!({"block": "dirt"})));
         send(
             &mut first,
@@ -809,7 +760,6 @@ mod tests {
             [marker.seq]
         );
 
-        // The next connection gets the remembered subscriptions again.
         let mut second = connect(&server);
         assert_eq!(
             subscriptions(&mut second, 2),
@@ -850,7 +800,6 @@ mod tests {
 
         let game = thread::spawn(move || {
             next_json(&mut client);
-            // Hang up without answering.
             drop(client);
         });
         assert!(server.command("say lost", Duration::from_secs(5)).is_err());

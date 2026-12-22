@@ -1,14 +1,3 @@
-//! One event stream over three sources: the game's legacy WebSocket events (source `ws`), the
-//! Bridge pack's script events (source `bridge`, polled with `re_mcp:events <since>`), and
-//! events this server derives from the unstable layer's native reads (source `native`, pushed
-//! by a running action sequence; see `drivers::native`).
-//!
-//! An [`EventCursor`] marks a position in every source at once; its text form is opaque to
-//! clients. Reading after a cursor returns the WebSocket events first, then the bridge
-//! events, then the native ones, each source in its own order; the sources share no clock, so
-//! their relative order is only as good as `received_at` (bridge events get the time they
-//! were polled).
-
 use std::{
     collections::{BTreeSet, VecDeque},
     fmt,
@@ -23,23 +12,12 @@ use crate::{
     world::World,
 };
 
-/// `re_mcp:events` answers with at most this many events per call.
 const BRIDGE_PAGE: usize = 128;
-/// Bridge pages read per scan, so one read cannot stall on a flood of script events.
 const BRIDGE_PAGES: usize = 8;
-/// How often a wait polls the bridge; WebSocket events wake a wait at once.
 const BRIDGE_POLL: Duration = Duration::from_millis(100);
-/// The largest `Integer` argument: `re_mcp:events` returns no events after it, only `latest`.
 const BRIDGE_NOW: i64 = i32::MAX as i64;
-/// Native events the hub keeps; older ones are dropped.
 const NATIVE_KEEP: usize = 4096;
 
-/// Legacy WebSocket events (`subscribe` with this `eventName`) as community documentation
-/// lists them: github.com/Sandertv/mcwss (`protocol/event`) and
-/// github.com/p0t4t0sandwich/minecraft-be-websocket-api (`src/protocol/events`). The body
-/// fields and PlayerMessage types follow minecraft-be-websocket-api; the useMethod numbers
-/// follow mcwss (`item_used.go`). Not exhaustive, and current Bedrock versions may send
-/// nothing for many of these.
 pub const KNOWN_WS_EVENTS: &[(&str, &str)] = &[
     (
         "PlayerMessage",
@@ -179,10 +157,6 @@ pub const KNOWN_WS_EVENTS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Script events the Bridge pack records (`mc/bridge/data/scripts/events.ts`). An actor field
-/// (player, attacker, source, entity, target, killer) is {id, type, name, location} where
-/// name is the player name or name tag, so a confirmation can match a real or simulated
-/// player by name.
 pub const KNOWN_BRIDGE_EVENTS: &[(&str, &str)] = &[
     (
         "block_break",
@@ -273,9 +247,6 @@ pub const KNOWN_BRIDGE_EVENTS: &[(&str, &str)] = &[
     ("game_rule_change", "A game rule changed: {rule, value}."),
 ];
 
-/// Events this server derives from the unstable layer's native entity reads while an action
-/// sequence runs without the Bridge pack (`drivers::native`). Each carries the server tick of
-/// the read that showed it; an actor field is {id, type}.
 pub const KNOWN_NATIVE_EVENTS: &[(&str, &str)] = &[
     (
         "entity_hurt",
@@ -310,20 +281,14 @@ impl Source {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BridgeMark {
-    /// The bridge script instance; its sequence numbers restart when scripts reload.
     epoch: String,
-    /// The last bridge event read.
     seq: u64,
 }
 
-/// A position in the merged stream: events after it are new.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EventCursor {
-    /// The next WebSocket event number.
     ws: u64,
-    /// The next native event number.
     native: u64,
-    /// `None`: no bridge event was seen yet, so every bridge event is new.
     bridge: Option<BridgeMark>,
 }
 
@@ -377,17 +342,12 @@ impl EventCursor {
     }
 }
 
-/// One event from either source.
 #[derive(Clone, Debug)]
 pub struct HubEvent {
-    /// The position right after this event.
     pub cursor: EventCursor,
     pub source: Source,
-    /// WebSocket event name (`PlayerMessage`) or bridge event type (`block_break`).
     pub name: String,
-    /// The game tick, for bridge events.
     pub tick: Option<u64>,
-    /// When this server received (WebSocket) or polled (bridge) it, in Unix milliseconds.
     pub received_at: u64,
     pub body: Value,
 }
@@ -407,16 +367,13 @@ impl HubEvent {
         event
     }
 
-    /// Whether the body, as JSON text, contains `text`.
     pub fn body_contains(&self, text: &str) -> bool {
         self.body.to_string().contains(text)
     }
 }
 
-/// Which events a read returns; empty lists mean everything.
 #[derive(Clone, Debug, Default)]
 pub struct Filter {
-    /// Event names, compared ignoring ASCII case.
     pub names: Vec<String>,
     pub sources: Vec<Source>,
 }
@@ -435,17 +392,13 @@ impl Filter {
     }
 }
 
-/// What one read found.
 #[derive(Debug, Default)]
 pub struct Batch {
     pub events: Vec<HubEvent>,
-    /// Where the next read continues: past every event this read looked at.
     pub cursor: EventCursor,
-    /// Events after the starting cursor that a source had already dropped.
     pub dropped_ws: u64,
     pub dropped_bridge: u64,
     pub dropped_native: u64,
-    /// Why a source was skipped or restarted.
     pub notes: Vec<String>,
 }
 
@@ -457,13 +410,10 @@ impl Batch {
     }
 }
 
-/// Session state for the merged stream.
 #[derive(Default)]
 pub struct EventHub {
     bridge_names: BTreeSet<String>,
-    /// The native events kept, oldest first; each one's cursor is right after it.
     native: VecDeque<HubEvent>,
-    /// How many native events were ever pushed: the next one's number.
     native_count: u64,
 }
 
@@ -473,7 +423,6 @@ fn unix_millis() -> u64 {
         .map_or(0, |since| since.as_millis() as u64)
 }
 
-/// Whether bridge events can be read now; a note says why not.
 fn bridge_ready(world: &World, batch: &mut Batch) -> Result<bool> {
     if !world.connected() {
         batch.note("The WebSocket is not connected, so bridge events were not polled.".into());
@@ -501,12 +450,10 @@ fn bridge_poll(world: &World, since: i64) -> Result<Value> {
 }
 
 impl EventHub {
-    /// Bridge event types seen this session.
     pub fn observed_bridge(&self) -> Vec<String> {
         self.bridge_names.iter().cloned().collect()
     }
 
-    /// Add an event derived from a native read, at the end of the native source.
     pub fn push_native(&mut self, name: &str, tick: u64, body: Value) {
         self.native_count += 1;
         self.native.push_back(HubEvent {
@@ -525,7 +472,6 @@ impl EventHub {
         }
     }
 
-    /// The current end of the stream: only events that arrive later are after it.
     pub fn now(&self, world: &World) -> Result<EventCursor> {
         let ws = world.socket().event_count();
         let bridge = if world.connected() && world.bridge(false)? {
@@ -544,9 +490,6 @@ impl EventHub {
         })
     }
 
-    /// Up to `limit` events after `since` that pass `filter` and `matches`, waiting up to
-    /// `wait` for the first one. The returned cursor moves past every event looked at,
-    /// including the ones filtered out.
     pub fn read(
         &mut self,
         world: &World,
@@ -577,7 +520,6 @@ impl EventHub {
         }
     }
 
-    /// One pass over every source from `batch.cursor`. Returns whether the bridge was polled.
     fn scan(
         &mut self,
         world: &World,
@@ -639,8 +581,6 @@ impl EventHub {
         Ok(polled_bridge)
     }
 
-    /// Bridge events after `batch.cursor`, at most [`BRIDGE_PAGES`] pages, and the mark
-    /// after the last page.
     fn bridge_events(
         &mut self,
         world: &World,
@@ -669,7 +609,6 @@ impl EventHub {
             if page > 0 {
                 reply = bridge_poll(world, since as i64)?;
                 if bridge_epoch(&reply)? != epoch {
-                    // Restarted mid-read; the next read starts over.
                     break;
                 }
             }
@@ -713,7 +652,6 @@ impl EventHub {
     }
 }
 
-/// Parse a list of source names.
 pub fn parse_sources(names: &[String]) -> Result<Vec<Source>> {
     names
         .iter()
@@ -728,8 +666,6 @@ pub fn parse_sources(names: &[String]) -> Result<Vec<Source>> {
 
 #[cfg(test)]
 pub(crate) mod fake {
-    //! A game on a real WebSocket: answers commands, sends WebSocket events on request, and
-    //! plays the Bridge pack's `re_mcp:ping` and `re_mcp:events`.
 
     use std::{
         net::TcpStream,
@@ -788,7 +724,6 @@ pub(crate) mod fake {
             }
         }
 
-        /// Send a WebSocket event as the game.
         pub fn send_event(&self, name: &str, body: Value) {
             self.outgoing
                 .send(
@@ -797,7 +732,6 @@ pub(crate) mod fake {
                 .unwrap();
         }
 
-        /// Record a bridge script event.
         pub fn push_bridge(&self, kind: &str, details: Value) {
             let mut bridge = self.bridge.lock().unwrap();
             bridge.seq += 1;
@@ -809,7 +743,6 @@ pub(crate) mod fake {
             bridge.events.push(event);
         }
 
-        /// Reload the bridge scripts: a new epoch and an empty history.
         pub fn restart_bridge(&self) {
             let mut bridge = self.bridge.lock().unwrap();
             bridge.epoch = "second".into();
@@ -918,7 +851,6 @@ mod tests {
             .collect()
     }
 
-    /// Wait until the socket has received `count` events in total.
     fn received(game: &FakeGame, count: u64) {
         assert!(
             game.world
@@ -1017,7 +949,6 @@ mod tests {
         );
         assert_eq!(first.events[2].tick, Some(101));
         assert_eq!(first.events[2].body["block"], "minecraft:stone");
-        // The cursor after the last returned event continues the page.
         assert_eq!(first.cursor, first.events[2].cursor);
         let cursor = EventCursor::parse(&first.cursor.to_string()).unwrap();
 
@@ -1031,7 +962,6 @@ mod tests {
         assert!(third.events.is_empty());
         assert_eq!(third.cursor, second.cursor);
 
-        // New events on both sides come after the cursor.
         game.send_event("PlayerMessage", json!({"message": "three"}));
         received(&game, 3);
         game.push_bridge(
@@ -1164,7 +1094,6 @@ mod tests {
     fn waits_return_a_matching_event_after_the_cursor_or_time_out() {
         let game = FakeGame::start(true);
         let mut hub = EventHub::default();
-        // Matching events from before the cursor do not count.
         game.push_bridge("block_break", json!({"player": {"name": "Steve"}}));
         game.send_event("PlayerMessage", json!({"message": "old"}));
         received(&game, 1);
@@ -1208,7 +1137,6 @@ mod tests {
         assert_eq!(found.events.len(), 1);
         assert_eq!(found.events[0].tick, Some(3));
 
-        // WebSocket events wake a wait without polling delay.
         let ws_now = hub.now(&game.world).unwrap();
         let world = game.world.clone();
         let waiter = thread::spawn(move || {

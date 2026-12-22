@@ -1,5 +1,3 @@
-//! Loading, the off switch and failure memory of the unstable layer against a scripted host.
-
 use std::sync::{Arc, Mutex};
 
 use protocol::unstable::{CapabilityState, Request};

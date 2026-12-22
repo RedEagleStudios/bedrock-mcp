@@ -1,11 +1,6 @@
-//! The names slash commands refer to: `function`, `summon`, `give`, `setblock`, `fill`,
-//! `playsound` and `particle`, also after `execute ... run` and the older
-//! `execute <target> <x y z>` form. Other commands are not read.
-
 use super::{Kind, Reference};
 use crate::docs::jsonpos::{Node, Pos};
 
-/// The names in a .mcfunction file, each at its own line and column.
 pub fn function_references(text: &str, found: &mut Vec<Reference>) {
     for (index, line) in text.lines().enumerate() {
         let command = line.trim_start();
@@ -25,8 +20,6 @@ pub fn function_references(text: &str, found: &mut Vec<Reference>) {
     }
 }
 
-/// The names in a command written as a JSON string, at the string's position (escapes
-/// make columns inside the string unreliable).
 pub fn json_references((node, text): (&Node, &str)) -> Vec<Reference> {
     names(text)
         .into_iter()
@@ -38,15 +31,12 @@ pub fn json_references((node, text): (&Node, &str)) -> Vec<Reference> {
         .collect()
 }
 
-/// Each name in `command` with its kind and byte offset.
 fn names(command: &str) -> Vec<(Kind, String, usize)> {
     let mut found = Vec::new();
     names_in(&tokens(command), &mut found);
     found
 }
 
-/// Words split at spaces outside quotes and brackets, so `@a[tag=a, r=5]` and `"a b"` stay
-/// whole, each with its byte offset.
 fn tokens(command: &str) -> Vec<(usize, &str)> {
     let mut tokens = Vec::new();
     let mut start = None;
@@ -91,7 +81,6 @@ fn names_in(tokens: &[(usize, &str)], found: &mut Vec<(Kind, String, usize)>) {
             } else if tokens.len() > 5
                 && tokens[2..5].iter().all(|&(_, token)| is_coordinate(token))
             {
-                // `execute <target> <x y z> [detect <x y z> <block> <data>] <command>`
                 let start = if tokens[5].1 == "detect" { 11 } else { 5 };
                 names_in(tokens.get(start..).unwrap_or_default(), found);
             }
@@ -109,7 +98,6 @@ fn names_in(tokens: &[(usize, &str)], found: &mut Vec<(Kind, String, usize)>) {
     let Some(&(offset, token)) = tokens.get(index) else {
         return;
     };
-    // A block's states may follow it without a space: `stone["stone_type"="granite"]`.
     let name = token.split('[').next().unwrap_or_default();
     let unquoted = name.trim_matches('"');
     let offset = offset + usize::from(unquoted.len() != name.len());

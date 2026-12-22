@@ -396,6 +396,10 @@ The agent folder holds the DLLs' logs, `injector.log`, screenshots, recordings a
 
 ## Contributing
 
+Run `./check` with Rust, Python 3 and uv installed. It checks source comments and regression
+rules, builds the server and compares its full tool list with the
+[verification map](.agents/skills/verify-bedrock-mcp/references/features/README.md).
+
 [AGENTS.md](AGENTS.md) is the contributor guide for people and coding agents. It covers the layout,
 the checks to run, how to write tools, the rules for the unstable layer, releases, and what must
 never go into the repository. Report security problems privately, as [SECURITY.md](SECURITY.md)

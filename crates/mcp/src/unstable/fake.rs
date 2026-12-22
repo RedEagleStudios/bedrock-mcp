@@ -1,5 +1,3 @@
-//! A scripted unstable host and endpoint for tests.
-
 use std::sync::{Arc, Mutex};
 
 use protocol::unstable::{
@@ -12,46 +10,30 @@ use protocol::unstable::{
 use super::{Host, Link};
 use crate::error::{Error, Result};
 
-/// What the fake game and DLL do; shared so tests can change it between calls.
 #[derive(Clone)]
 pub struct Script {
     pub pid: Option<u32>,
     pub setting: Option<String>,
-    /// `Err` makes attaching fail with this message.
     pub attach: Result<(), String>,
-    /// Name, state and the DLL's detail of each capability.
     pub capabilities: Vec<(&'static str, CapabilityState, &'static str)>,
     pub log: Vec<LogEntry>,
-    /// Appended to `log` once a content-log request comes back empty (after a caller
-    /// found the end), so waits see them arrive.
     pub arrivals: Vec<LogEntry>,
     pub stacks: Vec<SceneStack>,
-    /// What a ui_tree request returns, before its stack filter.
     pub ui_screens: Vec<UiScreen>,
     pub camera: CameraState,
     pub hud: HudState,
-    /// Requests after which the connection breaks.
     pub disconnect_after: Option<usize>,
-    /// Entities a world_entities request returns (filtered by id when it names one);
-    /// `None` answers that no local server ticked.
     pub world_entities: Option<Vec<NativeEntity>>,
-    /// The player a world_player request returns when it names no one or this player's name
-    /// tag; `None` answers that no local server ticked.
     pub world_player: Option<NativePlayer>,
-    /// Collections a dynamic_properties request returns, before its collection filter.
     pub dynamic_properties: Vec<PropertyCollection>,
     pub attaches: usize,
-    /// What an oreui request returns, before its URL filter.
     pub oreui_views: Vec<OreUiView>,
     pub requests: Vec<Request>,
-    /// What a player_render request returns.
     pub player_render: PlayerRender,
-    /// What a perf request returns.
     pub perf: Perf,
 }
 
 impl Script {
-    /// A game with every capability active.
     pub fn working() -> Self {
         Self {
             pid: Some(4242),
@@ -261,7 +243,6 @@ pub fn stack(screens: &[&str]) -> SceneStack {
     }
 }
 
-/// A screen whose tree is only its root, 400×200 UI units.
 pub fn ui_screen(stack: u64, scene: &str) -> UiScreen {
     UiScreen {
         stack,
@@ -287,7 +268,6 @@ pub fn ui_screen(stack: u64, scene: &str) -> UiScreen {
     }
 }
 
-/// A camera in first person that has read nothing else.
 pub fn camera() -> CameraState {
     CameraState {
         perspective: Some(Perspective::FirstPerson),
@@ -299,7 +279,6 @@ pub fn camera() -> CameraState {
     }
 }
 
-/// A HUD with no text, whose camera has not said whether the player is alive.
 pub fn hud() -> HudState {
     HudState {
         toasts: Vec::new(),
@@ -317,8 +296,6 @@ pub fn hud() -> HudState {
     }
 }
 
-/// Steve alone on the local server: feet at (1.5, 64, -2.5) in the overworld facing yaw 90,
-/// slot 2 selected, hunger 17, with speed II for 600 ticks.
 pub fn native_player() -> NativePlayer {
     NativePlayer {
         tick: 1,

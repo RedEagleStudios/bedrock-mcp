@@ -1,6 +1,3 @@
-//! Glyph matching: explain each sampled segment with font glyphs on a common baseline,
-//! then join them into text with spaces from the font's advances.
-
 use std::collections::HashMap;
 
 use crate::{
@@ -8,48 +5,31 @@ use crate::{
     grid::{Sampled, Segment},
 };
 
-/// Extra cost per placed glyph, so one wide glyph beats two narrow ones that fit equally.
 const PLACE_COST: f32 = 0.5;
-/// Extra cost per column left unexplained.
 const SKIP_COST: f32 = 0.3;
-/// A single glyph explaining a segment this well (cost / union ink) needs no split search.
 const GOOD_FIT: f32 = 0.1;
-/// Below this confidence a placement is reported as U+FFFD.
 const MIN_GLYPH_CONFIDENCE: f32 = 0.5;
-/// Segments wider than this many cells are not split into glyphs (noise, not text).
 const MAX_SPLIT_COLS: usize = 48;
-/// A word at either end of a line whose glyphs miss more than this share of their ink is
-/// dropped as an icon or texture next to the text.
 const MAX_EDGE_WORD_MISFIT: f32 = 0.3;
 
-/// One glyph placed in a segment.
 #[derive(Clone, Copy, Debug)]
 struct Placement {
-    /// Index into `Fonts::fonts` (set by the caller of the per-font searches).
     font: usize,
     glyph: usize,
-    /// Left edge of its first ink column in plane pixels.
     x: f32,
     cost: f32,
     union: f32,
 }
 
-/// Recognized text of one run of glyphs.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Reading {
     pub text: String,
     pub font: String,
     pub confidence: f32,
-    /// Ink extent in plane pixels.
     pub x0: f32,
     pub x1: f32,
 }
 
-/// Mismatch of glyph `g` placed at column `col` of `seg` with baseline row `base`:
-/// `(sum |template − coverage|, sum max(template, coverage))` over the glyph's columns.
-/// Starting from an empty template (cost and union are the columns' coverage), each ink
-/// cell on coverage `v` changes the cost by `1 − 2v` and the union by `1 − v`; ink outside
-/// the segment meets no coverage.
 fn place_cost(seg: &Segment, rows: usize, g: &Glyph, col: usize, base: i32) -> (f32, f32) {
     let empty: f32 = seg.columns[col.min(seg.cols)..(col + g.width).min(seg.cols)]
         .iter()
@@ -70,7 +50,6 @@ fn place_cost(seg: &Segment, rows: usize, g: &Glyph, col: usize, base: i32) -> (
     (cost, union)
 }
 
-/// The best single glyph for the whole segment (allowing one column of misfit).
 fn best_single(
     seg: &Segment,
     rows: usize,
@@ -113,8 +92,6 @@ fn best_single(
     best.map(|(_, p)| vec![p])
 }
 
-/// Explain the segment with a sequence of glyphs and skipped columns (dynamic programming
-/// over columns), for touching glyphs and glyphs whose width was mismeasured.
 fn best_split(
     seg: &Segment,
     rows: usize,
@@ -166,7 +143,6 @@ fn best_split(
         match placement {
             Some(p) => placed.push(p),
             None => {
-                // Skipped ink counts against the neighbouring glyph's confidence.
                 let ink = seg.columns[prev];
                 if let Some(last) = placed.last_mut() {
                     last.cost += ink;
@@ -186,7 +162,6 @@ fn score(placements: &[Placement]) -> (f32, f32) {
         .fold((0.0, 0.0), |(c, u), p| (c + p.cost, u + p.union))
 }
 
-/// Candidate baselines: the most common rows just below segment ink.
 fn baselines(sampled: &Sampled) -> Vec<i32> {
     let mut counts: HashMap<i32, usize> = HashMap::new();
     for seg in &sampled.segments {
@@ -199,8 +174,6 @@ fn baselines(sampled: &Sampled) -> Vec<i32> {
     ranked.into_iter().take(3).map(|(b, _)| b).collect()
 }
 
-/// The best explanation of one segment: the best single glyph of any font (the line's
-/// font wins near-ties), else a split into several glyphs of the line's font.
 fn explain(
     seg: &Segment,
     rows: usize,
@@ -242,11 +215,9 @@ fn explain(
     }
 }
 
-/// Match a sampled line and split it into readings at wide gaps.
 pub(crate) fn read(sampled: &Sampled, fonts: &Fonts) -> Vec<Reading> {
     let rows = sampled.rows;
     let s = sampled.scale;
-    // Pick the font and baseline under which single glyphs explain the segments best.
     let mut choice: Option<(f32, usize, i32)> = None;
     for base in baselines(sampled) {
         for (fi, font) in fonts.fonts.iter().enumerate() {
@@ -283,15 +254,11 @@ pub(crate) fn read(sampled: &Sampled, fonts: &Fonts) -> Vec<Reading> {
     assemble(&placements, fonts, fi, s)
 }
 
-/// Join placements into readings: spaces from pen-position gaps, a new reading at a gap
-/// of two spaces or more (separate labels, or an icon next to its label).
 fn assemble(placements: &[Placement], fonts: &Fonts, line_font: usize, s: f32) -> Vec<Reading> {
     let glyph = |p: &Placement| &fonts.fonts[p.font].glyphs[p.glyph];
     let mut readings = Vec::new();
     let mut current: Vec<(char, Placement)> = Vec::new();
     let flush = |current: &mut Vec<(char, Placement)>, readings: &mut Vec<Reading>| {
-        // Unknown marks at either end are noise next to the text, not part of it, and so is
-        // a poorly matched edge word (an icon read as glyphs) when other words remain.
         let noise = |c: char| c == '\u{fffd}' || c == ' ';
         let unknown = |word: &[(char, Placement)]| {
             let (cost, union) = word
@@ -397,7 +364,6 @@ mod tests {
         let font = font();
         let s = 2.0;
         let (h, i, dot) = (&font.glyphs[0], &font.glyphs[1], &font.glyphs[2]);
-        // "Hi" then a space (3 cells) then "." — pens advance width + 1.
         let segments = vec![
             segment(h, 7, 6, 0.0),
             segment(i, 7, 6, 5.0 * s),

@@ -1,6 +1,3 @@
-//! The live UI tree: the `ui_tree` tool, and `ui_click` through it. Ore UI pages join the
-//! JSON UI control trees through the `oreui` capability.
-
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -15,12 +12,8 @@ use crate::{
 };
 use protocol::unstable::UiScreen;
 
-/// The unstable capability both use.
 pub(super) const CAPABILITY: &str = "ui_tree";
-/// The unstable capability that reads Ore UI pages.
 pub(super) const OREUI: &str = "oreui";
-/// Wheel notches per scroll while `ui_click` brings a control into view, and the wait for
-/// the list to settle.
 const SCROLL_NOTCHES: f64 = 2.0;
 const SCROLL_SETTLE: Duration = Duration::from_millis(400);
 
@@ -39,14 +32,12 @@ fn yes() -> bool {
     true
 }
 
-/// What `ui_click` asks of the tree.
 pub(super) struct TreeClick<'a> {
     pub text: &'a str,
     pub exact: bool,
     pub max_scrolls: u32,
     pub button: &'a str,
     pub region: Option<Region>,
-    /// Only controls whose name passes, when given (`world_open` keeps to local world cards).
     pub control: Option<&'a dyn Fn(&str) -> bool>,
 }
 
@@ -66,7 +57,6 @@ impl Session {
             .unstable
             .ui_tree(args.stack, args.max_depth, args.visible_only)?;
         let pages = self.read_pages(&mut screens, &mut notes);
-        // A stack with no screens (the gameplay stack at the menus) has nothing to show.
         let screens: Vec<Value> = screens
             .iter()
             .zip(&pages)
@@ -88,10 +78,6 @@ impl Session {
         Ok(out)
     }
 
-    /// Replace each Ore UI page among `screens` (the game names them by URL and they have no
-    /// control tree) with the elements of the live view that draws it. Returns the page's
-    /// `location.href` for each screen that now comes from Ore UI. Adds each reason it could
-    /// not to `notes` once, so a scrolling `ui_click` does not repeat it.
     pub(super) fn read_pages(
         &mut self,
         screens: &mut [UiScreen],
@@ -129,9 +115,6 @@ impl Session {
         pages
     }
 
-    /// Click the button or toggle labelled `click.text` through the UI tree, scrolling its
-    /// list until it shows. None, with the reason in `notes`, when the tree cannot do it and
-    /// OCR should.
     pub(super) fn click_with_tree(
         &mut self,
         click: &TreeClick<'_>,

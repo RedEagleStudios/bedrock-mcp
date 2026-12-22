@@ -1,12 +1,3 @@
-//! Live content log: every message the game hands its content-log file
-//! endpoint, as it happens and before the file's own buffering.
-//!
-//! `ContentLogFileEndPoint` derives from `ContentLogEndPoint`, whose primary
-//! vtable is `[dtor, log(LogArea, LogLevel, const char*), logOnlyOnce]` and
-//! whose `Bedrock::LogEndPoint` subobject at +0x18 has five slots. Both
-//! counts are checked before slot 1 is replaced. Layout reference: LeviLamina's
-//! `src/mc/deps/core/debug/log/{ContentLogEndPoint,ContentLogFileEndPoint,LogEndPoint}.h`.
-
 use std::{
     collections::VecDeque,
     ffi::{CStr, c_char, c_void},
@@ -25,8 +16,7 @@ const CLASS: &str = "ContentLogFileEndPoint";
 const LOG_SLOT: usize = 1;
 const CAPACITY: usize = 4096;
 const MAX_MESSAGE: usize = 64 * 1024;
-/// `LogLevel` has the values 0 to 3 (`Verbose`, `Inform`, `Warning`, `Error`; `Count` is 4) in
-/// LeviLamina's `src/mc/deps/core/debug/log/LogLevel.h`; any other value fails the self-check.
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/deps/core/debug/log/LogLevel.h
 const LEVELS: u32 = 4;
 
 type Log = unsafe extern "system" fn(*mut c_void, u32, u32, *const c_char);
@@ -45,7 +35,6 @@ unsafe extern "system" fn log_hook(
         // SAFETY: the game passes a NUL-terminated message.
         let bytes = unsafe { CStr::from_ptr(message) }.to_bytes();
         let bytes = &bytes[..bytes.len().min(MAX_MESSAGE)];
-        // The code trims trailing line breaks.
         let text = String::from_utf8_lossy(bytes)
             .trim_end_matches(['\n', '\r'])
             .to_owned();
@@ -86,7 +75,6 @@ pub fn install(resolver: &Resolver<'_>) {
         .and_then(|primary| resolver.table(CLASS, 0x18, 5).map(|_| primary))
         .and_then(|primary| {
             capability::found(NAME, &[(CLASS, primary.found)]);
-            // Live endpoints may be wrapper templates with their own vtables.
             let tables = resolver.sharing(&primary, LOG_SLOT);
             if tables.is_empty() {
                 return Err(format!("no vtable holds {CLASS}::log"));
@@ -106,8 +94,6 @@ pub fn install(resolver: &Resolver<'_>) {
     }
 }
 
-/// Entries after `since`, at most `limit`, the next cursor and how many
-/// entries after `since` were already dropped from the buffer.
 pub fn read(since: u64, limit: usize) -> (Vec<LogEntry>, u64, u64) {
     let entries = ENTRIES.lock().unwrap_or_else(|poison| poison.into_inner());
     let oldest = entries

@@ -1,6 +1,3 @@
-//! On-screen text read from captures with the `ocr` crate, matched against the game's own
-//! pixel fonts. Coordinates in and out are logical window pixels, like pointer input.
-
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -13,7 +10,6 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result, bail};
 
-/// A rectangle in logical window pixels.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Region {
@@ -42,7 +38,6 @@ impl Region {
         Ok(region)
     }
 
-    /// The region in image pixels, `factor` image pixels per logical pixel.
     fn to_image(self, factor: f64) -> Rect {
         let x0 = (self.x * factor).floor();
         let y0 = (self.y * factor).floor();
@@ -52,11 +47,8 @@ impl Region {
     }
 }
 
-/// The pixel fonts of the last game directory read, kept for the life of the server:
-/// rasterizing them takes longer than reading a frame.
 static FONTS: Mutex<Option<(PathBuf, Arc<Fonts>)>> = Mutex::new(None);
 
-/// The game's pixel fonts for the installation in `game_dir`.
 pub fn fonts(game_dir: &Path) -> Result<Arc<Fonts>> {
     let mut cache = FONTS
         .lock()
@@ -75,7 +67,6 @@ pub fn fonts(game_dir: &Path) -> Result<Arc<Fonts>> {
     Ok(fonts)
 }
 
-/// One recognized line in logical window pixels.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextLine {
     pub text: String,
@@ -114,8 +105,6 @@ impl TextLine {
     }
 }
 
-/// Text lines of a capture of a window `logical_width` logical pixels wide, top to
-/// bottom, optionally only inside `region`.
 pub fn read(
     image: &Image,
     logical_width: f64,
@@ -144,7 +133,6 @@ pub fn read(
         .collect())
 }
 
-/// [`read`] a PNG capture into `{lines, ms}`.
 pub fn read_png(
     path: &Path,
     logical_width: f64,
@@ -160,7 +148,6 @@ pub fn read_png(
     }))
 }
 
-/// The first line containing `needle`, ignoring case.
 pub fn find<'a>(lines: &'a [TextLine], needle: &str) -> Option<&'a TextLine> {
     let needle = needle.to_lowercase();
     lines
@@ -168,23 +155,15 @@ pub fn find<'a>(lines: &'a [TextLine], needle: &str) -> Option<&'a TextLine> {
         .find(|line| line.text.to_lowercase().contains(&needle))
 }
 
-/// How much of a label OCR has to read for a fuzzy match.
 const FUZZY_SCORE: f64 = 0.7;
 
-/// How a label was found on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Match {
-    /// A line that is the label.
     Exact,
-    /// A line that contains the label.
     Contains,
-    /// One line, or several on the same row, that OCR read with letters missing or split
-    /// (large OreUI fonts), such as "ESP WN" for "RESPAWN".
     Fuzzy,
 }
 
-/// The line that shows `label`, ignoring case: one that is the label, else (unless `exact`)
-/// one that contains it, else one whose letters mostly match it.
 pub fn locate(lines: &[TextLine], label: &str, exact: bool) -> Option<(TextLine, Match)> {
     let label = label.trim();
     if let Some(line) = lines
@@ -219,7 +198,6 @@ fn letters(text: &str) -> Vec<char> {
         .collect()
 }
 
-/// The longest common subsequence of `read` and `wanted`, over the longer of the two.
 fn letters_score(read: &[char], wanted: &[char]) -> f64 {
     if read.len() < 3 || wanted.is_empty() {
         return 0.0;
@@ -239,8 +217,6 @@ fn letters_score(read: &[char], wanted: &[char]) -> f64 {
     previous[wanted.len()] as f64 / read.len().max(wanted.len()) as f64
 }
 
-/// Every line, plus each run of neighbouring lines on one row joined into one, since OCR can
-/// split a word where it misses a letter.
 fn rows(lines: &[TextLine]) -> Vec<TextLine> {
     let mut candidates = lines.to_vec();
     let mut sorted: Vec<&TextLine> = lines.iter().collect();
@@ -384,8 +360,6 @@ mod tests {
         assert!(read(&image, 8.0, None, &fonts).unwrap().is_empty());
     }
 
-    /// A real pause-menu capture (2522x1360 physical, Hyprland scale 1.6) with the game's
-    /// fonts; skipped when either is missing.
     #[test]
     fn reads_a_capture_into_logical_pixels() {
         let root = crate::install::Install::from_env().profile;
@@ -415,7 +389,6 @@ mod tests {
         assert_eq!(lines.len(), 1, "{reply}");
         assert_eq!(lines[0]["text"], "Resume Game");
         assert_eq!(lines[0]["engine"], "glyphs");
-        // Physical box 581,444 315x35 at scale 1.6.
         let x = lines[0]["x"].as_f64().unwrap();
         let y = lines[0]["y"].as_f64().unwrap();
         assert!(

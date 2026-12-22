@@ -1,8 +1,5 @@
-//! Anchor rules for the `player_render` capability's classes.
-//!
-//! `AnimationComponent.h` declares 10 virtuals and `ActorAnimationPlayer.h`
-//! 11; the subclasses add none. The players' log lines come from
-//! `applyToPose` (slot 1), which can leave them to a helper it calls.
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/world/actor/animation/AnimationComponent.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/common/common/mc/world/actor/animation/ActorAnimationPlayer.h
 
 use super::super::{
     Anchor::{Calls, Slot},
@@ -12,9 +9,6 @@ use super::super::{
 };
 
 pub const RULES: &[Rule] = &[
-    // `initializeClientAnimationComponent` (3) builds the animation
-    // controllers, which report a loop in their definitions; the code sits in
-    // a helper of a helper.
     Rule {
         class: "ClientAnimationComponent",
         offset: 0,
@@ -60,7 +54,6 @@ pub const RULES: &[Rule] = &[
             depth: 1,
         }],
     },
-    // `buildBoneToPartMapping`.
     Rule {
         class: "ActorSkeletalAnimationPlayer",
         offset: 0,

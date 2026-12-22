@@ -1,6 +1,3 @@
-//! Recognition of real game captures. The captures and the game fonts are not in the
-//! repository; without them the tests print which one is missing and pass.
-
 mod common;
 
 use ocr::{Options, Rect};
@@ -44,7 +41,6 @@ fn a_region_reads_only_its_lines() {
         );
         return;
     };
-    // The bottom-left chat area of the 2522x1360 capture.
     let region = Rect::new(0, 1100, 1300, 260);
     let options = Options {
         region: Some(region),

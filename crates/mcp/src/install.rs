@@ -1,6 +1,3 @@
-//! The game installation: where its files and this server's files live. Process discovery,
-//! launch and stop are in the platform module's `impl Install`.
-
 use std::{
     env,
     path::{Path, PathBuf},
@@ -13,28 +10,18 @@ use crate::{
 
 pub const GAME_EXE: &str = "minecraft.windows.exe";
 
-/// Paths of one installation.
 #[derive(Clone, Debug)]
 pub struct Install {
-    /// This server's folder for the game: the staged agent, its endpoint file, logs and
-    /// captures live in `profile/agent`. Linux: the mcbe-gdk-linux profile for its prefix,
-    /// else a folder per prefix under this server's data folder. Windows:
-    /// `%LOCALAPPDATA%\bedrock-mcp`.
     pub profile: PathBuf,
-    /// Where the game's `Minecraft Bedrock` data folders are found (see
-    /// [`platform::roaming_dirs`]). Linux: the Wine prefix. Windows: `%APPDATA%`.
     pub prefix: PathBuf,
 }
 
 impl Install {
-    /// Where the staged agent DLL, its endpoint file, its log and captures live.
     pub fn agent_dir(&self) -> PathBuf {
         self.profile.join("agent")
     }
 }
 
-/// The Windows build outputs: `$BEDROCK_MCP_WINDOWS_DIR`, this executable's directory, then
-/// the platform's build directories next to it.
 pub fn windows_artifact(name: &str) -> Result<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(dir) = env::var_os("BEDROCK_MCP_WINDOWS_DIR").filter(|dir| !dir.is_empty()) {

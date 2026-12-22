@@ -1,15 +1,3 @@
-//! The warm-up before a play-test: after a world loads, the held item's attachable can play no
-//! animations until the selected slot changes and the player moves. The warm-up selects another
-//! hotbar slot and back, walks about a block forward and back, puts the player back where it
-//! stood facing the same way, and checks the attachable with the unstable layer's
-//! player_render when it is active; once more when it still does not animate.
-//!
-//! With the Bridge pack it reads the player and inventory there and puts the player back with
-//! a Script API teleport. Without it, it reads the position and selected slot natively from
-//! the game's local server (single player), takes the next slot without reading the
-//! inventory, confirms each slot change with a native read and puts the player back with `/tp`
-//! (cheats).
-
 use serde_json::{Value, json};
 
 use super::{CONFIRM_TIMEOUT, Game, Request, perform, point_of};
@@ -19,16 +7,11 @@ use crate::{
     world::{World, distance, number, shortest_turn},
 };
 
-/// How long each walk of the warm-up holds a movement key.
 const WALK_MS: u64 = 250;
-/// How far from the start the player may end before it is put back.
 const DRIFT: f64 = 0.2;
-/// How many warm-ups run at most while the attachable does not animate.
 const ATTEMPTS: usize = 2;
-/// Native reads (one server tick each) a slot change gets to show.
 const SLOT_READS: usize = 5;
 
-/// Where the warm-up reads the player and how it puts the player back.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Bridge,
@@ -44,7 +27,6 @@ impl Source {
     }
 }
 
-/// What one read of the player gives the warm-up.
 struct Spot {
     location: Option<[f64; 3]>,
     yaw: Option<f64>,
@@ -76,8 +58,6 @@ fn read_spot(game: &mut dyn Game, world: &World, source: Source) -> Result<Spot>
     })
 }
 
-/// When an action_sequence warms up: always, never, or `auto` (when it records, or when the
-/// connected player has not warmed up since the world loaded).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WarmUp {
     On,
@@ -87,7 +67,6 @@ pub enum WarmUp {
 }
 
 impl WarmUp {
-    /// `true`, `false` or `"auto"`; missing is auto.
     pub fn parse(value: Option<&Value>) -> Result<Self> {
         Ok(match value {
             None | Some(Value::Null) => Self::Auto,
@@ -98,7 +77,6 @@ impl WarmUp {
         })
     }
 
-    /// Whether a run warms up; `record` says whether it records.
     pub fn wanted(self, game: &mut dyn Game, record: bool) -> bool {
         match self {
             Self::On => true,
@@ -113,8 +91,6 @@ impl WarmUp {
     }
 }
 
-/// Run the warm-up for the connected player; its report `{done, swapped_slot, walked,
-/// attachable, attempts, detail}`. Remembers the world it warmed up in.
 pub fn warm_up(game: &mut dyn Game) -> Value {
     match run(game) {
         Ok(report) => {
@@ -149,7 +125,6 @@ fn not_done(detail: String) -> Value {
     })
 }
 
-/// Select `slot`; with the native source, confirmed only once a native read shows it.
 fn select(game: &mut dyn Game, source: Source, slot: u64) -> Result<bool> {
     let confirmed = act(game, "hotbar_select", json!({ "slot": slot }))?;
     if source == Source::Bridge {
@@ -187,7 +162,6 @@ fn run(game: &mut dyn Game) -> Result<Value> {
         }
     };
     let start = read_spot(game, &world, source)?;
-    // Another slot: with the pack, the next one holding a different item (or nothing).
     let selected = start.slot.map(|slot| slot.min(8));
     let other = match (source, selected) {
         (Source::Bridge, selected) => {
@@ -248,7 +222,6 @@ fn run(game: &mut dyn Game) -> Result<Value> {
             json!({ "forward": -1, "duration_ms": WALK_MS }),
         )?;
         walked = true;
-        // Put the player back where it stood, facing the same way.
         let now = read_spot(game, &world, source)?;
         if let (Some(start), Some(at), Some(yaw), Some(pitch)) =
             (start.location, now.location, start.yaw, start.pitch)
@@ -290,8 +263,6 @@ fn run(game: &mut dyn Game) -> Result<Value> {
         match game.attachable() {
             Ok(Some(found)) => {
                 let animating = found["animating"] == true;
-                // With nothing in hand there is no attachable to warm, so a second round
-                // would change nothing.
                 let none = found["attachables"].as_u64() == Some(0);
                 attachable = found;
                 if animating || none {
@@ -336,8 +307,6 @@ fn run(game: &mut dyn Game) -> Result<Value> {
     }))
 }
 
-/// A warm-up report as the default replies give it: `{done, detail}`, with detail one line
-/// on what it did, whether the held item's attachable animates, and why not.
 pub fn warm_summary(report: &Value) -> Value {
     let mut line = Vec::new();
     if report["done"] == true {

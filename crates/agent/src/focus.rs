@@ -1,19 +1,3 @@
-//! Keeping the game active while a client drives it.
-//!
-//! The agent assumes Minecraft stops applying mouse look and attacks once its window is told
-//! it lost activation (`WM_ACTIVATE`, `WM_ACTIVATEAPP`, `WM_KILLFOCUS`), as on alt-tab. While
-//! a client is connected the agent withholds those notifications and answers the game's own
-//! `GetForegroundWindow` and `GetFocus` with its window, so input keeps working while the
-//! player uses other windows. The agent never moves the real foreground or focus. The game's
-//! `ClipCursor` requests are dropped while its window is not really in front, so the player's
-//! cursor is never confined to a window they left.
-//!
-//! While the client overrides the pointer, the game's own cursor queries answer with that
-//! pointer: `GetCursorPos` returns it, and the real cursor's `WM_MOUSEMOVE` and
-//! `WM_MOUSELEAVE` are dropped. The agent assumes menus read the pointer through these window
-//! paths, where the real cursor (often outside the window) would cancel the hover and the
-//! click would land nowhere. The window procedure also applies the input [`lock`].
-
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use endpoint::log;
@@ -32,11 +16,8 @@ use crate::{
     lock::{self, WM_MOUSELEAVE},
 };
 
-/// Set while a client is connected.
 static HELD: AtomicBool = AtomicBool::new(false);
-/// Whether the game was last told it is active.
 static ACTIVE: AtomicBool = AtomicBool::new(true);
-/// A deactivation was withheld and the game has not been reactivated since.
 static WITHHELD: AtomicBool = AtomicBool::new(false);
 static ORIGINAL_PROC: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_FOREGROUND: AtomicUsize = AtomicUsize::new(0);
@@ -48,7 +29,6 @@ type WindowQuery = unsafe extern "system" fn() -> HWND;
 type Clip = unsafe extern "system" fn(*const RECT) -> i32;
 type CursorPos = unsafe extern "system" fn(*mut POINT) -> i32;
 
-/// The client pointer while the client overrides it.
 fn overridden_pointer() -> Option<(i64, i64)> {
     let synthetic = &gameinput::SYNTHETIC;
     synthetic.pointer_active.load(Ordering::Acquire).then(|| {
@@ -63,12 +43,10 @@ fn really_in_front() -> bool {
     (unsafe { GetForegroundWindow() }) == keyboard::window()
 }
 
-/// Whether the game currently believes it is the active window.
 pub fn game_active() -> bool {
     ACTIVE.load(Ordering::Acquire)
 }
 
-/// Whether a client is connected and the game is kept active.
 pub fn held() -> bool {
     HELD.load(Ordering::Acquire)
 }
@@ -86,7 +64,6 @@ unsafe extern "system" fn window_proc(
         WM_KILLFOCUS => (true, false),
         _ => (false, false),
     };
-    // The agent's own messages carry a tag; the game gets them without it.
     let (lparam, ours) = match lock::untag(lparam) {
         Some(lparam) => (lparam, true),
         None => (lparam, false),
@@ -101,7 +78,6 @@ unsafe extern "system" fn window_proc(
     }
     if deactivation && HELD.load(Ordering::Acquire) {
         WITHHELD.store(true, Ordering::Release);
-        // The game may hold a cursor clip from while it was in front.
         unsafe { ClipCursor(std::ptr::null()) };
         return 0;
     }
@@ -166,7 +142,6 @@ unsafe extern "system" fn cursor_pos_hook(point: *mut POINT) -> i32 {
     unsafe { original(point) }
 }
 
-/// Redirect the game executable's import of `function` to `hook`.
 fn hook_import(function: &str, hook: usize, original: &AtomicUsize) -> bool {
     let module = unsafe { GetModuleHandleW(std::ptr::null()) } as *const u8;
     // SAFETY: the executable is a mapped PE32+ image.
@@ -179,8 +154,6 @@ fn hook_import(function: &str, hook: usize, original: &AtomicUsize) -> bool {
     unsafe { gameinput::patch(slot, hook) }.is_some()
 }
 
-/// Subclass the game window and hook its focus queries; the hooks stay inert until a client
-/// connects.
 pub fn install() -> bool {
     let window = keyboard::window();
     ACTIVE.store(really_in_front(), Ordering::Release);
@@ -224,8 +197,6 @@ fn post(message: u32, wparam: usize) {
     unsafe { PostMessageW(keyboard::window(), message, wparam, 0) };
 }
 
-/// Keep the game active while a client is connected. An inactive game is told it is active
-/// again without touching the real focus.
 pub fn hold() {
     HELD.store(true, Ordering::Release);
     if !ACTIVE.load(Ordering::Acquire) {
@@ -236,7 +207,6 @@ pub fn hold() {
     }
 }
 
-/// Stop holding focus; deliver a withheld deactivation if the window is still not in front.
 pub fn release() {
     HELD.store(false, Ordering::Release);
     if WITHHELD.swap(false, Ordering::AcqRel) && !really_in_front() {

@@ -1,6 +1,3 @@
-//! `cargo run --release -p rtti --example vtables -- <exe> <Class>...`
-//! Prints each class's vtables (subobject offset, RVA, slot count).
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut arguments = std::env::args().skip(1);
     let path = arguments.next().ok_or("usage: vtables <exe> <Class>...")?;

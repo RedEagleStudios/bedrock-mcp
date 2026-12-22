@@ -1,8 +1,3 @@
-//! Linux: the game runs under Wine or Proton, started by any launcher. The server finds it by
-//! its process and derives the prefix, Wine and game folder from it; mcbe-gdk-linux is the
-//! configured install it falls back to and launches. The window belongs to the desktop
-//! backend in [`super::desktop`].
-
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -28,45 +23,35 @@ use crate::{
 };
 
 const LAUNCHER: &str = "mcbe-gdk-linux";
-/// A shell command that starts the game; it replaces mcbe-gdk-linux for game_launch.
 pub const LAUNCH_COMMAND: &str = "BEDROCK_MCP_LAUNCH_COMMAND";
-/// Run the game inside a headless gamescope: `1` for 1920x1080, or `WIDTHxHEIGHT`.
 pub const HEADLESS: &str = "BEDROCK_MCP_HEADLESS";
 const GAMESCOPE: &str = "gamescope";
 const HEADLESS_SIZE: (u32, u32) = (1920, 1080);
-/// gamescope's frame limit; the game renders at this rate though no screen shows it.
 const HEADLESS_FPS: u32 = 60;
 const DEBUGGERS: [&str; 2] = ["winedbg", "winedbg.exe"];
-/// What [`Install::crash_handler_running`] looks for, for messages.
 pub const CRASH_HANDLER: &str = "Wine's crash debugger";
-/// How to build the Windows artifacts the server injects.
 pub const BUILD_HINT: &str = "build it with `cargo build --release --target x86_64-pc-windows-gnu -p bedrock-agent -p bedrock-unstable -p bedrock-inject` (or scripts/build-windows.sh)";
-/// Where the Windows build outputs sit relative to this executable's directory.
 pub const ARTIFACT_DIRS: &[&str] = &["../x86_64-pc-windows-gnu/release"];
 
 const INJECTOR_NAME: &str = "bedrock-inject.exe";
 const INJECTOR_TIMEOUT: Duration = Duration::from_secs(60);
 const SYNC_VARIABLES: [&str; 3] = ["WINEFSYNC", "WINEESYNC", "WINENTSYNC"];
 const ENGINE_LIBRARY_DIRS: [&str; 2] = ["x86_64-linux-gnu", "i386-linux-gnu"];
-/// Folders inside a prefix whose DLLs belong to Windows or installed runtimes, not mods.
 const PREFIX_SYSTEM_DIRS: [&str; 3] = [
     "drive_c/windows",
     "drive_c/Program Files",
     "drive_c/Program Files (x86)",
 ];
 
-/// ffmpeg's input pipe size; Linux allows unprivileged pipes up to 1 MiB by default.
 const PIPE_BYTES: i32 = 1 << 20;
 const RENDER_NODES: &str = "/dev/dri";
 
-/// A running Minecraft process and the Wine prefix it runs in (canonical).
 #[derive(Clone, Debug, PartialEq)]
 struct RunningGame {
     pid: u32,
     prefix: PathBuf,
 }
 
-/// Every Wine process whose program (argv[0]) is Minecraft.Windows.exe, by pid.
 fn running_games() -> Vec<RunningGame> {
     let own = std::process::id();
     let mut games: Vec<RunningGame> = proc_pids()
@@ -96,8 +81,6 @@ fn describe(games: &[RunningGame]) -> String {
     format!("Minecraft processes: {}", list.join(", "))
 }
 
-/// The process's Wine prefix: `WINEPREFIX` (Wine's default `~/.wine` without it), with
-/// symlinks such as Proton's `pfx/pfx` and trailing slashes resolved.
 fn wine_prefix(env: &[(String, OsString)]) -> PathBuf {
     let prefix = lookup(env, "WINEPREFIX")
         .map(PathBuf::from)
@@ -110,7 +93,6 @@ fn canonical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// A non-empty variable of a process environment.
 fn lookup<'a>(env: &'a [(String, OsString)], name: &str) -> Option<&'a OsStr> {
     env.iter()
         .find(|(key, value)| key == name && !value.is_empty())
@@ -121,15 +103,12 @@ fn var(name: &str) -> Option<OsString> {
     env::var_os(name).filter(|value| !value.is_empty())
 }
 
-/// `${XDG_DATA_HOME:-~/.local/share}`.
 fn data_home() -> PathBuf {
     var("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| {
         PathBuf::from(var("HOME").unwrap_or_else(|| "/".into())).join(".local/share")
     })
 }
 
-/// This server's folder for a game in `prefix` that no configured install owns: the prefix
-/// path with `/` turned into `-`, under `<data home>/bedrock-mcp/games`.
 fn discovered_profile(data_home: &Path, prefix: &Path) -> PathBuf {
     let key: String = prefix
         .to_string_lossy()
@@ -140,8 +119,6 @@ fn discovered_profile(data_home: &Path, prefix: &Path) -> PathBuf {
     data_home.join("bedrock-mcp/games").join(key)
 }
 
-/// The profile whose `agent` folder holds the agent DLL mapped in `/proc/<pid>/maps`, so a
-/// game that already has the agent keeps using its endpoint instead of loading a second copy.
 fn mapped_agent_profile(maps: &str) -> Option<PathBuf> {
     let dll = mapped_paths(maps).find(|path| {
         path.file_name()
@@ -151,16 +128,12 @@ fn mapped_agent_profile(maps: &str) -> Option<PathBuf> {
     (dir.file_name()? == "agent").then(|| dir.parent().map(Path::to_path_buf))?
 }
 
-/// Whether an executable `name` is on `PATH`.
 fn on_path(name: &str) -> bool {
     var("PATH").is_some_and(|path| env::split_paths(&path).any(|dir| dir.join(name).is_file()))
 }
 
-/// The current game's gamescope size when it runs headless; set at each launch and attach.
 static HEADLESS_GAME: Mutex<Option<(u32, u32)>> = Mutex::new(None);
 
-/// The gamescope size for a launch: game_launch's `headless` argument when given (`true`, a
-/// size such as `"1280x720"`, or `false` to launch on the desktop), else [`HEADLESS`].
 pub fn resolve_headless(argument: Option<&Value>) -> Result<Option<(u32, u32)>> {
     match argument {
         None | Some(Value::Null) => {
@@ -174,8 +147,6 @@ pub fn resolve_headless(argument: Option<&Value>) -> Result<Option<(u32, u32)>> 
     }
 }
 
-/// `1`, `true` or `yes` for the default size, `WIDTHxHEIGHT` for another; unset, `0`,
-/// `false` or `no` for none.
 fn parse_headless(value: Option<&str>) -> Result<Option<(u32, u32)>> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -200,38 +171,28 @@ fn parse_headless(value: Option<&str>) -> Result<Option<(u32, u32)>> {
         })
 }
 
-/// Whether game `pid` runs inside gamescope, which gives the processes it starts this
-/// variable; its window is then out of the desktop's reach.
 pub fn runs_in_gamescope(pid: u32) -> bool {
     environ(pid)
         .iter()
         .any(|(name, _)| name == "GAMESCOPE_WAYLAND_DISPLAY")
 }
 
-/// Record the current game's headless size, or `None` for a game on the desktop; the desktop
-/// backend follows it.
 pub fn set_headless_game(size: Option<(u32, u32)>) {
     *HEADLESS_GAME
         .lock()
         .unwrap_or_else(|poison| poison.into_inner()) = size;
 }
 
-/// The current game's headless size, when it runs inside gamescope.
 pub fn headless_game() -> Option<(u32, u32)> {
     *HEADLESS_GAME
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
 }
 
-/// Whether `$BEDROCK_MCP_LAUNCH_COMMAND` is set and never expands its arguments, so a game it
-/// starts gets no link or other game argument. A launcher that takes none, such as Bedrock On
-/// Linux's `play`, has to be called this way.
 pub fn launch_drops_args() -> bool {
     var(LAUNCH_COMMAND).is_some_and(|command| !expands_args(&command.to_string_lossy()))
 }
 
-/// Whether the shell `command` expands its positional arguments (`$@`, `$*`, `$1` and the
-/// like, braced or not).
 fn expands_args(command: &str) -> bool {
     command.match_indices('$').any(|(at, _)| {
         let rest = command[at + 1..].trim_start_matches('{');
@@ -239,8 +200,6 @@ fn expands_args(command: &str) -> bool {
     })
 }
 
-/// gamescope's arguments up to the `--` before the command it runs: its own output with no
-/// screen behind it, at `size` and [`HEADLESS_FPS`].
 fn headless_args((width, height): (u32, u32)) -> Vec<String> {
     vec![
         "--backend".to_owned(),
@@ -255,12 +214,7 @@ fn headless_args((width, height): (u32, u32)) -> Vec<String> {
     ]
 }
 
-/// `profile` is this server's folder for the game, `prefix` its Wine prefix. The configured
-/// install is mcbe-gdk-linux's: root `R`, profile `R/profile`, prefix
-/// `R/profile/compatdata/pfx`.
 impl Install {
-    /// The game that runs, when exactly one does or one runs in the configured install's
-    /// prefix; else the configured install.
     pub fn from_env() -> Self {
         let configured = Self::configured();
         if configured.game_pid().is_some() {
@@ -272,9 +226,6 @@ impl Install {
         }
     }
 
-    /// mcbe-gdk-linux's install: `$MCBE_GDK_ROOT`, else
-    /// `${XDG_DATA_HOME:-~/.local/share}/mcbe-gdk-linux`; `$BOL_WINEPREFIX` overrides the
-    /// prefix.
     fn configured() -> Self {
         let root = var("MCBE_GDK_ROOT")
             .map(PathBuf::from)
@@ -286,9 +237,6 @@ impl Install {
         Self { profile, prefix }
     }
 
-    /// The install of a running game: the configured one when the game runs in its prefix,
-    /// else the game's prefix with the profile whose agent the game already loaded, or this
-    /// server's own folder for that prefix.
     fn for_game(game: &RunningGame) -> Self {
         let configured = Self::configured();
         if canonical(&configured.prefix) == game.prefix {
@@ -303,9 +251,6 @@ impl Install {
         }
     }
 
-    /// The install game_launch drives: game `pid` when given; else this one while its game
-    /// runs, the only running game, or, with none running, the install the next launch
-    /// starts. Fails when several games run and `pid` does not pick one.
     pub fn select(&self, pid: Option<u32>) -> Result<Self> {
         let games = running_games();
         let own = canonical(&self.prefix);
@@ -336,8 +281,6 @@ impl Install {
         }
     }
 
-    /// Where a failed start leaves details: the launcher's `profile/logs` when it has one,
-    /// else the game's own log folder.
     pub fn logs_dir(&self) -> PathBuf {
         let launcher_logs = self.profile.join("logs");
         if launcher_logs.is_dir() {
@@ -349,16 +292,12 @@ impl Install {
             .map_or(launcher_logs, |root| root.join("logs"))
     }
 
-    /// Whether this is mcbe-gdk-linux's install and its command is available. With
-    /// `$BEDROCK_MCP_LAUNCH_COMMAND` set, another launcher owns the configured install, so
-    /// stopping the game signals it instead of running mcbe-gdk-linux.
     fn launcher_owned(&self) -> bool {
         var(LAUNCH_COMMAND).is_none()
             && canonical(&self.prefix) == canonical(&Self::configured().prefix)
             && on_path(LAUNCHER)
     }
 
-    /// The Proton engine directory from mcbe-gdk-linux's `profile/settings.json`.
     fn configured_engine(&self) -> Result<PathBuf> {
         let path = self.profile.join("settings.json");
         let settings: Value = fs::read(&path)
@@ -379,7 +318,6 @@ impl Install {
         }
     }
 
-    /// The Wine that runs game `pid`, from its process, else mcbe-gdk-linux's engine.
     fn wine(&self, pid: u32, env: &[(String, OsString)]) -> Result<PathBuf> {
         let exe = fs::read_link(format!("/proc/{pid}/exe")).ok();
         if let Some(wine) = game_wine(env, exe.as_deref()) {
@@ -395,7 +333,6 @@ impl Install {
         Ok(wine)
     }
 
-    /// PIDs whose `WINEPREFIX` resolves to this prefix.
     fn prefix_pids(&self) -> Vec<u32> {
         let Ok(target) = fs::canonicalize(&self.prefix) else {
             return Vec::new();
@@ -413,7 +350,6 @@ impl Install {
         found
     }
 
-    /// The game process in this prefix.
     pub fn game_pid(&self) -> Option<u32> {
         let own = canonical(&self.prefix);
         running_games()
@@ -422,7 +358,6 @@ impl Install {
             .map(|game| game.pid)
     }
 
-    /// Whether Wine's crash debugger runs in the prefix.
     pub fn crash_handler_running(&self) -> bool {
         self.prefix_pids().into_iter().any(|pid| {
             argv(pid)
@@ -431,9 +366,6 @@ impl Install {
         })
     }
 
-    /// The Unix path of the game executable of `pid`: its Windows argv[0] through the
-    /// prefix's `dosdevices`, else the image Wine mapped (from `/proc/<pid>/maps`), else the
-    /// executable in its working directory.
     pub fn game_exe(&self, pid: u32) -> Option<PathBuf> {
         let program = argv(pid).into_iter().next()?.to_string_lossy().into_owned();
         windows_to_unix(&self.prefix, &program)
@@ -455,9 +387,6 @@ impl Install {
             })
     }
 
-    /// File names of DLLs mapped in game `pid` that come from neither the game, Wine, the
-    /// prefix's Windows and program folders, nor this server: other mods, which may hook
-    /// the same functions as the agent.
     pub fn other_mods(&self, pid: u32) -> Vec<String> {
         let Ok(maps) = fs::read_to_string(format!("/proc/{pid}/maps")) else {
             return Vec::new();
@@ -481,10 +410,6 @@ impl Install {
         foreign_dlls(&maps, &known)
     }
 
-    /// Start the game detached: `$BEDROCK_MCP_LAUNCH_COMMAND` through `sh -c` (with `args`
-    /// as `$@`), else `mcbe-gdk-linux launch [args...]`, inside a headless gamescope of
-    /// `headless` size when given. Returns the install to drive: for a launch command, the
-    /// game it started, once its process appears within `timeout`.
     pub fn launch(
         &self,
         args: &[String],
@@ -535,7 +460,6 @@ impl Install {
                 command
             }
         };
-        // A launch command or gamescope writes its output where the user can read it.
         let log = (custom.is_some() || headless.is_some())
             .then(|| data_home().join("bedrock-mcp/launch-command.log"));
         let (output, errors) = match &log {
@@ -555,7 +479,6 @@ impl Install {
         command
             .spawn()
             .map_err(|error| Error::msg(format!("Cannot run {name}: {error}")))?;
-        // The flag also switches the desktop backend: no compositor reaches gamescope.
         set_headless_game(headless);
         let Some(log) = log.filter(|_| custom.is_some()) else {
             return Ok(Self::configured());
@@ -577,8 +500,6 @@ impl Install {
         })
     }
 
-    /// Stop the game: `mcbe-gdk-linux stop` for its install, else SIGTERM to the game
-    /// process, which Wine turns into a process exit.
     pub fn stop(&self) -> Result<String> {
         if self.launcher_owned() {
             let output = Command::new(LAUNCHER)
@@ -611,8 +532,6 @@ impl Install {
     }
 }
 
-/// The folders that may hold `Minecraft Bedrock` data folders: every Wine user's roaming
-/// AppData in the prefix.
 pub fn roaming_dirs(prefix: &Path) -> Vec<PathBuf> {
     let mut homes: Vec<PathBuf> = fs::read_dir(prefix.join("drive_c/users"))
         .into_iter()
@@ -628,7 +547,6 @@ pub fn roaming_dirs(prefix: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Run `command` in a new session so it outlives this server and its terminal.
 fn detach(command: &mut Command) {
     // SAFETY: setsid is async-signal-safe and touches no memory of the parent.
     unsafe {
@@ -660,7 +578,6 @@ fn argv(pid: u32) -> Vec<OsString> {
         .unwrap_or_default()
 }
 
-/// `/proc/<pid>/environ` as pairs.
 fn environ(pid: u32) -> Vec<(String, OsString)> {
     fs::read(format!("/proc/{pid}/environ"))
         .map(|raw| parse_environ(&raw))
@@ -677,7 +594,6 @@ fn parse_environ(raw: &[u8]) -> Vec<(String, OsString)> {
         .collect()
 }
 
-/// Lower-cased last component of a Unix or Windows path.
 fn basename(argument: &OsString) -> String {
     let text = argument.to_string_lossy();
     let trimmed = text.trim_end_matches(['/', '\\']);
@@ -688,7 +604,6 @@ fn basename(argument: &OsString) -> String {
         .to_lowercase()
 }
 
-/// `C:\a\b.exe` as `<prefix>/dosdevices/c:/a/b.exe`; Unix paths stay as they are.
 fn windows_to_unix(prefix: &Path, program: &str) -> Option<PathBuf> {
     if program.starts_with('/') {
         return Some(PathBuf::from(program));
@@ -706,7 +621,6 @@ fn windows_to_unix(prefix: &Path, program: &str) -> Option<PathBuf> {
     )
 }
 
-/// The file paths mapped in a `/proc/<pid>/maps` listing; paths may contain spaces.
 fn mapped_paths(maps: &str) -> impl Iterator<Item = PathBuf> + '_ {
     maps.lines().filter_map(|line| {
         let mut rest = line;
@@ -720,12 +634,10 @@ fn mapped_paths(maps: &str) -> impl Iterator<Item = PathBuf> + '_ {
     })
 }
 
-/// The mapped file in `/proc/<pid>/maps` whose name is the game executable.
 fn mapped_exe(maps: &str) -> Option<PathBuf> {
     mapped_paths(maps).find(|path| basename(&path.clone().into_os_string()) == GAME_EXE)
 }
 
-/// File names of the DLLs mapped in `maps` outside the `known` folders, sorted, once each.
 fn foreign_dlls(maps: &str, known: &[PathBuf]) -> Vec<String> {
     let mut names: Vec<String> = mapped_paths(maps)
         .filter(|path| {
@@ -740,9 +652,6 @@ fn foreign_dlls(maps: &str, known: &[PathBuf]) -> Vec<String> {
     names
 }
 
-/// The `wine` that runs a game process: Proton's `$PROTONPATH/files/bin/wine`, else the
-/// `wine` in a `bin` folder above the process image (Wine's preloader) or next to it, else
-/// `$WINELOADER`.
 fn game_wine(env: &[(String, OsString)], exe: Option<&Path>) -> Option<PathBuf> {
     let proton = lookup(env, "PROTONPATH").map(|dir| Path::new(dir).join("files/bin/wine"));
     let near_image = exe.and_then(|exe| {
@@ -759,8 +668,6 @@ fn game_wine(env: &[(String, OsString)], exe: Option<&Path>) -> Option<PathBuf> 
         .or(loader.filter(|wine| wine.is_file()))
 }
 
-/// The Wine installation `wine` belongs to: the folder above its `bin`, or its own folder
-/// for a loader outside `bin`.
 fn wine_root(wine: &Path) -> Option<PathBuf> {
     let dir = wine.parent()?;
     Some(if dir.file_name()? == "bin" {
@@ -774,10 +681,8 @@ pub fn alive(pid: u32) -> bool {
     Path::new(&format!("/proc/{pid}")).exists()
 }
 
-/// When process `pid` started, from `/proc/<pid>/stat` and the boot time.
 pub fn started_at(pid: u32) -> Option<SystemTime> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    // Fields after the parenthesised command name; starttime is field 22 overall.
     let rest = &stat[stat.rfind(')')? + 2..];
     let ticks: u64 = rest.split(' ').nth(19)?.parse().ok()?;
     let boot: u64 = fs::read_to_string("/proc/stat")
@@ -795,9 +700,6 @@ pub fn started_at(pid: u32) -> Option<SystemTime> {
     )
 }
 
-/// Environment for the game's wine to join the game's wineserver: the inherited
-/// environment, the prefix, quiet Wine debug output, the game's sync mode, and the Wine
-/// installation's libraries (under `root`) first on `LD_LIBRARY_PATH`.
 fn injector_environment(
     inherited: impl IntoIterator<Item = (OsString, OsString)>,
     root: &Path,
@@ -840,8 +742,6 @@ fn injector_environment(
     env
 }
 
-/// The path the agent in the game opens for `path`: `Z:\...`, as Wine maps the root
-/// filesystem.
 pub fn agent_path(path: &Path) -> String {
     format!("Z:{}", path.display().to_string().replace('/', "\\"))
 }
@@ -862,7 +762,6 @@ fn injector_failure(code: Option<i32>) -> String {
     }
 }
 
-/// Load the staged `dll` into the game by running `bedrock-inject.exe` under the game's Wine.
 pub fn inject(install: &Install, pid: u32, dll: &Path, clock: &dyn Clock) -> Result<()> {
     let game = environ(pid);
     let wine = install.wine(pid, &game)?;
@@ -911,12 +810,10 @@ pub fn inject(install: &Install, pid: u32, dll: &Path, clock: &dyn Clock) -> Res
     Ok(())
 }
 
-/// The shared-memory file the agent copies frames of game `pid` into; RAM-backed.
 pub fn frame_file(pid: u32, stamp_ms: u128) -> PathBuf {
     PathBuf::from(format!("/dev/shm/bedrock-frames-{pid}-{stamp_ms}"))
 }
 
-/// Local ports with a bound socket in a `/proc/net/udp{,6}` table.
 fn udp_ports(table: &str) -> Vec<u16> {
     table
         .lines()
@@ -928,14 +825,12 @@ fn udp_ports(table: &str) -> Vec<u16> {
         .collect()
 }
 
-/// Whether any socket has UDP port `port` bound.
 pub fn udp_port_bound(port: u16) -> bool {
     ["/proc/net/udp", "/proc/net/udp6"]
         .iter()
         .any(|path| fs::read_to_string(path).is_ok_and(|table| udp_ports(&table).contains(&port)))
 }
 
-/// A child process in its own session (process group), stopped as a group.
 pub struct ProcessGroup {
     child: Child,
 }
@@ -956,7 +851,6 @@ impl ProcessGroup {
         self.child.try_wait()
     }
 
-    /// SIGTERM the group, then SIGKILL it when the leader has not exited after `grace`.
     pub fn stop(mut self, clock: &dyn Clock, grace: Duration) {
         let pid = self.child.id();
         if let Ok(group) = i32::try_from(pid) {
@@ -976,7 +870,6 @@ impl ProcessGroup {
     }
 }
 
-/// The first GPU render node, which VAAPI encodes on.
 fn render_node() -> Result<PathBuf> {
     let mut nodes: Vec<PathBuf> = fs::read_dir(RENDER_NODES)
         .map_err(|error| Error::msg(format!("Cannot list {RENDER_NODES}: {error}")))?
@@ -993,7 +886,6 @@ fn render_node() -> Result<PathBuf> {
         .ok_or_else(|| Error::msg("No GPU render node in /dev/dri"))
 }
 
-/// Containers can expose a GPU to the game without exposing VAAPI render nodes.
 pub fn video_encoder(codec: &str) -> Result<(VideoEncoder, Option<String>)> {
     encoder_for(render_node(), codec)
 }
@@ -1039,8 +931,6 @@ fn vaapi(device: &Path, codec: &str) -> Result<VideoEncoder> {
     })
 }
 
-/// Spawn `command` writing into its stdin through a 1 MiB pipe; the default 64 KiB buffer
-/// splits each frame into hundreds of writes.
 pub fn spawn_piped(command: &mut Command) -> std::io::Result<(Child, File)> {
     let mut child = command.stdin(Stdio::piped()).spawn()?;
     let stdin = child.stdin.take().expect("piped above");
@@ -1049,8 +939,6 @@ pub fn spawn_piped(command: &mut Command) -> std::io::Result<(Child, File)> {
     Ok((child, File::from(OwnedFd::from(stdin))))
 }
 
-// Wine opens a PulseAudio playback stream from the game's Unix process.
-// Never substitute a sink monitor, which would include unrelated applications.
 fn game_stream(inputs: &Value, pid: u32) -> Option<u32> {
     let pid = pid.to_string();
     inputs.as_array()?.iter().find_map(|input| {
@@ -1109,12 +997,10 @@ impl AudioCapture {
         &self.path
     }
 
-    /// When capture started.
     pub fn started(&self) -> Instant {
         self.started
     }
 
-    /// Stop the capture and wait up to `timeout` for the file; false when it did not finish.
     pub fn finish(&mut self, clock: &dyn Clock, timeout: Duration) -> bool {
         if let Ok(pid) = i32::try_from(self.child.id()) {
             // SAFETY: signalling our own child; parec finishes its file on SIGINT.
@@ -1184,7 +1070,6 @@ mod tests {
             let error = parse_headless(Some(bad)).unwrap_err().to_string();
             assert!(error.contains(HEADLESS), "{bad}: {error}");
         }
-        // The argument wins over the setting, and false launches on the desktop.
         assert_eq!(
             resolve_headless(Some(&json!(true))).unwrap(),
             Some(HEADLESS_SIZE)

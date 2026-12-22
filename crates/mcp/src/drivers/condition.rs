@@ -1,7 +1,3 @@
-//! Conditions an action sequence checks while it runs: `stop_when`, and a step's `wait_for`,
-//! `if` and `repeat.until`. A check reads the game once and says whether the condition holds,
-//! with what showed it.
-
 use std::{collections::HashMap, time::Duration};
 
 use serde::Deserialize;
@@ -16,27 +12,20 @@ use crate::{
     world::{World, distance, number},
 };
 
-/// A condition, written as an object with one key: `{"event": {...}}`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Check {
-    /// An event from the merged stream, named `name` (ignoring case) and containing `contains`
-    /// in its body's JSON text.
     Event {
         name: Option<String>,
         contains: Option<String>,
-        /// What showed the event once it came; the events after a cursor only grow, so it
-        /// keeps holding.
         #[serde(skip)]
         seen: Option<Value>,
     },
-    /// An entity of type `matches` within `radius` blocks of `actor`.
     Entity {
         matches: String,
         radius: Option<f64>,
         actor: Option<Actor>,
     },
-    /// A field of the Bridge pack's player state compared with a value.
     State {
         actor: Option<Actor>,
         path: String,
@@ -44,7 +33,6 @@ pub enum Check {
         above: Option<f64>,
         equals: Option<Value>,
     },
-    /// `actor` within `radius` blocks of `position`.
     Near {
         actor: Option<Actor>,
         position: Vec3,
@@ -58,7 +46,6 @@ pub enum Check {
 const DEFAULT_ENTITY_RADIUS: f64 = 32.0;
 
 impl Check {
-    /// Reject conditions that can never be checked.
     pub fn validate(&self) -> Result<()> {
         match self {
             Self::Event { .. } => Ok(()),
@@ -109,12 +96,10 @@ impl Check {
         }
     }
 
-    /// Whether any part reads events.
     pub fn reads_events(&self) -> bool {
         self.any_part(&|check| matches!(check, Self::Event { .. }))
     }
 
-    /// Whether any part reads the Bridge pack's player state.
     pub fn reads_state(&self) -> bool {
         self.any_part(&|check| matches!(check, Self::State { .. }))
     }
@@ -128,7 +113,6 @@ impl Check {
             }
     }
 
-    /// Visit the texts an event condition matches: its name and contains.
     pub fn visit(&self, visit: &mut dyn FnMut(&str)) {
         match self {
             Self::Event { name, contains, .. } => {
@@ -140,7 +124,6 @@ impl Check {
         }
     }
 
-    /// [`Check::visit`], changing the texts.
     pub fn visit_mut(&mut self, visit: &mut dyn FnMut(&mut String)) {
         match self {
             Self::Event { name, contains, .. } => {
@@ -155,16 +138,12 @@ impl Check {
     }
 }
 
-/// What a check reads the game through.
 pub struct Probe<'a> {
     pub world: &'a World,
-    /// Whether the Bridge pack answers.
     pub bridge: bool,
-    /// The actor for conditions that do not name one.
     pub actor: &'a Actor,
 }
 
-/// A condition being watched: events count from `since`.
 pub struct Watch {
     check: Check,
     since: EventCursor,
@@ -175,13 +154,11 @@ impl Watch {
         Self { check, since }
     }
 
-    /// What shows the condition holding, or `None` when it does not hold now.
     pub fn holds(&mut self, game: &mut dyn Game, probe: &Probe) -> Result<Option<Value>> {
         let mut states = HashMap::new();
         eval(&mut self.check, game, probe, &self.since, &mut states)
     }
 
-    /// The condition, to fill in references once their entities exist.
     pub fn check_mut(&mut self) -> &mut Check {
         &mut self.check
     }
@@ -221,7 +198,6 @@ fn eval(
         } => {
             let radius = radius.unwrap_or(DEFAULT_ENTITY_RADIUS);
             let found = match actor_of(actor) {
-                // Commands over the WebSocket run at the connected player.
                 Actor::Me => probe.world.entity_near(matches, radius)?,
                 actor => {
                     let [x, y, z] = position(probe, &actor, states)?;
@@ -292,7 +268,6 @@ fn eval(
     })
 }
 
-/// Numbers compare by value, so `equals: 20` matches a state of `20.0`.
 fn values_equal(value: &Value, expected: &Value) -> bool {
     match (value.as_f64(), expected.as_f64()) {
         (Some(a), Some(b)) => a == b,
@@ -300,7 +275,6 @@ fn values_equal(value: &Value, expected: &Value) -> bool {
     }
 }
 
-/// The Bridge pack's `re_mcp:state` for `actor`, read once per check.
 fn state(probe: &Probe, actor: &Actor, states: &mut HashMap<String, Value>) -> Result<Value> {
     let command = format!("re_mcp:state{}", actor.argument());
     if let Some(state) = states.get(&command) {
@@ -311,7 +285,6 @@ fn state(probe: &Probe, actor: &Actor, states: &mut HashMap<String, Value>) -> R
     Ok(state)
 }
 
-/// Where `actor` stands: the Bridge pack's state, or `querytarget` without the pack.
 fn position(probe: &Probe, actor: &Actor, states: &mut HashMap<String, Value>) -> Result<[f64; 3]> {
     if !probe.bridge {
         return Ok(probe.world.actor_target(actor)?.position);
@@ -321,7 +294,6 @@ fn position(probe: &Probe, actor: &Actor, states: &mut HashMap<String, Value>) -
         .ok_or_else(|| Error::msg(format!("re_mcp:state{} has no location.", actor.argument())))
 }
 
-/// The value at a dotted path such as `health.current` or `effects.0.id`.
 fn field<'a>(state: &'a Value, path: &str) -> Result<&'a Value> {
     let mut value = state;
     for key in path.split('.') {

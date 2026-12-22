@@ -1,10 +1,3 @@
-//! Finds the GameTests a behavior pack registers by reading its scripts: the
-//! `register("<class>", "<name>", ...)` and `registerAsync(...)` calls of
-//! `@minecraft/server-gametest` with literal names, and the literal `.tag(...)` and `.batch(...)`
-//! calls chained to them. It reads bundled and minified output too, where the import renames
-//! `register`. BDS has no command that lists registered tests, so this is the only way to know
-//! them before they run.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -12,42 +5,32 @@ use std::{
 
 const MODULE: &str = "@minecraft/server-gametest";
 const REGISTER: [&str; 2] = ["register", "registerAsync"];
-/// Bounds on what one discovery reads.
 const MAX_FILES: usize = 2_000;
 const MAX_BYTES: u64 = 64 << 20;
 
-/// A registered test.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Registered {
-    /// `<class>:<name>`, as `/gametest run` takes it.
     pub id: String,
     pub class: String,
     pub tags: Vec<String>,
     pub batch: Option<String>,
-    /// A chained `.tag(...)` or `.batch(...)` whose argument is not a string literal.
     pub unknown_chain: bool,
 }
 
 impl Registered {
-    /// Whether `/gametest runset <tag>` runs this test: `suite:all` runs every test, other tags
-    /// match a test's class or one of its tags.
     pub fn matches(&self, tag: &str) -> bool {
         tag == "suite:all" || self.class == tag || self.tags.iter().any(|known| known == tag)
     }
 }
 
-/// The tests found in a set of packs, and why the list may be incomplete.
 #[derive(Debug, Default)]
 pub struct Discovery {
     pub tests: Vec<Registered>,
-    /// Calls whose names are not literals, as `file: call`; the tests they register are unknown.
     pub unresolved: Vec<String>,
     pub files: usize,
-    /// Set when the bounds stopped the scan.
     pub truncated: bool,
 }
 
-/// Scan the `scripts` folder of each behavior pack folder.
 pub fn discover(packs: &[PathBuf]) -> Discovery {
     let mut discovery = Discovery::default();
     let mut budget = MAX_BYTES;
@@ -107,15 +90,12 @@ fn collect_scripts(dir: &Path, files: &mut Vec<PathBuf>, truncated: &mut bool) {
 #[derive(Clone, Debug, PartialEq)]
 enum Token {
     Ident(String),
-    /// A string or a template without substitutions.
     Str(String),
-    /// A template with substitutions.
     Template,
     Punct(char),
     Other,
 }
 
-/// Add the tests `text` registers to `discovery`.
 pub fn scan(text: &str, file: &str, discovery: &mut Discovery) {
     let tokens = tokenize(text);
     let (functions, namespaces) = imports(&tokens);
@@ -151,7 +131,6 @@ pub fn scan(text: &str, file: &str, discovery: &mut Discovery) {
     }
 }
 
-/// Local names bound to `register`/`registerAsync`, and namespace imports of the module.
 fn imports(tokens: &[Token]) -> (Vec<String>, Vec<String>) {
     let mut functions = Vec::new();
     let mut namespaces = Vec::new();
@@ -197,7 +176,6 @@ fn imports(tokens: &[Token]) -> (Vec<String>, Vec<String>) {
     (functions, namespaces)
 }
 
-/// The index of the `(` when a register call starts at `at`.
 fn register_call(
     tokens: &[Token],
     at: usize,
@@ -222,7 +200,6 @@ fn register_call(
     None
 }
 
-/// The index of the bracket that closes the one at `open`, or the end.
 fn matching(tokens: &[Token], open: usize) -> usize {
     let mut depth = 0usize;
     for (at, token) in tokens.iter().enumerate().skip(open) {
@@ -240,7 +217,6 @@ fn matching(tokens: &[Token], open: usize) -> usize {
     tokens.len()
 }
 
-/// `"class", "name", ...` → the two names.
 fn literal_names(arguments: &[Token]) -> Option<(String, String)> {
     match arguments {
         [
@@ -254,7 +230,6 @@ fn literal_names(arguments: &[Token]) -> Option<(String, String)> {
     }
 }
 
-/// Follow `.method(args)` calls after a registration.
 fn chain(tokens: &[Token], mut at: usize, test: &mut Registered) {
     while tokens.get(at) == Some(&Token::Punct('.')) {
         let (Some(Token::Ident(method)), Some(Token::Punct('('))) =
@@ -277,7 +252,6 @@ fn chain(tokens: &[Token], mut at: usize, test: &mut Registered) {
     }
 }
 
-/// Split JavaScript into the tokens the scan needs; it skips comments and regex literals.
 fn tokenize(text: &str) -> Vec<Token> {
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
@@ -328,7 +302,6 @@ fn tokenize(text: &str) -> Vec<Token> {
     tokens
 }
 
-/// A string literal starting at `start`: its value and the index after it.
 fn quoted(chars: &[char], start: usize) -> (String, usize) {
     let quote = chars[start];
     let mut value = String::new();
@@ -349,7 +322,6 @@ fn quoted(chars: &[char], start: usize) -> (String, usize) {
     (value, at + 1)
 }
 
-/// A template literal: its text when it has no substitutions, and the index after it.
 fn template(chars: &[char], start: usize) -> (Option<String>, usize) {
     let mut value = String::new();
     let mut plain = true;
@@ -369,7 +341,6 @@ fn template(chars: &[char], start: usize) -> (Option<String>, usize) {
     (plain.then_some(value), at + 1)
 }
 
-/// The index after the `}` that closes a template substitution whose body starts at `start`.
 fn substitution_end(chars: &[char], start: usize) -> usize {
     let mut depth = 1;
     let mut at = start;
@@ -397,7 +368,6 @@ fn substitution_end(chars: &[char], start: usize) -> usize {
     at
 }
 
-/// A `/` starts a regex literal unless it follows a value.
 fn regex_allowed(previous: Option<&Token>) -> bool {
     match previous {
         None => true,

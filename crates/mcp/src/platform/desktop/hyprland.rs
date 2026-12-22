@@ -1,7 +1,3 @@
-//! Hyprland: hyprctl finds, sizes and places the game window and keeps it rendering while
-//! hidden; grim captures the window's own buffer. Configs written in Lua take `hl.*`
-//! evaluations; older configs take keywords and plain dispatches, tried second.
-
 use std::{
     fs,
     path::Path,
@@ -73,7 +69,6 @@ impl Desktop for Hyprland {
     }
 }
 
-/// Whether `hyprctl version` answers, so the compositor really is reachable.
 pub fn answers() -> bool {
     run("hyprctl", &["version"]).is_ok_and(|output| output.status.success())
 }
@@ -102,7 +97,6 @@ fn hyprctl(args: &[&str]) -> Result<Value> {
     })
 }
 
-/// The window of process `pid` among `clients`, on its monitor from `monitors`.
 fn find_window(clients: &Value, monitors: &Value, pid: u32) -> Option<Window> {
     let client = clients
         .as_array()?
@@ -133,7 +127,6 @@ fn find_window(clients: &Value, monitors: &Value, pid: u32) -> Option<Window> {
     })
 }
 
-/// `grim -g` geometry.
 fn geometry(window: &Window) -> String {
     format!(
         "{},{} {}x{}",
@@ -147,8 +140,6 @@ fn game_window(pid: u32) -> Result<Window> {
     find_window(&clients, &monitors, pid).ok_or_else(|| Error::msg("Minecraft has no window yet."))
 }
 
-/// Make the window floating and give it this logical size. Lua configs take `hl.dsp`
-/// dispatches; older configs `setfloating` and `resizewindowpixel`.
 fn resize(pid: u32, width: u32, height: u32) -> Result<Window> {
     let window = game_window(pid)?;
     let target = format!("pid:{pid}");
@@ -169,14 +160,6 @@ fn resize(pid: u32, width: u32, height: u32) -> Result<Window> {
     game_window(pid)
 }
 
-/// Keep the game rendering while its workspace is hidden, at Hyprland's
-/// `misc:render_unfocused_fps`; otherwise a hidden game drops to about one frame a second and
-/// held input barely acts. Also turn off `focus_on_activate` for the window, so the game
-/// activating itself never switches the user to its workspace. Lua configs take `hl.dsp`
-/// dispatches; older configs `setprop`.
-///
-/// A window that opened on a hidden workspace stays at one frame a second until Hyprland lays
-/// it out once, so a hidden window is floated and tiled back, which leaves it where it was.
 fn keep_rendering(pid: u32) -> Result<()> {
     let target = format!("pid:{pid}");
     let set = |prop: &str, value: &str| {
@@ -197,15 +180,8 @@ fn keep_rendering(pid: u32) -> Result<()> {
     Ok(())
 }
 
-/// Name of the window rule [`open_on_workspace`] adds, so a later launch replaces it.
 const WORKSPACE_RULE: &str = "bedrock-mcp-workspace";
 
-/// Make the game window open on `workspace` without switching to it, through a window rule
-/// on its class. The rule only places the window: `no_initial_focus` or `focus_on_activate`
-/// in it leave the hidden game at one frame a second despite `render_unfocused`, so
-/// [`keep_rendering`] turns `focus_on_activate` off on the window once it exists. Lua configs
-/// take `hl.window_rule`; older configs a `windowrule` keyword. The rule lasts until Hyprland
-/// reloads its config.
 fn open_on_workspace(workspace: &str) -> Result<()> {
     let lua = format!(
         "hl.window_rule({{ name = \"{WORKSPACE_RULE}\", enabled = true, match = {{ class = \"^(minecraft\\\\.windows\\\\.exe)$\" }}, workspace = \"{workspace} silent\" }})"
@@ -223,7 +199,6 @@ fn open_on_workspace(workspace: &str) -> Result<()> {
     Ok(())
 }
 
-/// Move the game window to `workspace` without following it.
 fn move_to_workspace(pid: u32, workspace: &str) -> Result<()> {
     let target = format!("pid:{pid}");
     let lua = format!(
@@ -244,8 +219,6 @@ fn dispatch(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Capture the window to `path` at full size; return an inline PNG at most `max_width`
-/// physical pixels wide when asked.
 fn screenshot(window: &Window, path: &Path, max_width: Option<u32>) -> Result<Option<Vec<u8>>> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -265,13 +238,9 @@ fn screenshot(window: &Window, path: &Path, max_width: Option<u32>) -> Result<Op
     result.map(Some)
 }
 
-/// Capture the window at `scale` times its logical size. Its own buffer is captured when
-/// Hyprland names the toplevel, so a window on a hidden workspace or under other windows
-/// still captures; without a name only an on-screen window can be captured.
 fn grim(window: &Window, scale: f64, path: &Path) -> Result<()> {
     let path = path.to_string_lossy();
     let output = match &window.toplevel {
-        // Toplevel captures scale the window's physical buffer.
         Some(toplevel) => {
             let scale = format!("{}", scale / window.scale);
             run("grim", &["-s", &scale, "-T", toplevel, &path])?
@@ -294,15 +263,12 @@ fn grim(window: &Window, scale: f64, path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Hyprland's frame rate for hidden windows with `render_unfocused`.
 fn unfocused_fps() -> Result<i64> {
     hyprctl(&["-j", "getoption", UNFOCUSED_FPS])?["int"]
         .as_i64()
         .ok_or_else(|| Error::msg(format!("hyprctl did not report {UNFOCUSED_FPS}")))
 }
 
-/// Set Hyprland's frame rate for hidden windows with `render_unfocused`. Lua configs take an
-/// `hl.config` evaluation; older configs a keyword.
 fn set_unfocused_fps(fps: i64) -> Result<()> {
     let lua = format!("hl.config({{ misc = {{ render_unfocused_fps = {fps} }} }})");
     let evaluated = run("hyprctl", &["eval", &lua])
@@ -316,8 +282,6 @@ fn set_unfocused_fps(fps: i64) -> Result<()> {
     Ok(())
 }
 
-/// Raise Hyprland's hidden-window frame rate to at least `fps` for a recording. Returns the
-/// rate to restore afterwards, or a note when it could not be raised.
 fn raise_hidden_fps(fps: i64) -> std::result::Result<Option<i64>, String> {
     match unfocused_fps() {
         Ok(current) if current < fps => match set_unfocused_fps(fps) {
@@ -330,7 +294,6 @@ fn raise_hidden_fps(fps: i64) -> std::result::Result<Option<i64>, String> {
     }
 }
 
-/// Put back the hidden-window frame rate [`raise_hidden_fps`] replaced.
 fn restore_hidden_fps(previous: i64) {
     let _ = set_unfocused_fps(previous);
 }

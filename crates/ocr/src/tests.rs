@@ -1,5 +1,3 @@
-//! End-to-end recognition of synthetic pixel text.
-
 use super::*;
 use crate::font::{Font, Glyph, tests::glyph};
 
@@ -38,8 +36,6 @@ fn font() -> Font {
     }
 }
 
-/// Draw `text` with its pen at (`x`, baseline `y`), `scale` pixels per font pixel, in
-/// `color`, with a quarter-brightness shadow one font pixel down and right.
 fn draw(
     rgba: &mut [u8],
     width: usize,
@@ -85,7 +81,6 @@ fn scene() -> Image {
     let mut rgba = Vec::with_capacity(w * h * 4);
     for y in 0..h {
         for x in 0..w {
-            // A dim, uneven background.
             let v = 40 + ((x / 7 + y / 5) % 3) as u8 * 6;
             rgba.extend_from_slice(&[v, v + 4, v + 10, 255]);
         }
@@ -123,7 +118,6 @@ fn reads_shadowed_pixel_text_at_two_scales() {
             .iter()
             .all(|l| l.engine == Engine::Glyphs && l.confidence > 0.95)
     );
-    // The first line's box covers its glyphs: pen 20, 12 glyph cells high at most.
     assert_eq!(lines[0].x, 20);
     assert!(lines[0].y <= 50 - 21 && lines[0].y + lines[0].height >= 50);
 }

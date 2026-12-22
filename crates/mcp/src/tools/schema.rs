@@ -1,8 +1,5 @@
-//! Shared pieces of tool input schemas.
-
 use serde_json::{Value, json};
 
-/// A closed object schema.
 pub fn object(properties: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false })
 }
@@ -12,7 +9,6 @@ pub fn describe(mut schema: Value, description: &str) -> Value {
     schema
 }
 
-/// A rectangle in logical window pixels.
 pub fn region() -> Value {
     object(
         json!({

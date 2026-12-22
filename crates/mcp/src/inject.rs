@@ -1,6 +1,3 @@
-//! Loading the agent DLL into the running game and connecting to it. The platform module
-//! does the injection itself.
-
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -18,14 +15,10 @@ use crate::{
     platform::{self, CRASH_HANDLER},
 };
 
-/// The agent may wait for the game window before it listens.
 const ENDPOINT_TIMEOUT: Duration = Duration::from_secs(40);
-/// A running game that never writes its main-menu markers is injected after this long.
 const MENU_CEILING: Duration = Duration::from_secs(150);
 const POLL: Duration = Duration::from_millis(200);
 
-/// Copy `source` to `dir/<name>` unless the same bytes are already there. The copy replaces
-/// the old file by rename, so a game that maps the previous DLL keeps its inode.
 pub fn stage_dll(source: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let target = dir.join(name);
@@ -36,7 +29,6 @@ pub fn stage_dll(source: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
     }
     let staged = dir.join(format!(".{name}.staging"));
     fs::write(&staged, &wanted)?;
-    // Windows refuses to replace a DLL that a running process has loaded.
     fs::rename(&staged, &target).map_err(|error| {
         let _ = fs::remove_file(&staged);
         Error::msg(format!(
@@ -47,8 +39,6 @@ pub fn stage_dll(source: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
     Ok(target)
 }
 
-/// Connect to the agent in the running game, injecting it first when none answers.
-/// Injection waits for the main menu, since agents loaded earlier lose mouse input.
 pub fn attach(install: &Install, clock: &dyn Clock) -> Result<AgentConnection> {
     let dir = install.agent_dir();
     if let Some(connection) = try_connect(&dir)? {
@@ -79,8 +69,6 @@ pub fn attach(install: &Install, clock: &dyn Clock) -> Result<AgentConnection> {
     )
 }
 
-/// Stage `dll_name` from the Windows artifacts, inject it into `pid`, and poll `connect`
-/// until its endpoint answers, the game dies, or `timeout` passes.
 pub fn inject_and_connect<T>(
     install: &Install,
     pid: u32,
@@ -144,7 +132,6 @@ mod tests {
         assert!(!agent.join(".bedrock_agent.dll.staging").exists());
     }
 
-    /// A game that maps the previous DLL keeps its inode.
     #[cfg(unix)]
     #[test]
     fn staging_replaces_changed_dlls_by_rename_only() {

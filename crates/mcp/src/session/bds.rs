@@ -1,5 +1,3 @@
-//! Bedrock Dedicated Server runs with no client: GameTests and pack load checks.
-
 use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, de::DeserializeOwned};
@@ -14,11 +12,8 @@ use crate::{
     worlds,
 };
 
-/// How long a load check may take unless told otherwise.
 const DEFAULT_CHECK_TIMEOUT_MS: u64 = 120_000;
 
-/// The arguments of a tool that takes one run's options at the top level, or a `runs` list of
-/// them next to the shared options.
 pub struct Batch<Shared, Item> {
     shared: Shared,
     runs: Vec<Item>,
@@ -36,7 +31,6 @@ impl<'de, Shared: DeserializeOwned + SharedFields, Item: DeserializeOwned> Deser
     }
 }
 
-/// The option names a call shares across its runs.
 pub trait SharedFields {
     const FIELDS: &'static [&'static str];
 }

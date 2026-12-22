@@ -1,6 +1,3 @@
-//! The `docs` toolset: pack validation, pack fixes, Bedrock JSON schemas and Molang
-//! evaluation. None of these need the game to run.
-
 use serde_json::json;
 
 use super::{

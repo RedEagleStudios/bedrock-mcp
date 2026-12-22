@@ -1,42 +1,11 @@
-//! Ore UI pages: the elements of the live Coherent Gameface views, read with a fixed script.
-//!
-//! Ore UI screens are Gameface views. Each is an `OreUI::View`, whose primary vtable is the
-//! `OreUI::IView` interface (24 slots in LeviLamina's header) with `update(double)` in slot 4,
-//! `getUrl()` in 13 and `getState()` in 17; its `cohtml::IViewListener` subobject at +0x18
-//! (26 slots) has `OnReadyForBindings` in 7 and `OnBindingsReleased` in 8. LeviLamina puts the
-//! view's `cohtml::View*` (`mGamefaceView`) first after the listener, at +0x20. The code
-//! tolerates more virtuals and members between game versions: it accepts a `View` vtable with
-//! more than 24 slots, and takes the first pointer in +0x20..+0x40 whose object has a vtable
-//! outside the game's image (Gameface ships as its own module) with at least 69 slots, all of
-//! them code.
-//!
-//! The public Gameface C++ API reference gives the order of `cohtml::View`'s methods. Its
-//! absolute indices differ from the game's by a constant, so the code uses only the relative
-//! positions: `RegisterForEvent`, `ExecuteScript(const char*)`, `AddInitialScript` and
-//! `GetBinder` keep their documented spacing at slots 54, 62, 63 and 68. The probe below
-//! confirms slot 62 on each game before the layer uses it for requests.
-//!
-//! The Ore UI library's log handler (`OreUI::Library::mLogHandler`, 2 slots; LeviLamina:
-//! `OreUI::EmptyLogHandler`) is a `cohtml::Logging::ILogHandler`. The layer replaces its
-//! `WriteLog(Severity, const char*, size_t)`, slot 1, in its vtable, and relies on the page's
-//! console output reaching it; the probe checks that.
-//!
-//! The `update` hook runs on the thread the game drives the view from. After the original
-//! returns, and only when a probe or a request waits, it checks the view (state painted,
-//! bindings not released) and calls `ExecuteScript` with a fixed read-only script. The script
-//! prints its JSON result with `console` under a nonce marker; the `WriteLog` hook takes the
-//! marked lines out and passes every other message on. No lock is held across the script
-//! call, so the code still works if the console output reaches `WriteLog` on the same thread
-//! during the call.
-//!
-//! The capability stays pending until a probe script's nonce comes back from a live view.
-//! If it never does, the layer stops calling slot 62 for the rest of the session.
-//!
-//! References: LeviLamina's `src-client/mc/client/gui/oreui/views/View.h`,
-//! `oreui/interface/IView.h`, `oreui/interface/ViewState.h`, `oreui/Library.h`,
-//! `oreui/EmptyLogHandler.h`, `mc/external/gameface/cohtml/IViewListener.h` and
-//! `cohtml/ILogHandler.h`; the Gameface C++ API reference for `cohtml::View`
-//! (docs.coherent-labs.com).
+// https://docs.coherent-labs.com/
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/oreui/views/View.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/oreui/interface/IView.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/oreui/interface/ViewState.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/oreui/Library.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/client/gui/oreui/EmptyLogHandler.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/external/gameface/cohtml/IViewListener.h
+// https://github.com/LiteLDev/LeviLamina/blob/f77f0159e1b104022b2ccdc8b6143557149fe412/src/client/common/mc/external/gameface/cohtml/ILogHandler.h
 
 use std::{
     collections::HashMap,
@@ -59,49 +28,32 @@ use crate::{capability, memory::Memory, vtable::Resolver};
 
 const NAME: &str = "oreui";
 const VIEW_CLASS: &str = "OreUI::View";
-/// `OreUI::IView`'s slots in LeviLamina's header; the code accepts more.
 const VIEW_SLOTS: usize = 24;
 const LISTENER_OFFSET: usize = 0x18;
-/// `cohtml::IViewListener`'s slots in LeviLamina's header.
 const LISTENER_SLOTS: usize = 26;
-/// The Ore UI library's log handler, by LeviLamina's name for it.
 const LOG_CLASS: &str = "OreUI::EmptyLogHandler";
 const LOG_SLOTS: usize = 2;
 
-/// `OreUI::IView` slots.
 const UPDATE: usize = 4;
 const GET_URL: usize = 13;
 const GET_STATE: usize = 17;
-/// `cohtml::IViewListener` slots.
 const ON_READY_FOR_BINDINGS: usize = 7;
 const ON_BINDINGS_RELEASED: usize = 8;
-/// `cohtml::Logging::ILogHandler::WriteLog`.
 const WRITE_LOG: usize = 1;
 
-/// Where to look for `OreUI::View::mGamefaceView`: LeviLamina puts it first after the
-/// listener subobject, at +0x20; the code tolerates more members before it.
 const VIEW_GAMEFACE: std::ops::Range<usize> = 0x20..0x40;
-/// `cohtml::View::ExecuteScript`, and the vtable must hold code up to `GetBinder` (68): both
-/// placed by their documented spacing from `RegisterForEvent` and `AddInitialScript`.
 const EXECUTE_SCRIPT: usize = 62;
 const GAMEFACE_SLOTS: usize = 69;
 
-/// `OreUI::ViewState::ActiveFirstMeaningfulPaintHappened`: the page has loaded and drawn.
 const PAINTED: u8 = 2;
 
-/// Updates of painted views before the probe runs, so the page has settled.
 const PROBE_SETTLE: u32 = 30;
-/// View updates the probe waits for its answer.
 const PROBE_FRAMES: u32 = 120;
-/// Console methods the probe tries, in order of preference.
 const METHODS: [&str; 4] = ["log", "info", "warn", "error"];
-/// Chunk sizes the probe tries, largest first.
 const CHUNKS: [usize; 2] = [4000, 1000];
 
-/// How long a request waits for any view to update, and for all of them to answer.
 const FIRST_UPDATE: Duration = Duration::from_millis(300);
 const WAIT: Duration = Duration::from_millis(2000);
-/// Bounds of one answer.
 const MAX_PARTS: usize = 1024;
 const MAX_ANSWER: usize = 2 << 20;
 const MAX_URL: usize = 1024;
@@ -109,10 +61,6 @@ const MAX_URL: usize = 1024;
 const MARKER: &[u8] = b"re_mcp:";
 const END: &[u8] = b"|re_end";
 
-/// The page script. Only `__NONCE__`, `__METHOD__` and `__CHUNK__` change. It reads the DOM
-/// and writes nothing, catches every exception, and bounds the elements it scans and keeps,
-/// their text and its output. Non-ASCII characters leave as `\u` escapes so a chunk can end
-/// anywhere.
 const SCRIPT: &str = r#"(function(){
 var N="__NONCE__",M="__METHOD__",C=__CHUNK__,MAXK=1500,MAXS=12000,MAXC=2000,MAXT=256,MAXO=1048576;
 function out(s){
@@ -167,7 +115,6 @@ out(JSON.stringify({href:String(location.href),title:String(document.title||""),
 }catch(x){out(JSON.stringify({detail:"the page script failed: "+String(x)}));}
 })();"#;
 
-/// The probe: for each console method, one short line and one line of each chunk size.
 const PROBE: &str = r#"(function(){
 var N=[__NONCES__],M=["log","info","warn","error"],C=[4000,1000];
 for(var m=0;m<M.length;m++){
@@ -187,44 +134,28 @@ static ORIGINAL_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_READY: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_RELEASED: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_WRITE_LOG: AtomicUsize = AtomicUsize::new(0);
-/// The `OreUI::View` primary vtable.
 static VIEW_TABLE: AtomicUsize = AtomicUsize::new(0);
-/// Addresses the game's image spans; Gameface's own vtables lie outside it.
 static GAME_IMAGE: OnceLock<std::ops::Range<usize>> = OnceLock::new();
 
-/// Nonzero while a probe or a request waits for the views: the update hook's fast path.
 static WORK: AtomicU32 = AtomicU32::new(0);
-/// Console method index and chunk size the probe found; the script uses them.
 static METHOD: AtomicUsize = AtomicUsize::new(0);
 static CHUNK: AtomicUsize = AtomicUsize::new(CHUNKS[1]);
 static NONCES: AtomicU64 = AtomicU64::new(0);
 
-/// Readiness per view address: set by `OnReadyForBindings`, cleared by `OnBindingsReleased`.
-/// A view with no entry was ready before the layer loaded.
 static READY: Mutex<Vec<(usize, bool)>> = Mutex::new(Vec::new());
 
-/// The last script handed to `ExecuteScript`, kept alive until the next one.
 static LAST_SCRIPT: Mutex<Option<CString>> = Mutex::new(None);
-/// Serializes requests.
 static REQUESTS: Mutex<()> = Mutex::new(());
 
 enum Probe {
-    /// Waiting for a painted view; counts its updates.
     Waiting(u32),
-    /// The script ran; counts view updates since.
-    Running {
-        first: u64,
-        updates: u32,
-    },
+    Running { first: u64, updates: u32 },
     Done,
-    /// Never call the script again.
     Off,
 }
 
-/// One marked message being put together from its chunks.
 struct Answer {
     parts: Vec<Option<String>>,
-    /// A chunk came without its end mark: the log cut it.
     cut: bool,
 }
 
@@ -234,7 +165,6 @@ impl Answer {
     }
 }
 
-/// A view a request visited.
 struct Visit {
     view: usize,
     url: String,
@@ -248,13 +178,11 @@ struct Job {
     generation: u64,
     url: Option<String>,
     visits: Vec<Visit>,
-    /// A visited view updated again: every live view had its frame.
     cycled: bool,
 }
 
 struct State {
     probe: Probe,
-    /// Answers by nonce, for the probe and the current job only.
     answers: HashMap<u64, Answer>,
     job: Option<Job>,
     generation: u64,
@@ -370,7 +298,6 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .position(|window| window == needle)
 }
 
-/// One marked chunk: nonce, index, count and text, and whether its end mark came with it.
 fn parse(bytes: &[u8]) -> Option<(u64, usize, usize, &[u8], bool)> {
     let at = find(bytes, MARKER)?;
     let rest = &bytes[at + MARKER.len()..];
@@ -389,7 +316,6 @@ fn parse(bytes: &[u8]) -> Option<(u64, usize, usize, &[u8], bool)> {
     }
 }
 
-/// Store a marked chunk; true when the message was ours and must not reach the game's log.
 fn take(bytes: &[u8]) -> bool {
     if find(bytes, MARKER).is_none() {
         return false;
@@ -426,16 +352,15 @@ unsafe extern "system" fn update_hook(this: *mut c_void, time: f64) {
     }
 }
 
-/// What the update hook learned about a view.
 struct Seen {
     url: String,
     state: u8,
-    /// Why the script cannot run on it now, if it cannot.
     blocked: Option<String>,
 }
 
-/// # Safety
-/// `view` must be the `OreUI::View` whose `update` is running on this thread.
+/** # Safety
+ * `view` must be the `OreUI::View` whose `update` is running on this thread.
+ */
 unsafe fn look(view: usize) -> Seen {
     let mut memory = Memory::default();
     let table = VIEW_TABLE.load(Ordering::Acquire);
@@ -485,9 +410,6 @@ unsafe fn look(view: usize) -> Seen {
     }
 }
 
-/// The view's `cohtml::View` and its `ExecuteScript`: the first member in [`VIEW_GAMEFACE`]
-/// that points at an object whose vtable lies outside the game's image and holds
-/// [`GAMEFACE_SLOTS`] slots of code.
 fn gameface(view: usize) -> Result<(usize, ExecuteScript), String> {
     let mut memory = Memory::default();
     let image = GAME_IMAGE.get().ok_or("the game's image is not known")?;
@@ -537,13 +459,11 @@ fn executable(address: usize) -> bool {
         && info.Protect & PAGE_GUARD == 0
 }
 
-/// Run `script` on the view; microseconds it took.
 fn run(view: usize, script: String) -> Result<u64, String> {
     let (gameface, execute) = gameface(view)?;
     let script = CString::new(script).map_err(|_| "the script holds a NUL".to_owned())?;
     let start = Instant::now();
-    // SAFETY: the game drives this view from this thread, inside its update; the script is
-    // ours and NUL-terminated, and stays alive until the next one replaces it.
+    // SAFETY: the game drives this view from this thread, inside its update; the script is ours and NUL-terminated, and stays alive until the next one replaces it.
     unsafe { execute(gameface as *mut c_void, script.as_ptr()) };
     let took = start.elapsed().as_micros() as u64;
     *LAST_SCRIPT
@@ -553,7 +473,6 @@ fn run(view: usize, script: String) -> Result<u64, String> {
 }
 
 fn nonce() -> u64 {
-    // Mix a counter with the clock so a stale line from an earlier load never matches.
     let count = NONCES.fetch_add(1, Ordering::AcqRel) + 1;
     let clock = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -561,11 +480,11 @@ fn nonce() -> u64 {
     (clock << 16) ^ count
 }
 
-/// Lines the probe prints: per method, a short one and one per chunk size.
 const PROBE_LINES: u64 = (METHODS.len() * (1 + CHUNKS.len())) as u64;
 
-/// # Safety
-/// On the game thread, inside `view`'s own update.
+/** # Safety
+ * On the game thread, inside `view`'s own update.
+ */
 unsafe fn serve(view: usize) {
     let seen = unsafe { look(view) };
     let mut guard = state();
@@ -628,8 +547,6 @@ unsafe fn serve(view: usize) {
     }
 }
 
-/// Settle the probe from which of its lines arrived (complete, cut), per method: the short
-/// line, then one line per chunk size.
 fn finish_probe(arrived: Result<Vec<(bool, bool)>, String>) {
     let choice = arrived.as_ref().ok().and_then(|arrived| {
         METHODS.iter().enumerate().find_map(|(method, _)| {
@@ -688,7 +605,6 @@ fn finish_probe(arrived: Result<Vec<(bool, bool)>, String>) {
     }
 }
 
-/// Run the current request's script on `view`, once per request.
 fn serve_job(view: usize, seen: &Seen) {
     let mut guard = state();
     let Some(job) = guard.job.as_mut() else {
@@ -715,7 +631,6 @@ fn serve_job(view: usize, seen: &Seen) {
         .as_deref()
         .is_some_and(|wanted| !seen.url.contains(wanted))
     {
-        // Not asked for: remember the visit so the cycle still completes.
         visit.detail = Some("skipped by the URL filter".into());
         job.visits.push(visit);
         return;
@@ -760,7 +675,6 @@ fn serve_job(view: usize, seen: &Seen) {
     CHANGED.notify_all();
 }
 
-/// Whether every visited view that ran the script has answered.
 fn answered(state: &State, job: &Job) -> bool {
     job.visits.iter().all(|visit| {
         visit.nonce.is_none_or(|nonce| {
@@ -772,8 +686,6 @@ fn answered(state: &State, job: &Job) -> bool {
     })
 }
 
-/// The pages of the live views (whose URL contains `url`, when given), read on their next
-/// frames.
 pub fn read(url: Option<String>) -> Result<Vec<OreUiView>, String> {
     let _serial = REQUESTS.lock().unwrap_or_else(|poison| poison.into_inner());
     let mut guard = state();

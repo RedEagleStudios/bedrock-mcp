@@ -1,14 +1,3 @@
-//! Locking the player's real input out of the game while a client plays.
-//!
-//! While locked, the window procedure drops the real keyboard messages (raw keyboard input
-//! too) and the real mouse messages that reach the game window, and every GameInput mouse
-//! reading carries only the client's motion, buttons and wheel. Window management messages
-//! (activation, size, close) always pass. The agent tells its own posted messages apart by a
-//! tag in the high half of `lParam`, which input messages from the system leave zero; the
-//! window procedure strips the tag before the game sees the message, so the agent never
-//! relies on timing. A real F9 press unlocks at once, is kept from the game, and counts a
-//! take-over the client reads in the status. The agent unlocks when its client disconnects.
-
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
 use endpoint::log;
@@ -27,25 +16,20 @@ use windows_sys::Win32::{
 
 use crate::{gameinput, keyboard};
 
-/// `VK_F9`, kept here so the agent needs no keyboard feature of windows-sys.
 const VK_F9: usize = 0x78;
-/// `WM_MOUSEHOVER` and `WM_MOUSELEAVE`, which windows-sys keeps behind another feature.
 const WM_MOUSEHOVER: u32 = 0x02A1;
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
 
-/// "mcpg" in the high half of `lParam` marks a message the agent posted.
 const TAG: isize = 0x6D63_7067 << 32;
 const LOW_HALF: isize = 0xFFFF_FFFF;
 
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static TAKEOVERS: AtomicU64 = AtomicU64::new(0);
 
-/// Mark `lparam` (a 32-bit message parameter) as posted by the agent.
 pub fn tag(lparam: LPARAM) -> LPARAM {
     (lparam & LOW_HALF) | TAG
 }
 
-/// The original `lParam` of a message the agent posted; None for any other message.
 pub fn untag(lparam: LPARAM) -> Option<LPARAM> {
     (lparam & !LOW_HALF == TAG).then_some(lparam & LOW_HALF)
 }
@@ -64,8 +48,6 @@ pub fn set(locked: bool) {
     }
 }
 
-/// The player pressed F9: unlock, count it, and let go of what the client holds so the game
-/// does not keep walking or attacking under the player.
 fn take_over() {
     if LOCKED.swap(false, Ordering::AcqRel) {
         TAKEOVERS.fetch_add(1, Ordering::AcqRel);
@@ -75,13 +57,11 @@ fn take_over() {
     }
 }
 
-/// What the locked window procedure does with a real (untagged) message.
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {
     Pass,
     Drop,
     TakeOver,
-    /// `WM_INPUT`: only raw keyboard input is dropped, so the device must be read first.
     RawInput,
 }
 
@@ -96,14 +76,11 @@ fn classify(message: u32, wparam: WPARAM) -> Verdict {
     }
 }
 
-/// For raw input from a keyboard, whether it is an F9 press; None for other devices or when
-/// the input cannot be read.
 fn raw_keyboard(handle: LPARAM) -> Option<bool> {
     // SAFETY: an all-zero RAWINPUT is valid plain data.
     let mut raw: RAWINPUT = unsafe { std::mem::zeroed() };
     let mut size = size_of::<RAWINPUT>() as u32;
-    // SAFETY: `raw` is writable for `size` bytes; a larger (HID) input fails instead of
-    // writing past it.
+    // SAFETY: `raw` is writable for `size` bytes; a larger (HID) input fails instead of writing past it.
     let read = unsafe {
         GetRawInputData(
             handle as HRAWINPUT,
@@ -124,7 +101,6 @@ fn raw_keyboard(handle: LPARAM) -> Option<bool> {
     )
 }
 
-/// The answer to a real message while locked, or None to pass it to the game.
 pub fn filter(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     if !locked() {
         return None;
@@ -140,21 +116,16 @@ pub fn filter(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Optio
             if raw_keyboard(lparam)? {
                 take_over();
             }
-            // Raw input the game never sees still needs DefWindowProc to free it.
             Some(unsafe { DefWindowProcW(hwnd, message, wparam, lparam) })
         }
     }
 }
 
-/// Real mouse motion and wheel kept from the game while locked. GameInput's counters are
-/// cumulative and the game turns them into deltas, so per counter the real part the game sees
-/// stops while locked and carries on from there after, without a jump.
 pub struct Hidden {
     hidden: [AtomicI64; 4],
     shown: [AtomicI64; 4],
 }
 
-/// Counter indexes for [`Hidden::shown`].
 pub const MOTION_X: usize = 0;
 pub const MOTION_Y: usize = 1;
 pub const WHEEL_X: usize = 2;
@@ -168,7 +139,6 @@ impl Hidden {
         }
     }
 
-    /// The part of real counter `index` (now `real`) the game may see.
     pub fn shown(&self, index: usize, real: i64, locked: bool) -> i64 {
         if locked {
             let shown = self.shown[index].load(Ordering::Relaxed);
@@ -199,7 +169,6 @@ mod tests {
             assert_eq!(untag(tag(lparam)), Some(lparam));
             assert_eq!(untag(lparam), None);
         }
-        // Some systems sign-extend 32-bit key parameters.
         assert_eq!(untag(0xC01E_0001_u32 as i32 as isize), None);
     }
 
@@ -235,13 +204,10 @@ mod tests {
     fn hidden_motion_stops_while_locked_and_resumes_without_a_jump() {
         let hidden = Hidden::new();
         assert_eq!(hidden.shown(MOTION_X, 10, false), 10);
-        // The player moves 50 counts while locked: the game sees none of it.
         assert_eq!(hidden.shown(MOTION_X, 30, true), 10);
         assert_eq!(hidden.shown(MOTION_X, 60, true), 10);
-        // After the lock the game sees later motion only.
         assert_eq!(hidden.shown(MOTION_X, 60, false), 10);
         assert_eq!(hidden.shown(MOTION_X, 65, false), 15);
-        // Other counters are independent.
         assert_eq!(hidden.shown(WHEEL_Y, -120, false), -120);
     }
 }
