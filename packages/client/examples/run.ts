@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { run } from "@redeaglestudios/bedrock-mcp";
+import { run } from "@redeaglestudios/bedrock-mcp-test";
 import marker from "./marker.test.ts";
 
 const [out, template, bridge, ...profiles] = process.argv.slice(2);

@@ -165,6 +165,7 @@ jobs:
           fi
 
   npm:
+    name: Publish @redeaglestudios/bedrock-mcp-test
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: release
     runs-on: ubuntu-24.04

@@ -5,7 +5,7 @@ on your PATH. Choose the npm version that matches the server.
 
 ```sh
 bedrock-mcp --version
-npm install @redeaglestudios/bedrock-mcp@0.4.2
+npm install @redeaglestudios/bedrock-mcp-test@0.4.2
 ```
 
 The client includes generated types for every server tool. You can call tools without building
@@ -15,7 +15,7 @@ drawtext, an installed font and ffprobe.
 ## Call tools
 
 ```ts
-import { connect } from "@redeaglestudios/bedrock-mcp";
+import { connect } from "@redeaglestudios/bedrock-mcp-test";
 
 const client = await connect({ command: "bedrock-mcp" });
 try {
@@ -37,7 +37,7 @@ A test exports a function and its name. The runner invokes the same function for
 Use trusted scripts and packs only. A scenario has all the permissions of the Node process.
 
 ```ts
-import { test } from "@redeaglestudios/bedrock-mcp";
+import { test } from "@redeaglestudios/bedrock-mcp-test";
 
 export default test("pick up an item", async ({ game }) => {
   await game.sterileWorld();
