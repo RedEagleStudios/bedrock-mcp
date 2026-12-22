@@ -63,7 +63,8 @@ Every tool the server offers, grouped by toolset. `BEDROCK_MCP_TOOLSETS` (comma-
 |  | [`wait_until`](#wait_until) | Wait for a condition |
 |  | [`scene_save`](#scene_save) | Save a test spot |
 |  | [`scene_reset`](#scene_reset) | Reset a test scene |
-| [media](#media-toolset) | [`frame_capture`](#frame_capture) | Capture a frame |
+| [media](#media-toolset) | [`camera_frame`](#camera_frame) | Frame a subject from several angles |
+|  | [`frame_capture`](#frame_capture) | Capture a frame |
 |  | [`video_start`](#video_start) | Start recording |
 |  | [`video_stop`](#video_stop) | Stop recording |
 |  | [`timeline_read`](#timeline_read) | Read the session timeline |
@@ -1376,6 +1377,37 @@ Returns {ok, spot_problems, player, warm_up: {done, detail}, notes}. player is p
 ## media toolset
 
 Screenshots, recordings and scripted cameras.
+
+### camera_frame
+
+**Frame a subject from several angles** · acts (repeating it acts again)
+
+Use this to photograph a subject from several angles or follow it while recording.
+
+Choose one subject. The camera fits its bounds to the window, saves one PNG per angle and clears the camera and FOV afterwards.
+
+- Needs cheats and a command connection. No Bridge pack required.
+- Front follows querytarget yaw, which can differ from a stationary mob’s visible pose. Side means right. Block boxes face +Z by default.
+- Tests air along the centre ray and retries nearby positions or wider lenses. Fails if all nine views are blocked.
+- Projects bounds again after capture and corrects once. Fill estimates use commanded poses and bounds. Wings or held items may extend beyond them.
+- First person shows the player's view with null measurements. Follow waits for the requested interval and returns the last still.
+
+Returns {source, notes, shots: [{angle, path, fill, cut_off, blocked, position?, yaw?, pitch?, fov?, size?, notes}]} and images in order.
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `angles` | array of `"front"` \\| `"back"` \\| `"left"` \\| `"right"` \\| `"side"` \\| `"three_quarter"` \\| `"top"` \\| `"low"` \\| `"first_person"` | Ordered views, default front, three_quarter and side |
+| `block` | array of integer | Block xyz or first inclusive corner |
+| `center` | array of number | World xyz of an effect with radius or size |
+| `entity` | string | Nearest vanilla mob of this type, for example horse |
+| `fill` | number, 0.3 to 0.85 | Fraction of the tighter image dimension, default 0.6 |
+| `follow_seconds` | number, 0 to 30 | Track one external angle for this many seconds during a recording |
+| `inline` | boolean | Include images in the reply, default true |
+| `player` | boolean | Set true for the local player |
+| `radius` | number | Half the extent in every direction for particles, beams or explosions |
+| `size` | array of number | Override width, height and depth in blocks |
+| `to` | array of integer | Opposite inclusive block corner |
+| `yaw` | number | Fixed subject facing in degrees, overriding live yaw for a posed mob |
 
 ### frame_capture
 

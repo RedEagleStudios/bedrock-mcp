@@ -351,7 +351,7 @@ impl Condition {
     }
 }
 
-fn unix_millis(time: SystemTime) -> u128 {
+pub(super) fn unix_millis(time: SystemTime) -> u128 {
     time.duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis()
@@ -961,7 +961,7 @@ impl Session {
         Ok(Window::from_agent(&status, desktop.name()))
     }
 
-    fn capture(
+    pub(super) fn capture(
         &mut self,
         window: &Window,
         path: &Path,

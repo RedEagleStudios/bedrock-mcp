@@ -49,7 +49,7 @@ ui_click for menu and form buttons. When actions stop confirming, read game_stat
 (death or disconnect screens). The player's own input is locked out while the server plays; \
 taken_over: true, or an error saying the player pressed F9, means the user took over, so ask \
 before you play on.
-4. camera_set picks first or third person. Read errors with content_log_read {summary: true}. \
+4. camera_frame {entity: \"horse\"} takes front, three-quarter and side stills. camera_set picks first or third person. Read errors with content_log_read {summary: true}. \
 To record a timed fight, pass record: true to its action_sequence; otherwise use video_start \
 {pause_on_idle_ms: 500} / video_stop, which pauses the video while no tool call runs, so your \
 thinking between calls stays out of it. Set everything up first and look at results afterwards.

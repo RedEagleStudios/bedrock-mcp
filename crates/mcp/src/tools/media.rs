@@ -22,6 +22,38 @@ pub fn tools() -> Vec<Tool> {
     );
     vec![
         tool(
+            Hints::ACT,
+            "Frame a subject from several angles",
+            |s, a| s.camera_frame(arguments(a)?),
+            json!({
+              "name":"camera_frame",
+              "description":concat!(
+                "Use this to photograph a subject from several angles or follow it while recording.\n\n",
+                "Choose one subject. The camera fits its bounds to the window, saves one PNG per angle and clears the camera and FOV afterwards.\n\n",
+                "- Needs cheats and a command connection. No Bridge pack required.\n",
+                "- Front follows querytarget yaw, which can differ from a stationary mob’s visible pose. Side means right. Block boxes face +Z by default.\n",
+                "- Tests air along the centre ray and retries nearby positions or wider lenses. Fails if all nine views are blocked.\n",
+                "- Projects bounds again after capture and corrects once. Fill estimates use commanded poses and bounds. Wings or held items may extend beyond them.\n",
+                "- First person shows the player's view with null measurements. Follow waits for the requested interval and returns the last still.\n\n",
+                "Returns {source, notes, shots: [{angle, path, fill, cut_off, blocked, position?, yaw?, pitch?, fov?, size?, notes}]} and images in order."
+              ),
+              "inputSchema":object(json!({
+                "entity":{"type":"string","description":"Nearest vanilla mob of this type, for example horse"},
+                "player":{"type":"boolean","description":"Set true for the local player"},
+                "block":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3,"description":"Block xyz or first inclusive corner"},
+                "to":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3,"description":"Opposite inclusive block corner"},
+                "center":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"World xyz of an effect with radius or size"},
+                "radius":{"type":"number","description":"Half the extent in every direction for particles, beams or explosions"},
+                "size":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Override width, height and depth in blocks"},
+                "yaw":{"type":"number","description":"Fixed subject facing in degrees, overriding live yaw for a posed mob"},
+                "angles":{"type":"array","items":{"enum":["front","back","left","right","side","three_quarter","top","low","first_person"]},"minItems":1,"maxItems":8,"description":"Ordered views, default front, three_quarter and side"},
+                "fill":{"type":"number","minimum":0.3,"maximum":0.85,"description":"Fraction of the tighter image dimension, default 0.6"},
+                "follow_seconds":{"type":"number","minimum":0,"maximum":30,"description":"Track one external angle for this many seconds during a recording"},
+                "inline":{"type":"boolean","description":"Include images in the reply, default true"}
+              }),&[])
+            }),
+        ),
+        tool(
             Hints::READ,
             "Capture a frame",
             |s, a| s.screenshot(arguments(a)?),

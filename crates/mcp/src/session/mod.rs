@@ -1,6 +1,7 @@
 mod bds;
 mod events;
 mod files;
+mod framing;
 mod hud;
 mod lifecycle;
 mod lock;

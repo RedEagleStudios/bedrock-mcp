@@ -7,6 +7,7 @@
 | Capture pixels and read the session timeline | `frame_capture`, `timeline_read` |
 | Record and analyze video | `video_start`, `video_stop`, `video_analyze` |
 | Read perspective, switch views and play a camera path | `camera_get`, `camera_set`, `camera_play` |
+| Frame a subject, check coverage and follow motion | `camera_frame` |
 | Inspect capabilities, player animation and frame timing | `unstable_status`, `player_render_get`, `perf_get` |
 
 ## How to get to it (user POV)
@@ -27,3 +28,9 @@
 - Linux captures the game stream. Windows records default output, so isolate other audio.
 - Video can succeed without sound. Check notes and reject silent evidence.
 - Free camera needs cheats. Stalls can repeat frames.
+
+## Subject framing
+
+- In a cheats world without Bridge, run `camera_frame {"entity":"horse"}`. Check front, three_quarter and side against the PNGs. Expect 45–75% fill, no clipping and a clear centre ray.
+- Repeat with `{"player":true}`, a flower pot at `{"block":[0,64,0]}`, a door with `"to":[0,65,0]` and a wide build. Try a tight room and inspect adjustment notes. Check `frame_capture` after success and failure for restored player view.
+- Between `video_start` and `video_stop`, run `camera_frame {"entity":"horse","angles":["side"],"follow_seconds":8}` on a walking horse. Watch for jumps or clipping during turns.

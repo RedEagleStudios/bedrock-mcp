@@ -211,3 +211,10 @@ For direct MCP calls, use `const client = await connect()` and close it in a
 at package build time. The client checks its server version on connection.
 Fixture reads validate their state at runtime. Tools without a specialized
 reply schema expose JSON data and an array of image buffers.
+
+### Subject screenshots
+
+Use `const { data, images } = await game.frame({ entity: "horse" })` in a
+cheats world. Each `data.shots[i]` labels `images[i]` with the angle, projected
+fill and obstruction check. The default set covers front, three-quarter and
+side views. For a single view pass `angles: ["top"]`. No Bridge pack is needed.

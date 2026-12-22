@@ -40,6 +40,9 @@ export class Game {
     readonly folder: string,
     private readonly ocr = false,
   ) {}
+  async frame(subject: Arguments["camera_frame"]) {
+    return this.tools.camera_frame(subject);
+  }
   async command(command: string) {
     const { data } = await this.tools.command_execute({ command });
     if (!data.ok) throw Error(command + " failed. " + data.status_message);
