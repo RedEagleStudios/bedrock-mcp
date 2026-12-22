@@ -1391,6 +1391,9 @@ Choose one subject. The camera fits its bounds to the window, saves one PNG per 
 - Vanilla commands have no passenger or attack flag. A nearby actor within five blocks prevents posing. Disable holding for scripted combat.
 - Named views use a held mob, the player or a directional block state. Other blocks face the player. Side means right.
 - Unverified views use the camera bearing in degrees from +Z towards -X. front_symmetry is the overlap of the silhouette and its reflection, from 0 to 1. This can reject a turned body but cannot distinguish every front from a back.
+- Captures clear active titles when the input-lock banner is up. F9 remains active. After connection, waits up to 12 seconds for the chat notice to fade.
+- With one block, checks for a matching door or plant half, bed end or adjacent same-facing chest. Chest pairing is inferred. Use to for exact bounds or when names are localized.
+- Block shots without a size override use a wide view to measure the visible centre and correct once. A disconnected companion or busy background may need explicit bounds.
 - Custom mobs get a wide test shot. The server compares the centre with the background on each row, then adjusts once. Busy backgrounds can defeat the comparison.
 - Tests air along the centre ray and retries nearby positions or wider lenses. Fails if all nine views are blocked.
 - Projects bounds again after capture and corrects once. Fill estimates use commanded poses and bounds. Wings or held items may extend beyond them.
@@ -1406,6 +1409,7 @@ Returns {source, notes, shots: [{angle, facing, measurement?, front_symmetry?, p
 | `entity` | string | Nearest mob of this type, for example horse or sample:marker |
 | `fill` | number, 0.3 to 0.85 | Fraction of the tighter image dimension, default 0.6 |
 | `follow_seconds` | number, 0 to 30 | Track one external angle for this many seconds during a recording |
+| `hide_hud` | boolean | Hide the HUD and hotbar, then reset them. Defaults to true except for first_person. |
 | `hold` | boolean | Hold an isolated idle mob in place for stills, default true. Set false to leave it alone. |
 | `inline` | boolean | Include images in the reply, default true |
 | `name` | string | Match this entity name |
@@ -1425,6 +1429,7 @@ Use this to see the game screen, or with ocr to read its text.
 
 Saves the game window's own buffer as a full-size PNG and returns it inline, scaled to max_width. It works while the window is hidden or covered (not minimized) and never shows other windows.
 
+- If the input-lock banner is up, capture clears active titles. After connecting, the server waits up to 12 seconds for its chat notice to fade.
 - Captured with grim -T on Hyprland, elsewhere from the newest frame the agent copies from the game.
 - OCR matches the game's pixel fonts (Mojangles, Minecraft Seven/Ten/Five) from the installation, so it reads UI text exactly but not world signs, icons, textures, vector-font text (Noto, non-Latin scripts) or other overlays.
 - ocr with inline: false costs far fewer tokens than an image; take an image for layout, colours or anything visual.
@@ -1448,6 +1453,7 @@ Use this to record a test you will watch afterwards; for a fight in one action_s
 
 Records the game's own frames to MP4, copied out of the game (Direct3D 12) on the GPU. It works while the window is hidden or covered, never shows other windows, and returns once the first frame arrives.
 
+- If the input-lock banner is up, clears active titles and suppresses the banner while recording. F9 still takes over. After connecting, waits up to 12 seconds for the chat notice to fade.
 - Each video frame is the newest frame the game had presented, so stalls show as repeated frames.
 - game_fps equal to fps puts every rendered frame in the video once, for frame-by-frame animation checks; leave the game uncapped to check behaviour that depends on frame rate.
 - Linux uses PulseAudio and VAAPI, or x264/x265 when no render node is available. Windows uses the first ffmpeg encoder that works (NVENC, AMF, Quick Sync, Media Foundation, x264, x265) and WASAPI loopback.

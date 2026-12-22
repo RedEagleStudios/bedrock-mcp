@@ -7,6 +7,7 @@ use std::path::Path;
 pub(super) struct Shape {
     pub fill: f64,
     pub shift: f64,
+    pub horizontal: f64,
     pub symmetry: f64,
     pub cut: bool,
 }
@@ -92,6 +93,7 @@ fn component(mut mask: Vec<bool>, cols: usize, rows: usize) -> Option<Shape> {
                 .max((bottom - top + 1) as f64 / rows as f64);
             best = Some(Shape {
                 fill,
+                horizontal: (left + right + 1) as f64 / (2. * cols as f64) - 0.5,
                 shift: 0.5 - (top + bottom + 1) as f64 / (2. * rows as f64),
                 symmetry: reflected as f64 / (2 * count - reflected) as f64,
                 cut: top == 0 || bottom + 1 >= rows || left == 1 || right + 2 >= cols,
@@ -117,11 +119,13 @@ mod tests {
         assert!(!shape.cut);
         assert_eq!(shape.symmetry, 1.);
         assert_eq!(shape.shift, 0.);
+        assert_eq!(shape.horizontal, 0.);
         for y in 0..80 {
             pixels[y * 100 + 10..y * 100 + 36].fill(true);
         }
         let shape = component(pixels, 100, 100).unwrap();
         assert!(shape.symmetry < 0.62);
+        assert!(shape.horizontal < -0.1);
         assert!(shape.cut);
         assert!(component(vec![false; 100 * 100], 100, 100).is_none());
     }

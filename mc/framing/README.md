@@ -13,3 +13,7 @@ The same packs include an original one-seat vehicle, `sample:cart`. It uses `min
 Start `camera_play {"track":{"entity":"sample:cart","tag":"driver","ridden":true,"mode":"chase","size":[1.7,2.4,2.9]}}`. The size includes the seated player. Start recording, hold forward, turn the mouse, release forward and accelerate again. Stop recording and call `camera_play {"release":true}`. Repeat with `alongside`, `front` and `trackside`. The last camera stays in one place, so the subject shrinks as it drives away. Keep that position in loaded chunks.
 
 The player-relative control override keeps steering independent of the camera. Release resets the control scheme to the game default. Reapply any previous custom scheme afterwards.
+
+## Block framing
+
+Place the original pink bench with `setblock 0 64 0 sample:bench` above solid ground. Its seat spans 24 model units and extends eight units beyond one edge of the block. Run `camera_frame {"block":[0,64,0],"angles":["three_quarter"]}`. Check the outer legs and backrest against the picture centre. Compare with the same call using `"size":[1,1,1]` to frame only the occupied cube.

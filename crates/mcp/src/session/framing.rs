@@ -64,6 +64,7 @@ pub struct FrameArgs {
     tag: Option<String>,
     ridden: Option<bool>,
     hold: Option<bool>,
+    hide_hud: Option<bool>,
     player: Option<bool>,
     block: Option<[i32; 3]>,
     to: Option<[i32; 3]>,
@@ -252,13 +253,21 @@ impl FrameArgs {
         };
         let manual = self.size.or(self.radius.map(|r| [2. * r; 3]));
         if let Some(a) = self.block {
-            let end = self.to.unwrap_or(a);
+            let end = match self.to {
+                Some(to) => to,
+                None => facing::partner(w, a)?.unwrap_or(a),
+            };
+            subject.visual = manual.is_none();
             let lo = from_fn(|i| a[i].min(end[i]));
             let hi = from_fn(|i| a[i].max(end[i]));
             subject.blocks = Some([lo, hi]);
             b.size = from_fn(|i| hi[i] as f64 - lo[i] as f64 + 1.);
             b.center = from_fn(|i| lo[i] as f64 + b.size[i] / 2.);
-            subject.source = "block bounds";
+            subject.source = if self.to.is_none() && end != a {
+                "matching block parts"
+            } else {
+                "block bounds"
+            };
             let [x, y, z] = a;
             if self.yaw.is_none() {
                 (b.yaw, subject.facing) = facing::block(w, lo, b.center)?;
@@ -527,6 +536,7 @@ impl Session {
         }
         let w = self.ensure_world()?;
         let mut s = args.subject(&w)?;
+        self.wait_for_chat();
         let pid = self.running_pid()?;
         let window = self.game_window(pid)?;
         let [width, height] = window.physical();
@@ -557,6 +567,7 @@ impl Session {
             follow,
             flying,
         };
+        let mut hidden = false;
         let outcome = (|| -> Result<()> {
             if let Some(pose) = &hold {
                 report.push("The server held the selected mob by teleporting it in place. Commands expose yaw but no separate rendered body rotation.".into());
@@ -564,6 +575,11 @@ impl Session {
                 thread::sleep(Duration::from_millis(2100));
             }
             for &angle in angles {
+                let hide = args.hide_hud.unwrap_or(angle != Angle::FirstPerson);
+                if hide != hidden {
+                    w.command(if hide { "hud @s hide" } else { "hud @s reset" })?;
+                    hidden = hide;
+                }
                 let path = self.install.agent_dir().join("screenshots").join(format!(
                     "frame-{}-{}.png",
                     unix_millis(self.clock.wall()),
@@ -579,6 +595,9 @@ impl Session {
         let released = hold.map(|pose| pose.release(&w)).transpose();
         let clear = w.command("camera @s clear");
         let reset = w.command("camera @s fov_clear");
+        if hidden {
+            w.command("hud @s reset")?;
+        }
         released?;
         clear?;
         reset?;
@@ -664,7 +683,7 @@ impl Setup<'_> {
             ));
         }
         let mut b = s.read(w)?;
-        let mut estimated_size: Option<Point> = None;
+        let mut estimate: Option<Bounds> = None;
         let visual = s.visual && follow == 0.;
         let mut v = compose(
             w,
@@ -672,7 +691,11 @@ impl Setup<'_> {
             b,
             angle,
             aspect,
-            if visual { 0.23 } else { fill },
+            if visual {
+                if s.blocks.is_some() { 0.36 } else { 0.23 }
+            } else {
+                fill
+            },
             &mut notes,
         )?;
         w.command(&format!("camera @s fov_set {}", v.fov))?;
@@ -715,8 +738,11 @@ impl Setup<'_> {
             }
             let png = session.capture(window, path, inline)?;
             b = s.read(w)?;
-            if let Some(size) = estimated_size {
-                b.size = size;
+            if let Some(estimated) = estimate {
+                b.size = estimated.size;
+                if s.blocks.is_some() {
+                    b.center = estimated.center;
+                }
             }
             let mut p = v.project(b);
             let mut measured = false;
@@ -764,8 +790,13 @@ impl Setup<'_> {
                         let height = 2. * distance * (v.fov.to_radians() / 2.).tan();
                         let factor = (observed / p.fill).clamp(0.5, 6.);
                         b.size = b.size.map(|v| v * factor);
-                        estimated_size = Some(b.size);
+
                         b.center = offset(b.center, v.axes()[1], shift * height);
+                        if s.blocks.is_some() {
+                            b.center =
+                                offset(b.center, v.axes()[0], -shape.horizontal * height * aspect);
+                        }
+                        estimate = Some(b);
                         notes.push(format!("Wide view measured {:.0}% against the background. Adjusted size and centre once.",observed*100.));
                     }
                     p.fill = observed;
@@ -813,7 +844,7 @@ impl Setup<'_> {
                     "angle": label, "facing": facing, "measurement": if measured {"pixels"} else {"projection"},
                     "path": path, "fill": p.fill, "cut_off": p.cut,
                     "blocked": blocked, "position": v.pos, "yaw": v.yaw, "pitch": v.pitch,
-                    "fov": v.fov, "size": estimated_size.unwrap_or(b.size), "notes": notes,
+                    "fov": v.fov, "size": b.size, "notes": notes,
                     "front_symmetry":front_symmetry
                 }),
                 png,

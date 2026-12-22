@@ -1,0 +1,9 @@
+{
+  "resource_pack_name": "sample",
+  "texture_name": "atlas.terrain",
+  "texture_data": {
+    "sample_bench": {
+      "textures": "textures/blocks/bench"
+    }
+  }
+}

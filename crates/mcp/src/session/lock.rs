@@ -30,6 +30,8 @@ pub struct InputLock {
     taken_over: bool,
     polled: Option<Instant>,
     banner_due: Option<Instant>,
+    quiet: bool,
+    pub(super) chat_until: Option<Instant>,
     banner_shown: Option<Instant>,
     note: Option<String>,
 }
@@ -48,6 +50,8 @@ impl InputLock {
             taken_over: false,
             polled: None,
             banner_due: None,
+            quiet: false,
+            chat_until: None,
             banner_shown: None,
             note: None,
         }
@@ -118,7 +122,7 @@ impl InputLock {
             Some(shown) => now - shown >= BANNER_EVERY,
             None => self.banner_due.is_some_and(|due| now >= due),
         };
-        if due {
+        if due && !self.quiet {
             self.show_banner(world, now);
         }
         false
@@ -195,6 +199,36 @@ fn command(world: &World, command: &str) -> Result<()> {
 }
 
 impl Session {
+    // A blank raw message leaves a dark action-bar rectangle. Clear titles
+    // only while our banner is up. Keep checking the physical F9 key.
+    pub(super) fn quiet_capture(&mut self) -> Result<()> {
+        if self.lock.quiet {
+            return Ok(());
+        }
+        if self.lock.banner_shown.is_some() {
+            let world = self.world()?;
+            command(&world, "title @s clear")?;
+            self.lock.banner_shown = None;
+            self.clock.sleep(Duration::from_millis(150));
+        }
+        self.lock.quiet = true;
+        Ok(())
+    }
+
+    pub(super) fn resume_banner(&mut self) {
+        self.lock.quiet = false;
+        self.check_lock();
+    }
+
+    pub(super) fn wait_for_chat(&mut self) {
+        // /hud does not control the connection notice. Let it expire without
+        // clearing player messages or changing the user's chat settings.
+        if let Some(until) = self.lock.chat_until.take() {
+            self.clock
+                .sleep(until.saturating_duration_since(self.clock.now()));
+        }
+    }
+
     pub(super) fn with_input<T>(
         &mut self,
         action: impl FnMut(&mut AgentConnection, &mut Controller) -> Result<T>,
@@ -347,9 +381,34 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .filter(|command| command.starts_with("titleraw"))
+            .filter(|command| command.starts_with("titleraw") || *command == "title @s clear")
             .cloned()
             .collect()
+    }
+
+    #[test]
+    fn capture_suppresses_the_banner_but_keeps_takeover_live() {
+        let mut f = fixture();
+        f.session.lock_input();
+        f.session.lock.banner_due = Some(Instant::now());
+        f.session.lock.polled = None;
+        f.session.check_lock();
+        assert!(banners(&f.game).last().unwrap().contains(BANNER));
+        f.session.quiet_capture().unwrap();
+        f.session.lock.polled = None;
+        f.session.check_lock();
+        assert_eq!(banners(&f.game).last().unwrap(), "title @s clear");
+        assert!(f.session.lock.engaged);
+        f.session.lock.polled = None;
+        f.session.resume_banner();
+        assert!(banners(&f.game).last().unwrap().contains(BANNER));
+        f.session.quiet_capture().unwrap();
+        f.agent.lock().unwrap().take_over();
+        f.session.lock.polled = None;
+        f.session.check_lock();
+        f.session.resume_banner();
+        assert!(f.session.lock.taken_over);
+        assert_eq!(banners(&f.game).last().unwrap(), "title @s clear");
     }
 
     #[test]

@@ -811,6 +811,7 @@ impl Session {
         });
         let max_width = args.max_width.unwrap_or(DEFAULT_INLINE_WIDTH);
         let inline = args.inline.unwrap_or(true).then_some(max_width);
+        self.wait_for_chat();
         let png = self.capture(&window, &path, inline)?;
         let mut info = json!({
             "path": path,
@@ -884,6 +885,8 @@ impl Session {
                 .join(format!("recording-{}.mp4", unix_millis(self.clock.wall())))
         });
         let frames = platform::frame_file(pid, unix_millis(self.clock.wall()));
+        self.wait_for_chat();
+        self.quiet_capture()?;
         let mut notes = Vec::new();
         let restore_fps = platform::desktop()
             .raise_hidden_fps(hidden_fps)
@@ -916,6 +919,7 @@ impl Session {
                 if let Some(previous) = restore_fps {
                     platform::desktop().restore_hidden_fps(previous);
                 }
+                self.resume_banner();
                 return Err(error);
             }
         };
@@ -946,6 +950,7 @@ impl Session {
 
     pub(super) fn finish_recording(&mut self, recording: Recording) -> Result<Value> {
         let _ = self.with_agent(|agent, _| agent.send(protocol::Request::FramesStop));
+        self.resume_banner();
         if let Some(previous) = recording.restore_unfocused_fps {
             platform::desktop().restore_hidden_fps(previous);
         }
@@ -971,6 +976,22 @@ impl Session {
     }
 
     fn capture_within(
+        &mut self,
+        window: &Window,
+        path: &Path,
+        max_width: Option<u32>,
+        deadline: Option<Instant>,
+    ) -> Result<Option<Vec<u8>>> {
+        let video = self.recording.as_mut().is_some_and(Recording::running);
+        self.quiet_capture()?;
+        let result = self.capture_buffer(window, path, max_width, deadline);
+        if !video {
+            self.resume_banner();
+        }
+        result
+    }
+
+    fn capture_buffer(
         &mut self,
         window: &Window,
         path: &Path,
