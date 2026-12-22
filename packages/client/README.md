@@ -1,24 +1,21 @@
 # TypeScript client and scenario runner
 
-Use Node 22 or newer. From the repository root, build the server and generate the client.
+Install Node 22 or newer and put the [released bedrock-mcp binary](https://github.com/RedEagleStudios/bedrock-mcp/releases)
+on your PATH. Choose the npm version that matches the server.
 
 ```sh
-cargo build --locked -p bedrock-mcp -j4
-cd packages/client
-npm ci
-BEDROCK_MCP_BIN=../../target/debug/bedrock-mcp npm run build
-npm test
+bedrock-mcp --version
+npm install @redeaglestudios/bedrock-mcp@0.4.2
 ```
 
-The build starts the server, reads every page of `tools/list` with the official MCP SDK and
-compiles each input schema to a TypeScript type. Generated files stay in the build directory
-and the ignored `src/generated.ts`. Rebuild after changing a tool. Tests use a simulated MCP
-server, FFmpeg with drawtext, an installed font and ffprobe. They need no game.
+The client includes generated types for every server tool. You can call tools without building
+the server or checking out the repository. For recording and comparison, install FFmpeg with
+drawtext, an installed font and ffprobe.
 
 ## Call tools
 
 ```ts
-import { connect } from "bedrock-mcp-client";
+import { connect } from "@redeaglestudios/bedrock-mcp";
 
 const client = await connect({ command: "bedrock-mcp" });
 try {
@@ -40,7 +37,7 @@ A test exports a function and its name. The runner invokes the same function for
 Use trusted scripts and packs only. A scenario has all the permissions of the Node process.
 
 ```ts
-import { test } from "bedrock-mcp-client";
+import { test } from "@redeaglestudios/bedrock-mcp";
 
 export default test("pick up an item", async ({ game }) => {
   await game.sterileWorld();
@@ -68,14 +65,31 @@ The optional second argument accepts the following fields.
 | `positionTolerance` | Maximum Euclidean distance in blocks for player and entity positions. Defaults to zero. |
 | `imageThreshold` | Maximum image difference from 0 to 1. Defaults to zero. |
 
-The checkpoint pack reads the player, riding type and nearby entities together. The Bridge reads inventory separately. The checkpoint pack counts
-non-player entities within 32 blocks and rejects more than 256. Matching uses type and position
+The checkpoint pack reads the player, riding type and nearby entities together. It counts
+non-player entities within 32 blocks and rejects more than 256. The Bridge reads inventory
+separately. Matching uses type and position
 with a one-to-one assignment. Rotation, dimension, riding type, inventory and content errors
 compare exactly. The visual score averages absolute channel changes across 8×8 pixel cells,
 weighted by Rec. 709 luminance coefficients. It can miss small details. Use block and inventory
 checks for changes whose gameplay meaning is independent of their size on screen.
 
-## Run the marker example
+## Build and test from source
+
+From the [repository](https://github.com/RedEagleStudios/bedrock-mcp) root, run the following commands.
+
+```sh
+cargo build --locked -p bedrock-mcp -j4
+cd packages/client
+npm ci
+BEDROCK_MCP_BIN=../../target/debug/bedrock-mcp npm run build
+npm test
+```
+
+The build reads every page of `tools/list` with the official MCP SDK and generates tool argument
+types in the ignored `src/generated.ts`. Rebuild after changing a tool. Tests use a simulated MCP
+server and FFmpeg. They need no game.
+
+## Run the marker example from source
 
 Build the Bridge with `bun install --frozen-lockfile && rgl run build` in `mc/bridge`. Supply an
 empty flat world template with seed 42, grass at Y = -61, and cheats enabled. Use two dedicated
@@ -88,8 +102,11 @@ time. Each profile root contains two files.
 
 Use unused profiles only. The runner writes options, pack copies and a throwaway world named
 `Scenario`. It refuses linked or populated world and development pack directories. It copies
-the Bridge and bundled checkpoint pack into the test world only. The settings disable clouds, learning prompts and tips,
-set FOV to 60 and render distance to 96 blocks. Frames and clips must be 1280×720.
+the Bridge and bundled checkpoint pack into the test world only. Make sure the test account
+uses the same settings, development packs and worlds as Shared. A separate account folder
+with default options can leave automation disabled. The runner enables unencrypted WebSockets
+for local automation and file logging in the disposable profile. It disables clouds, learning
+prompts and tips, sets FOV to 60 and render distance to 96 blocks. Frames and clips must be 1280×720.
 
 From this directory, pass a new output directory, template, exported Bridge folder and both
 profile roots. Use fresh profiles and an unused output path each time.
@@ -98,14 +115,14 @@ profile roots. Use fresh profiles and an unused output path each time.
 node --import tsx examples/run.ts "$OUT" "$TEMPLATE" "$BRIDGE" "$FIRST" "$SECOND"
 ```
 
-The [marker test](examples/marker.test.ts) expects an empty checkpoint followed by a changed
+The [marker test](https://github.com/RedEagleStudios/bedrock-mcp/blob/main/packages/client/examples/marker.test.ts) expects an empty checkpoint followed by a changed
 block at `marker`. Base places gold and head places diamond. Set `CONTROL=1` to run base as head.
 The example exits with 0 for pass, 1 for regression and 2 for a neutral result.
 
 ## Read results and supply hosts
 
 `run(test, options)` takes a repository label, two refs, an output directory, a ledger path and
-a lease factory. See [the example](examples/run.ts). Each lease supplies an isolated host with
+a lease factory. See [the example](https://github.com/RedEagleStudios/bedrock-mcp/blob/main/packages/client/examples/run.ts). Each lease supplies an isolated host with
 exported base and head pack folders. Their manifest UUIDs must match. The runner uses
 `game_reload` before each replay. For a remote server, prepare the disposable profile there
 with `prepareWorld`, omit `host.profile`, use server-side pack paths and provide

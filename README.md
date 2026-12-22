@@ -34,7 +34,8 @@ attaches to a game that any launcher started.
 
 ## TypeScript
 
-The [TypeScript client and scenario runner](packages/client/README.md) generate tool arguments
+The [TypeScript client and scenario runner](packages/client/README.md) in
+`@redeaglestudios/bedrock-mcp` generate tool arguments
 from the server, replay a test against two pack builds, and compare state and screenshots. A
 side-by-side recording shows the changed checkpoints.
 

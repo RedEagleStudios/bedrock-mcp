@@ -1,4 +1,4 @@
-import { test } from "bedrock-mcp-client";
+import { test } from "@redeaglestudios/bedrock-mcp";
 
 export default test("place a marker", async ({ game }) => {
   await game.sterileWorld();

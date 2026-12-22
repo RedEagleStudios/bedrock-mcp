@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { connect } from "./client.js";
 import { compare } from "./compare.js";
 import { Game } from "./game.js";
+import { prepareMenu } from "./menu.js";
 import { probe, render } from "./video.js";
 import { prepareWorld, type Profile } from "./world.js";
 
@@ -71,6 +72,7 @@ async function replay(
         throw Error("Refusing to use an existing game");
       }
     }
+    if (host.profile) await prepareMenu(tools);
     await tools.world_open({ name: host.menu?.world ?? "Scenario" });
     await tools.automation_connect();
     async function play(label: string, packs: string[]) {

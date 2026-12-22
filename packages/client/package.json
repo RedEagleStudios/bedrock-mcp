@@ -1,5 +1,5 @@
 {
-  "name": "bedrock-mcp-client",
+  "name": "@redeaglestudios/bedrock-mcp",
   "version": "0.4.2",
   "type": "module",
   "exports": {
@@ -11,7 +11,8 @@
   "files": [
     "dist",
     "checkpoint",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "scripts": {
     "generate": "node generate.mjs",
@@ -33,5 +34,15 @@
     "prettier": "^3.6.2",
     "tsx": "^4.20.0",
     "typescript": "^5.9.3"
+  },
+  "description": "Typed MCP client and checkpoint-based video tests for Minecraft Bedrock",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RedEagleStudios/bedrock-mcp.git",
+    "directory": "packages/client"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

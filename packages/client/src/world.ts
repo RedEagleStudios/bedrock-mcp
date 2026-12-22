@@ -21,6 +21,10 @@ export type Profile = {
 export function fixedOptions(text: string) {
   const values = new Map(
     Object.entries({
+      websockets_enabled: 1,
+      websocket_encryption: 0,
+      content_log_file: 1,
+      content_log_gui: 0,
       gfx_toggleclouds: 0,
       gfx_field_of_view: 60,
       gfx_field_of_view_toggle: 0,

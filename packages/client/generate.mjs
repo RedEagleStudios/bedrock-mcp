@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { compile } from "json-schema-to-typescript";
@@ -12,6 +12,11 @@ try {
   );
   const info = client.getServerVersion();
   if (info?.name !== "bedrock-mcp") throw Error("Expected bedrock-mcp");
+  const { version } = JSON.parse(
+    await readFile(new URL("package.json", import.meta.url), "utf8"),
+  );
+  if (info.version !== version)
+    throw Error(`Package version ${version} must match server ${info.version}`);
   const tools = [];
   let cursor;
   do {
