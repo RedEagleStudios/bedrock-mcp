@@ -2,7 +2,7 @@
 
 ## One-minute start
 
-Use Node 22 or later, an installed bedrock-mcp 0.6.0 on PATH and a working Linux
+Use Node 22 or later, an installed bedrock-mcp 0.6.1 on PATH and a working Linux
 mcbe-gdk-linux installation. Start the game once through your launcher, then quit.
 The local host needs gamescope, bubblewrap, rsync, GNU coreutils, FFmpeg with
 drawtext and ffprobe. Keep several GB free. Use an ESM project.
@@ -14,7 +14,7 @@ World selection attachment and the JSONL error before trusting the results.
 ```sh
 npm init -y
 npm pkg set type=module
-npm install -D @redeaglestudios/bedrock-mcp-test@0.6.0
+npm install -D @redeaglestudios/bedrock-mcp-test@0.6.1
 ```
 
 Save this as `blocks.test.ts`.
