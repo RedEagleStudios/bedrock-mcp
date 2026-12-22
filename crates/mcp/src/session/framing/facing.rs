@@ -102,7 +102,8 @@ impl Hold {
             return Ok(None);
         };
         let kind = kind.trim_start_matches("minecraft:");
-        if args.hold == Some(false)
+        if args.ridden.unwrap_or(false)
+            || args.hold == Some(false)
             || args.follow_seconds.unwrap_or_default() > 0.
             || args
                 .angles

@@ -223,3 +223,12 @@ Use the returned `angle` and `facing` on each shot. An unverified view has
 a degree label. Pass `hold: false` for combat, mounted mobs and other scenes
 where posing would interfere. For a custom mob, check `measurement` to see
 whether the server measured visible pixels or projected bounds.
+
+### Driving shots
+
+Use `await game.track({ entity: "horse", ridden: true, mode: "chase" }, drive)`
+where `drive` is an async callback that sends input during the recording. The
+helper releases the camera when the callback returns or throws. For a custom
+vehicle, pass its namespaced type and a unique tag or name. Supply `size` for
+the combined model including the rider. Tracking times out after 30 seconds
+unless you set `seconds`.

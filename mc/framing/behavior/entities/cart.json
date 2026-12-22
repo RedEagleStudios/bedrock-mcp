@@ -1,0 +1,52 @@
+{
+  "format_version": "1.21.0",
+  "minecraft:entity": {
+    "description": {
+      "identifier": "sample:cart",
+      "is_summonable": true,
+      "is_spawnable": true
+    },
+    "components": {
+      "minecraft:nameable": {},
+      "minecraft:type_family": {
+        "family": [
+          "cart"
+        ]
+      },
+      "minecraft:collision_box": {
+        "width": 1.65,
+        "height": 1.0
+      },
+      "minecraft:physics": {},
+      "minecraft:health": {
+        "value": 100,
+        "max": 100
+      },
+      "minecraft:input_ground_controlled": {},
+      "minecraft:movement.basic": {},
+      "minecraft:movement": {
+        "value": 0.35
+      },
+      "minecraft:rideable": {
+        "seat_count": 1,
+        "controlling_seat": 0,
+        "family_types": [
+          "player"
+        ],
+        "seats": [
+          {
+            "position": [
+              0,
+              0.78,
+              0.18
+            ]
+          }
+        ]
+      },
+      "minecraft:variable_max_auto_step": {
+        "base_value": 1.0,
+        "controlled_value": 1.0
+      }
+    }
+  }
+}

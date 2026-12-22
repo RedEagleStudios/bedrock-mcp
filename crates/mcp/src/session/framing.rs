@@ -1,5 +1,6 @@
 mod facing;
 mod silhouette;
+mod tracking;
 use super::{Session, observe::unix_millis};
 use crate::{
     error::{Error, Result, bail},
@@ -15,6 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+pub(super) use tracking::TrackArgs;
 
 type Point = [f64; 3];
 fn offset(a: Point, b: Point, t: f64) -> Point {
@@ -54,10 +56,13 @@ impl Angle {
         }
     }
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct FrameArgs {
     entity: Option<String>,
+    name: Option<String>,
+    tag: Option<String>,
+    ridden: Option<bool>,
     hold: Option<bool>,
     player: Option<bool>,
     block: Option<[i32; 3]>,
@@ -220,6 +225,11 @@ impl FrameArgs {
                 "Choose one of player, entity, block or center. Use to with block and only one size override."
             )
         }
+        if self.entity.is_none()
+            && (self.name.is_some() || self.tag.is_some() || self.ridden.unwrap_or(false))
+        {
+            bail!("name, tag and ridden need an entity type.");
+        }
         if player && self.yaw.is_some() {
             bail!("Player views use the player’s own rotation. Omit yaw.")
         }
@@ -285,7 +295,44 @@ impl FrameArgs {
             let sel = if player {
                 "@s".to_owned()
             } else {
-                format!("@e[type={kind},c=1]")
+                let mut filters = format!("type={kind}");
+                for (key, value) in [("name", &self.name), ("tag", &self.tag)] {
+                    if let Some(text) = value {
+                        filters.push_str(&format!(",{key}={}", crate::bridge::quoted(text)?));
+                    }
+                }
+                if self.ridden.unwrap_or(false) {
+                    let me = w
+                        .targets("@s")?
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| Error::msg("No local rider."))?;
+                    let candidates = w.targets(&format!("@e[{filters},r=5]"))?;
+                    let near: Vec<_> = candidates
+                        .iter()
+                        .filter(|t| {
+                            let [x, y, z] = offset(me.position, t.position, -1.);
+                            x.hypot(z) < 1.3 && (0.0..=4.5).contains(&y)
+                        })
+                        .collect();
+                    if near.len() != 1 {
+                        bail!(
+                            "Expected one matching mount below the player. Narrow the selection with tag or name."
+                        )
+                    }
+                    filters.push_str(",r=5");
+                    let selector = format!("@e[{filters},c=1]");
+                    if !w
+                        .targets(&selector)?
+                        .first()
+                        .is_some_and(|t| t.unique_id == near[0].unique_id)
+                    {
+                        bail!("Nearest entity differs from the inferred mount. Use a tag or name.")
+                    }
+                    selector
+                } else {
+                    format!("@e[{filters},c=1]")
+                }
             };
             subject.id = w
                 .targets(&sel)?
@@ -441,43 +488,9 @@ fn compose(
     bail!("No clear camera position after nine attempts.")
 }
 impl View {
-    fn follow(
-        &mut self,
-        world: &World,
-        subject: &Subject,
-        angle: Angle,
-        fill: f64,
-        seconds: f64,
-    ) -> Result<usize> {
-        let start = Instant::now();
-        let mut held = 0;
-        for _ in 0..600 {
-            if start.elapsed().as_secs_f64() >= seconds {
-                break;
-            }
-            thread::sleep(Duration::from_millis(55));
-            let bounds = subject.read(world)?;
-            // Take the shortest turn across the yaw wrap and ease between samples.
-            let desired = bounds.yaw + angle.rotation().0 + 180.;
-            let turn = yaw_delta(desired, self.yaw);
-            let next = View {
-                yaw: self.yaw + turn.clamp(-4., 4.),
-                ..*self
-            }
-            .fit(bounds, fill);
-            if clear(world, subject, next, bounds)? {
-                next.apply(world, true)?;
-                *self = next;
-            } else {
-                held += 1;
-            }
-        }
-        Ok(held)
-    }
-
     fn apply(self, w: &World, ease: bool) -> Result<()> {
         let [x, y, z] = self.pos.map(number);
-        let transition = if ease { " ease 0.25 linear" } else { "" };
+        let transition = if ease { " ease 0.16 linear" } else { "" };
         w.command(&format!(
             "camera @s set minecraft:free{transition} pos {x} {y} {z} rot {} {}",
             number(self.pitch),
@@ -523,6 +536,9 @@ impl Session {
         let mut report = vec![
             "Block checks cover the centre ray. Projection uses the commanded camera and post-capture bounds.".to_owned(),
         ];
+        if args.ridden.unwrap_or(false) {
+            report.push("Mount inferred from the single matching entity below the player.".into());
+        }
         let hold = facing::Hold::start(&w, &mut s, &args, &mut report)?;
         let flying = args
             .entity

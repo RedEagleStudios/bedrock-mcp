@@ -43,6 +43,17 @@ export class Game {
   async frame(subject: Arguments["camera_frame"]) {
     return this.tools.camera_frame(subject);
   }
+  async track<T>(
+    track: NonNullable<Arguments["camera_play"]["track"]>,
+    drive: () => Promise<T>,
+  ): Promise<T> {
+    await this.tools.camera_play({ track });
+    try {
+      return await drive();
+    } finally {
+      await this.tools.camera_play({ release: true });
+    }
+  }
   async command(command: string) {
     const { data } = await this.tools.command_execute({ command });
     if (!data.ok) throw Error(command + " failed. " + data.status_message);

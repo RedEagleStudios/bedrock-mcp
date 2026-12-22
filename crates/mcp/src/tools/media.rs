@@ -43,6 +43,9 @@ pub fn tools() -> Vec<Tool> {
               ),
               "inputSchema":object(json!({
                 "entity":{"type":"string","description":"Nearest mob of this type, for example horse or sample:marker"},
+                "name":{"type":"string","description":"Match this entity name"},
+                "tag":{"type":"string","description":"Match entities with this tag"},
+                "ridden":{"type":"boolean","description":"Infer the mount from the unique matching entity under the player"},
                 "hold":{"type":"boolean","description":"Hold an isolated idle mob in place for stills, default true. Set false to leave it alone."},
                 "player":{"type":"boolean","description":"Set true for the local player"},
                 "block":{"type":"array","items":{"type":"integer"},"minItems":3,"maxItems":3,"description":"Block xyz or first inclusive corner"},
@@ -195,14 +198,32 @@ pub fn tools() -> Vec<Tool> {
                 "name": "camera_play",
                 "description": concat!(
                     "Use this for a scripted camera move in a cinematic or recording.\n\n",
-                    "Takes over the camera with /camera free and plays keyframes on wall-clock time, eased by the game.\n\n",
+                    "Play keyframes or track a moving entity while sending input and recording. Tracking prefers a native boom or stationary target lock and falls back to predictive free-camera moves.\n\n",
                     "- ease_in, ease_out and ease_in_out are the game's in_cubic, out_cubic and in_out_sine; step cuts at the keyframe.\n",
-                    "- A single keyframe holds a fixed camera; a new path replaces a running one.\n",
+                    "- A single keyframe holds a fixed camera. A new path replaces a running one.\n",
+                    "- Try track: {\"entity\":\"horse\",\"ridden\":true,\"mode\":\"chase\"}. Other modes are alongside (side), three_quarter, front and trackside.\n",
+                    "- Tracking targets 43% fill by default. Trackside stays put and pans. Distant subjects shrink at the narrowest field of view. Keep the camera in loaded chunks.\n",
+                    "- Use a unique tag or name near duplicates. Commands cannot confirm riders. The ridden option infers a mount below the player and resets steering to default on release.\n",
+                    "- Release after recording. Tracking also resets automatically on timeout or a failed visibility check.\n",
                     "- Needs a world with cheats.\n\n",
-                    "Returns {keyframes, duration_seconds, loop, loops_completed, elapsed_seconds, finished, error}, or {released: true}."
+                    "Returns {keyframes, duration_seconds, loop, loops_completed, elapsed_seconds, finished, error, tracking?} with tracking source and notes, or {released: true}."
                 ),
                 "inputSchema": object(json!({
-                    "keyframes": { "type": "array", "items": keyframe, "description": "At least one keyframe, played in order of t; the path starts at the first one. Needed unless release is true" },
+                    "track": {
+                        "type":"object","additionalProperties":false,"required":["entity","mode"],
+                        "description":"Follow until timeout or release, then reset camera, FOV, hidden HUD and any rider control override. Check game_status.camera for errors.",
+                        "properties":{
+                            "entity":{"type":"string","description":"Entity type, including namespace for custom types"},
+                            "name":{"type":"string","description":"Exact entity name"},
+                            "tag":{"type":"string","description":"Required entity tag"},
+                            "ridden":{"type":"boolean","description":"Infer one mount below the player and lock player-relative steering. Use a tag for nearby duplicates."},
+                            "mode":{"enum":["chase","alongside","side","three_quarter","front","trackside"],"description":"Behind and above, side, diagonal, ahead, or a stationary camera panning as the subject passes"},
+                            "size":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Combined width, height and depth including any rider in blocks"},
+                            "fill":{"type":"number","minimum":0.3,"maximum":0.85,"description":"Target fraction of the tighter frame dimension (default 0.43)"},
+                            "seconds":{"type":"number","minimum":0.5,"maximum":300,"description":"Tracking timeout in seconds (default 30)"}
+                        }
+                    },
+                    "keyframes": { "type": "array", "items": keyframe, "description": "At least one keyframe, played in order of t; the path starts at the first one. Omit for track or release" },
                     "easing": { "enum": ["linear", "ease_in", "ease_out", "ease_in_out", "step"], "description": "Easing for keyframes that set none (default ease_in_out)" },
                     "loop": { "type": "boolean", "description": "Start the path over each time it ends, until release (default false)" },
                     "hide_hand": { "type": "boolean", "description": "Hide the HUD with /hud while scripted (default true; restored on release)" },

@@ -1408,9 +1408,12 @@ Returns {source, notes, shots: [{angle, facing, measurement?, front_symmetry?, p
 | `follow_seconds` | number, 0 to 30 | Track one external angle for this many seconds during a recording |
 | `hold` | boolean | Hold an isolated idle mob in place for stills, default true. Set false to leave it alone. |
 | `inline` | boolean | Include images in the reply, default true |
+| `name` | string | Match this entity name |
 | `player` | boolean | Set true for the local player |
 | `radius` | number | Half the extent in every direction for particles, beams or explosions |
+| `ridden` | boolean | Infer the mount from the unique matching entity under the player |
 | `size` | array of number | Override width, height and depth in blocks |
+| `tag` | string | Match entities with this tag |
 | `to` | array of integer | Opposite inclusive block corner |
 | `yaw` | number | Yaw to hold in degrees (default 0), or a manual bearing for blocks and effects |
 
@@ -1526,21 +1529,26 @@ Returns {video, frames, fps, region, threshold, median_change, event_count, even
 
 Use this for a scripted camera move in a cinematic or recording.
 
-Takes over the camera with /camera free and plays keyframes on wall-clock time, eased by the game.
+Play keyframes or track a moving entity while sending input and recording. Tracking prefers a native boom or stationary target lock and falls back to predictive free-camera moves.
 
 - ease_in, ease_out and ease_in_out are the game's in_cubic, out_cubic and in_out_sine; step cuts at the keyframe.
-- A single keyframe holds a fixed camera; a new path replaces a running one.
+- A single keyframe holds a fixed camera. A new path replaces a running one.
+- Try track: {"entity":"horse","ridden":true,"mode":"chase"}. Other modes are alongside (side), three_quarter, front and trackside.
+- Tracking targets 43% fill by default. Trackside stays put and pans. Distant subjects shrink at the narrowest field of view. Keep the camera in loaded chunks.
+- Use a unique tag or name near duplicates. Commands cannot confirm riders. The ridden option infers a mount below the player and resets steering to default on release.
+- Release after recording. Tracking also resets automatically on timeout or a failed visibility check.
 - Needs a world with cheats.
 
-Returns {keyframes, duration_seconds, loop, loops_completed, elapsed_seconds, finished, error}, or {released: true}.
+Returns {keyframes, duration_seconds, loop, loops_completed, elapsed_seconds, finished, error, tracking?} with tracking source and notes, or {released: true}.
 
 | Argument | Type | Description |
 | --- | --- | --- |
 | `easing` | `"linear"` \\| `"ease_in"` \\| `"ease_out"` \\| `"ease_in_out"` \\| `"step"` | Easing for keyframes that set none (default ease_in_out) |
 | `hide_hand` | boolean | Hide the HUD with /hud while scripted (default true; restored on release) |
-| `keyframes` | array of object {easing, fov, pitch, position, t, yaw} | At least one keyframe, played in order of t; the path starts at the first one. Needed unless release is true |
+| `keyframes` | array of object {easing, fov, pitch, position, t, yaw} | At least one keyframe, played in order of t; the path starts at the first one. Omit for track or release |
 | `loop` | boolean | Start the path over each time it ends, until release (default false) |
 | `release` | boolean | Stop the path and give the camera back to the player; other arguments are ignored (default false) |
+| `track` | object {entity, fill, mode, name, ridden, seconds, size, tag} | Follow until timeout or release, then reset camera, FOV, hidden HUD and any rider control override. Check game_status.camera for errors. |
 
 ### camera_get
 
