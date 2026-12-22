@@ -25,7 +25,6 @@ use crate::{
     error::{Error, Result, bail},
     game_files,
     install::{GAME_EXE, Install, windows_artifact},
-    recorder::ffmpeg,
 };
 
 const LAUNCHER: &str = "mcbe-gdk-linux";
@@ -1050,9 +1049,18 @@ pub fn spawn_piped(command: &mut Command) -> std::io::Result<(Child, File)> {
     Ok((child, File::from(OwnedFd::from(stdin))))
 }
 
-/// The default output's audio, recorded by its own ffmpeg from PulseAudio's monitor source.
-/// It runs apart from the video: a live audio input in the same process stalls the video
-/// pipe.
+// Wine opens a PulseAudio playback stream from the game's Unix process.
+// Never substitute a sink monitor, which would include unrelated applications.
+fn game_stream(inputs: &Value, pid: u32) -> Option<u32> {
+    let pid = pid.to_string();
+    inputs.as_array()?.iter().find_map(|input| {
+        if input["properties"]["application.process.id"].as_str()? != pid {
+            return None;
+        }
+        u32::try_from(input["index"].as_u64()?).ok()
+    })
+}
+
 pub struct AudioCapture {
     child: Child,
     path: PathBuf,
@@ -1060,17 +1068,36 @@ pub struct AudioCapture {
 }
 
 impl AudioCapture {
-    /// How the mux copies this audio into the MP4: it is AAC already.
-    pub const MUX_CODEC: &[&str] = &["-c", "copy"];
+    pub const MUX_CODEC: &[&str] = &["-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-af", "apad"];
 
-    /// Record next to `recording`, as `<stem>.audio.m4a`.
-    pub fn start(recording: &Path) -> Result<Self> {
-        let path = recording.with_extension("audio.m4a");
+    pub fn start(recording: &Path, pid: u32) -> Result<Self> {
+        let output = Command::new("timeout")
+            .args(["2", "pactl", "--format=json", "list", "sink-inputs"])
+            .output()
+            .map_err(|error| Error::msg(format!("Cannot query PulseAudio: {error}")))?;
+        if !output.status.success() {
+            bail!("Cannot list PulseAudio streams with pactl.");
+        }
+        let inputs: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|error| Error::msg(format!("Invalid pactl output: {error}")))?;
+        let index = game_stream(&inputs, pid)
+            .ok_or_else(|| Error::msg("No PulseAudio stream for the game."))?;
+        let path = recording.with_extension("audio.wav");
+        let file = File::create(&path)?;
         let started = Instant::now();
-        let child = ffmpeg(&audio_args(&path), &recording.with_extension("audio.log"))?
+        let child = Command::new("parec")
+            .arg(format!("--monitor-stream={index}"))
+            .args([
+                "--latency-msec=20",
+                "--rate=48000",
+                "--channels=2",
+                "--file-format=wav",
+            ])
             .stdin(Stdio::null())
+            .stdout(file)
+            .stderr(File::create(recording.with_extension("audio.log"))?)
             .spawn()
-            .map_err(|error| Error::msg(format!("Cannot run ffmpeg: {error}")))?;
+            .map_err(|error| Error::msg(format!("Cannot run parec: {error}")))?;
         Ok(Self {
             child,
             path,
@@ -1090,14 +1117,14 @@ impl AudioCapture {
     /// Stop the capture and wait up to `timeout` for the file; false when it did not finish.
     pub fn finish(&mut self, clock: &dyn Clock, timeout: Duration) -> bool {
         if let Ok(pid) = i32::try_from(self.child.id()) {
-            // SAFETY: signalling our own child; ffmpeg finishes its file on SIGINT.
+            // SAFETY: signalling our own child; parec finishes its file on SIGINT.
             unsafe { libc::kill(pid, libc::SIGINT) };
         }
         let finished = poll(clock, timeout, Duration::from_millis(50), || {
             Ok(self.child.try_wait()?)
         });
-        if matches!(finished, Ok(Some(_))) {
-            return true;
+        if let Ok(Some(status)) = finished {
+            return status.success() && self.path.metadata().is_ok_and(|m| m.len() > 44);
         }
         let _ = self.child.kill();
         false
@@ -1108,35 +1135,23 @@ impl AudioCapture {
     }
 }
 
-/// The `ffmpeg` arguments that record the default output's audio to `path`.
-fn audio_args(path: &Path) -> Vec<String> {
-    let mut args: Vec<String> = [
-        "-hide_banner",
-        "-loglevel",
-        "warning",
-        "-nostdin",
-        "-y",
-        "-f",
-        "pulse",
-        "-i",
-        "@DEFAULT_MONITOR@",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-    ]
-    .map(str::to_owned)
-    .into();
-    args.push(path.to_string_lossy().into_owned());
-    args
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     use crate::recorder::video_args;
+
+    #[test]
+    fn audio_only_monitors_the_game_process() {
+        let streams = json!([
+            {"index": 1, "properties": {"application.process.id": "456"}},
+            {"index": 8, "properties": {"application.process.id": "123"}}
+        ]);
+        assert_eq!(game_stream(&streams, 123), Some(8));
+        assert_eq!(game_stream(&streams, 12), None);
+        assert_eq!(game_stream(&json!([]), 123), None);
+    }
 
     #[test]
     fn a_launch_command_passes_the_link_only_when_it_expands_its_arguments() {

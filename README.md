@@ -381,6 +381,8 @@ The agent folder holds the DLLs' logs, `injector.log`, screenshots, recordings a
   `ClipCursor` requests while another window is in front. It never moves the real focus or your
   cursor.
 - **Recording on Linux.** `ffmpeg` encodes with VAAPI, or x264/x265 when no render node is available.
+  Audio requires pactl and parec (PulseAudio or PipeWire-Pulse). Only the game process is
+  recorded. Missing audio produces a video-only clip with a note. Set `audio: false` for silence.
   Copying each frame through memory takes about
   1.6 GB/s at 2522×1360 and 120 fps. `encoder_behind_frames` counts frames the encoder missed, and
   a game stall shows as repeated frames.
