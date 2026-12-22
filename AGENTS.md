@@ -23,7 +23,6 @@ work on the code.
 ## Build and check
 
 ```bash
-./check                                        # source policy and live tool inventory (uv)
 cargo build -p bedrock-mcp                      # the server (debug builds are fast)
 scripts/build-windows.sh                        # Linux: the Windows DLLs and injector (MinGW, or Docker)
 cargo clippy --workspace --all-targets -- -D warnings

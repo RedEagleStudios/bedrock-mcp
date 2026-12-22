@@ -196,4 +196,41 @@ mod tests {
             "docs/tools.md is out of date; run `cargo run -p bedrock-mcp -- docs > docs/tools.md`."
         );
     }
+
+    #[test]
+    fn the_feature_map_covers_each_tool_once() {
+        let directory = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../.agents/skills/verify-bedrock-mcp/references/features"
+        );
+        let mut missing: std::collections::BTreeSet<_> = REGISTRY.iter().map(Tool::name).collect();
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "md") || path.ends_with("README.md") {
+                continue;
+            }
+            let page = std::fs::read_to_string(&path).unwrap();
+            let rows = page
+                .lines()
+                .skip_while(|line| *line != "## Sub-features")
+                .skip(1)
+                .take_while(|line| !line.starts_with("## "))
+                .filter(|line| line.starts_with('|'))
+                .skip(2);
+            for row in rows {
+                let tools = row.split('|').nth(2).unwrap().trim();
+                for name in tools.split(',').map(|name| name.trim().trim_matches('`')) {
+                    assert!(
+                        missing.remove(name),
+                        "{}: unknown or duplicate tool {name}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "Missing feature map entries for {missing:?}"
+        );
+    }
 }
