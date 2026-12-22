@@ -59,7 +59,7 @@ export class Game {
     if (!data.ok || !(data.warm_up as { done: boolean })?.done)
       throw Error("Scene reset or warm-up failed. " + JSON.stringify(data));
     await this.command("tp @s 0.5 -60 0.5 0 0");
-    await this.tools.video_start({ audio: true, fps: 30 });
+    await this.tools.video_start({ audio: true, fps: 60 });
     this.started = performance.now();
   }
 

@@ -330,3 +330,59 @@ test("embeds the Bridge only in the new world and refuses to overwrite it", (t) 
   ]);
   assert.throws(() => prepareWorld(fixture), /must have no worlds/);
 });
+
+test("refuses to drive a different process than the one leased", async (t) => {
+  const dir = temp(t);
+  const calls: string[] = [];
+  const result = await run(
+    scenario("isolated", async () => {}),
+    {
+      out: join(dir, "out"),
+      ledger: join(dir, "ledger"),
+      repo: "demo",
+      refs: ["a", "b"],
+      lease: () => ({
+        async start() {
+          const [client, transport] = InMemoryTransport.createLinkedPair();
+          const server = new Server(
+            { name: "bedrock-mcp", version: serverVersion },
+            { capabilities: { tools: {} } },
+          );
+          server.setRequestHandler(ListToolsRequestSchema, async () => ({
+            tools: ["game_status", "game_launch", "game_stop"].map((name) => ({
+              name,
+              inputSchema: { type: "object" as const },
+            })),
+          }));
+          server.setRequestHandler(
+            CallToolRequestSchema,
+            async ({ params }) => {
+              calls.push(params.name);
+              return {
+                content: [
+                  {
+                    type: "text",
+                    text: JSON.stringify({ running: true, pid: 42 }),
+                  },
+                ],
+              };
+            },
+          );
+          await server.connect(transport);
+          return {
+            server: client,
+            gpu: "demo",
+            menu: { pid: 21, world: "Demo" },
+            base: ["base"],
+            head: ["head"],
+          };
+        },
+        async stop() {
+          return { cost: 0 };
+        },
+      }),
+    },
+  );
+  assert.equal(result.result, "neutral");
+  assert.deepEqual(calls, ["game_status", "game_status"]);
+});

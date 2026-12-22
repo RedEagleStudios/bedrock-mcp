@@ -24,6 +24,8 @@ export type Host = {
   base: string[];
   head: string[];
   profile?: Omit<Profile, "base">;
+  /** A dedicated test process already at its main menu. The lease owns its lifetime. */
+  menu?: { pid: number; world: string };
   pull?: (remote: string, local: string) => Promise<void>;
 };
 export type Lease = {
@@ -50,20 +52,26 @@ async function replay(
   let launched = false;
   try {
     const status = await tools.game_status();
-    if (status.data.running)
-      throw Error("Use a dedicated game host with Minecraft stopped");
-    if (host.profile) prepareWorld({ ...host.profile, base: host.base });
-    // Startup can fail after creating the game process, before the menu appears.
-    launched = true;
-    const launch = await tools.game_launch({
-      headless: "1280x720",
-      timeout_ms: 120000,
-    });
-    if (launch.data.already_running) {
-      launched = false;
-      throw Error("Refusing to use an existing game");
+    if (host.menu) {
+      if (host.profile || status.data.pid !== host.menu.pid || !host.menu.pid)
+        throw Error("Expected a dedicated test process with a prepared world");
+      await tools.game_launch({ pid: host.menu.pid });
+    } else {
+      if (status.data.running)
+        throw Error("Use a dedicated game host with Minecraft stopped");
+      if (host.profile) prepareWorld({ ...host.profile, base: host.base });
+      // Startup can fail after creating the game process, before the menu appears.
+      launched = true;
+      const launch = await tools.game_launch({
+        headless: "1280x720",
+        timeout_ms: 120000,
+      });
+      if (launch.data.already_running) {
+        launched = false;
+        throw Error("Refusing to use an existing game");
+      }
     }
-    await tools.world_open({ name: "Scenario" });
+    await tools.world_open({ name: host.menu?.world ?? "Scenario" });
     await tools.automation_connect();
     async function play(label: string, packs: string[]) {
       const game = new Game(tools, directory, label);
@@ -94,6 +102,7 @@ async function replay(
     const base = await play("base", host.base);
     const repeat = noise ? await play("repeat", host.base) : undefined;
     const head = await play("head", host.head);
+    if (host.menu) await tools.world_leave();
     return { base, repeat, head };
   } finally {
     try {

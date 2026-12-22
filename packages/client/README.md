@@ -105,11 +105,14 @@ The example exits with 0 for pass, 1 for regression and 2 for a neutral result.
 ## Read results and supply hosts
 
 `run(test, options)` takes a repository label, two refs, an output directory, a ledger path and
-a lease factory. See [the example](examples/run.ts). Each lease starts a fresh host with
+a lease factory. See [the example](examples/run.ts). Each lease supplies an isolated host with
 exported base and head pack folders. Their manifest UUIDs must match. The runner uses
 `game_reload` before each replay. For a remote server, prepare the disposable profile there
 with `prepareWorld`, omit `host.profile`, use server-side pack paths and provide
-`pull(remote, local)` for recordings.
+`pull(remote, local)` for recordings. If a dedicated launcher already started Minecraft and
+left it at the main menu, pass `menu: { pid, world }` with the expected process ID and the
+throwaway world's folder ID. The runner checks the process ID and leaves the world on
+success. The lease must stop the host, including when a test fails.
 
 The factory receives an attempt index and a budget of USD 0.50 per attempt. Enforce that cap and
 a shutdown deadline at the host provider. Allocate only in `start`. Make `stop` safe after a
