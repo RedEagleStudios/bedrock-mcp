@@ -16,6 +16,7 @@
 
 ## Driving it with bedrock-mcp
 
+- Run `npx bedrock-mcp-test run blocks.test.ts` for a dedicated local game and flat world. See the [client setup](../../../../../packages/client/README.md) for prerequisites.
 - Run `worlds_list {}`, `game_launch {"headless":true}` on Linux and `game_status {}`. Check the selected process and menu.
 - Use `world_open {"name":"Demo"}`, wait for gameplay, then `world_leave {}`. Confirm the menu before `game_stop {}`.
 - For the server path use `server_join {"address":"127.0.0.1:19132"}` and verify the destination.

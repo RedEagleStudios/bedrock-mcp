@@ -1,4 +1,10 @@
 export * from "./client.js";
-export { test, run, type RunOptions, type Host, type Lease } from "./runner.js";
-export type { Game, CheckpointOptions } from "./game.js";
-export { prepareWorld, type Profile } from "./world.js";
+export { test, defineConfig } from "./runner.js";
+export { expect } from "./expect.js";
+export { Game, type CheckpointOptions } from "./game.js";
+export { Player, World, Entity, Block, type Selector } from "./actors.js";
+export type { Host, Lease, LeaseFactory, Settings } from "./session.js";
+export type { Position } from "./schema.js";
+export { prepareWorld } from "./world.js";
+export { flatWorld } from "./local.js";
+export { Screen, Region, type Rect, type Panel } from "./screen.js";

@@ -13,6 +13,7 @@
 
 ## Driving it with bedrock-mcp
 
+- Use `test.use({time: "noon", weather: "clear", spawnPoint: [0.5, -60, 0.5]})` to set the starting scene for each test.
 - Run `scene_save {"name":"start"}`. Compare `player_get {}` before moving and after `scene_reset {"spot":"start"}`.
 - Reopen the same world and repeat the reset. Check position and facing.
 

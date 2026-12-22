@@ -16,6 +16,7 @@
 
 ## Driving it with bedrock-mcp
 
+- Run a test with `--base base --head head` and `test.use({mode: "update"})`. Prepare the save, call `await world.updateToHead({reopen: true})` and check the same blocks again.
 - Use `packs_install {"check":true}` for the inventory and `packs_global {}` for active and available lists.
 - With approval and the game stopped, use `world_packs_set {"world":"Demo","behavior":["Demo BP"]}`. Reopen and check the active list.
 - Change a visible value, run `game_reload {"packs":["Demo BP"]}`, then compare the object and new content log entries.

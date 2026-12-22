@@ -11,7 +11,22 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import nbt from "prismarine-nbt";
 
+export function packVersion(value: unknown): number[] {
+  const parts =
+    typeof value === "string" && /^\d+\.\d+\.\d+$/.test(value)
+      ? value.split(".").map(Number)
+      : value;
+  if (
+    !Array.isArray(parts) ||
+    parts.length !== 3 ||
+    parts.some((n) => !Number.isSafeInteger(n) || n < 0)
+  )
+    throw Error("Pack version must contain three nonnegative integers");
+  return parts;
+}
+
 export type Profile = {
+  subpacks?: Record<string, string>;
   shared: string;
   template: string;
   bridge: string;
@@ -29,7 +44,7 @@ export function fixedOptions(text: string) {
       gfx_field_of_view: 60,
       gfx_field_of_view_toggle: 0,
       gfx_viewdistance: 96,
-      gfx_fullscreen: 1,
+      gfx_fullscreen: 0,
       show_learning_Prompts: 0,
       show_control_tips: 0,
       has_dismissed_new_player_flow: 1,
@@ -48,7 +63,13 @@ export function fixedOptions(text: string) {
 }
 
 // Only prepare a fresh, disposable profile while the game is stopped.
-export function prepareWorld({ shared, template, bridge, base }: Profile) {
+export function prepareWorld({
+  shared,
+  template,
+  bridge,
+  base,
+  subpacks = {},
+}: Profile) {
   const worlds = join(shared, "minecraftWorlds");
   const settings = join(shared, "minecraftpe", "options.txt");
   for (const file of [worlds, settings]) {
@@ -76,7 +97,11 @@ export function prepareWorld({ shared, template, bridge, base }: Profile) {
     fileURLToPath(new URL("../checkpoint", import.meta.url)),
     ...base,
   ].map((pack, i) => {
-    const { header, modules } = JSON.parse(
+    const {
+      header,
+      modules,
+      subpacks: choices,
+    } = JSON.parse(
       readFileSync(join(pack, "manifest.json"), "utf8").replace(/^\uFEFF/, ""),
     );
     const kind = modules.some((m: { type: string }) => m.type === "resources")
@@ -95,9 +120,24 @@ export function prepareWorld({ shared, template, bridge, base }: Profile) {
       i < 2
         ? join(world, "behavior_packs", i === 0 ? "bridge" : "checkpoint")
         : join(parent, `test-${i - 1}`);
-    refs[kind].push({ pack_id: header.uuid, version: header.version });
+    const subpack = subpacks[header.uuid];
+    if (
+      subpack &&
+      (kind !== "resource" ||
+        !choices?.some(
+          (s: { folder_name: string }) => s.folder_name === subpack,
+        ))
+    )
+      throw Error("Unknown resource subpack " + subpack);
+    refs[kind].push({
+      subpack,
+      pack_id: header.uuid,
+      version: packVersion(header.version),
+    });
     return { pack, target };
   });
+  for (const uuid of Object.keys(subpacks))
+    if (!seen.has(uuid)) throw Error("Unknown pack UUID " + uuid);
   mkdirSync(world);
   for (const name of ["level.dat", "levelname.txt", "db"])
     cpSync(join(template, name), join(world, name), { recursive: true });

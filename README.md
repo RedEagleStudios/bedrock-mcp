@@ -34,10 +34,11 @@ attaches to a game that any launcher started.
 
 ## TypeScript
 
-The [TypeScript client and scenario runner](packages/client/README.md) in
-`@redeaglestudios/bedrock-mcp-test` generate tool arguments
-from the server, replay a test against two pack builds, and compare state and screenshots. A
-side-by-side recording shows the changed checkpoints.
+The [Playwright Test fixtures](packages/client/README.md) in
+`@redeaglestudios/bedrock-mcp-test` launch a disposable game, drive the player
+and check world state. Compare two pack builds with screenshots and side-by-side
+video, or upgrade an existing test save. The package also exposes a typed MCP
+client for every server tool.
 
 ## Install
 

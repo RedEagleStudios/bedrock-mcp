@@ -1,150 +1,200 @@
+import { ensureSize } from "./menu.js";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as wait } from "node:timers/promises";
-import type { Tools } from "./client.js";
-import type { Point, Samples, State } from "./compare.js";
-
+import { setTimeout as delay } from "node:timers/promises";
+import { test } from "@playwright/test";
+import type { Tools, Arguments } from "./client.js";
+import { snapshot, xyz, type Position } from "./schema.js";
+import type { Samples } from "./compare.js";
+export type Options = {
+  subpacks: Record<string, string>;
+  clean: boolean;
+  warmUp: boolean;
+  record: boolean;
+  spawnPoint: Position;
+  gamerules: Record<string, boolean | number>;
+  time: Arguments["scene_reset"]["time"];
+  weather: Arguments["scene_reset"]["weather"];
+  mode: "compare" | "update" | "single";
+  noise: boolean;
+};
+import type { Rect, Region } from "./screen.js";
 export type CheckpointOptions = {
-  blocks?: Point[];
+  mask?: Rect[];
+  blocks?: Position[];
   positionTolerance?: number;
   imageThreshold?: number;
 };
+export class SetupError extends Error {}
 export class Game {
-  readonly samples: Samples = Object.create(null);
-  private started = 0;
-  private cursor?: string;
+  samples: Samples = Object.create(null);
+  cursor?: string;
+  started = 0;
+  recording = false;
+  label = "head";
   constructor(
     readonly tools: Tools,
-    private directory: string,
-    private label: string,
+    readonly directory: string,
+    readonly config: Options,
+    readonly head: string[],
+    readonly folder: string,
   ) {}
-
   async command(command: string) {
     const { data } = await this.tools.command_execute({ command });
-    if (!data.ok) throw Error(`Command failed. ${data.status_message}`);
+    if (!data.ok) throw Error(command + " failed. " + data.status_message);
     return data.status_message;
   }
-
-  async load(packs: string[]) {
-    const { data } = await this.tools.content_log_read({ levels: ["error"] });
-    if (!data.cursor) throw Error("Missing content log cursor");
-    this.cursor = String(data.cursor);
-    const reload = await this.tools.game_reload({ packs });
-    if (!reload.data.world_back) throw Error("World did not reopen");
+  async reload(packs = this.head) {
+    if (!packs.length) throw Error("Supply exported packs for reload");
+    const { data } = await this.tools.game_reload({ packs });
+    if (!data.world_back) throw new SetupError("World did not reopen");
   }
-
-  async sterileWorld() {
-    if (this.started) throw Error("Only one reset per test");
-    await this.tools.input_send({ release_all: true });
-    for (const rule of [
-      "doMobSpawning false",
-      "doDaylightCycle false",
-      "doWeatherCycle false",
-      "randomTickSpeed 0",
-      "doMobLoot false",
-    ])
-      await this.command("gamerule " + rule);
-    const { data } = await this.tools.scene_reset({
-      teleport: { x: 0.5, y: -60, z: 0.5, yaw: 0, pitch: 0 },
-      gamemode: "creative",
-      time: "noon",
-      weather: "clear",
-      clear_entities: true,
-      clear_inventory: true,
-      effects: [],
-      perspective: "first_person",
-      warm_up: true,
-      settle_ms: 500,
-    });
-    if (!data.ok || !(data.warm_up as { done: boolean })?.done)
-      throw Error("Scene reset or warm-up failed. " + JSON.stringify(data));
-    await this.command("tp @s 0.5 -60 0.5 0 0");
-    await this.tools.video_start({ audio: true, fps: 60 });
-    this.started = performance.now();
+  async rejoin() {
+    await this.tools.world_leave();
+    await this.tools.world_open({ name: this.folder });
+    await this.tools.automation_connect();
   }
-
-  async wait(ms: number) {
-    if (!Number.isFinite(ms) || ms < 0 || ms > 60000)
-      throw Error("Wait must be between 0 and 60000 ms");
-    await wait(ms);
-  }
-
-  async checkpoint(
-    name: string,
-    {
-      blocks = [],
-      positionTolerance = 0,
-      imageThreshold = 0,
-    }: CheckpointOptions = {},
-  ) {
-    if (!this.started) throw Error("Call sterileWorld first");
-    if (
-      !/^[a-zA-Z0-9_-]{1,48}$/.test(name) ||
-      Object.hasOwn(this.samples, name)
-    )
-      throw Error("Invalid or repeated checkpoint name");
-    if (
-      !(
-        imageThreshold >= 0 &&
-        imageThreshold <= 1 &&
-        Number.isFinite(positionTolerance) &&
-        positionTolerance >= 0
-      ) ||
-      blocks.length > 32
-    )
-      throw Error("Invalid comparison options");
-    const seconds = (performance.now() - this.started) / 1000;
-    const state = JSON.parse(
-      String(await this.command("scenario:checkpoint")),
-    ) as State;
-    const frame = await this.tools.frame_capture({ max_width: 1280 });
-    const image = join(this.directory, `${this.label}-${name}.png`);
-    writeFileSync(image, frame.images[0]);
-    state.inventory = (await this.tools.inventory_get()).data;
-    const observed = [];
-    for (const location of blocks) {
-      const { data } = await this.tools.block_inspect({ location });
-      if (!data.id || !data.states) throw Error("Missing block state");
-      observed.push({ location, id: data.id, states: data.states });
-    }
+  async logs() {
     const { data } = await this.tools.content_log_read({
       levels: ["error"],
       since: this.cursor,
     });
-    if (data.dropped || !data.cursor) throw Error("Incomplete log");
-    this.cursor = String(data.cursor);
-    const errors = (data.entries as { message: string }[])
-      .map((e) => e.message)
-      .sort();
-    this.samples[name] = {
-      ...state,
+    if (data.dropped) throw new SetupError("Content log lost entries");
+    return data.entries.map((e) => e.message).sort();
+  }
+  async state() {
+    return snapshot.parse(
+      JSON.parse(String(await this.command("scenario:checkpoint"))),
+    );
+  }
+  async begin(label: string, packs: string[]) {
+    this.label = label;
+    this.samples = Object.create(null);
+    this.cursor = (
+      await this.tools.content_log_read({ levels: ["error"] })
+    ).data.cursor;
+    if (packs.length) await this.reload(packs);
+    const c = this.config;
+    await this.tools.input_send({ release_all: true });
+    if (c.clean) {
+      for (const [key, value] of Object.entries({
+        doMobSpawning: false,
+        doDaylightCycle: false,
+        doWeatherCycle: false,
+        randomTickSpeed: 0,
+        doMobLoot: false,
+        ...c.gamerules,
+      }))
+        await this.command("gamerule " + key + " " + value);
+      const { data } = await this.tools.scene_reset({
+        teleport: { ...xyz(c.spawnPoint), yaw: 0, pitch: 0 },
+        gamemode: "creative",
+        time: c.time,
+        weather: c.weather,
+        clear_entities: true,
+        clear_inventory: true,
+        effects: [],
+        perspective: "first_person",
+        warm_up: c.warmUp,
+        settle_ms: 500,
+      });
+      if (!data.ok || (c.warmUp && !(data.warm_up as { done: boolean })?.done))
+        throw new SetupError("Scene reset failed " + JSON.stringify(data));
+      await this.command("tp @s " + c.spawnPoint.join(" ") + " 0 0");
+    } else if (c.warmUp) await this.tools.scene_reset({ warm_up: true });
+    await ensureSize(this.tools);
+    if (c.record) {
+      await this.tools.video_start({ audio: true, fps: 60 });
+      this.recording = true;
+    }
+    this.started = performance.now();
+  }
+  async checkpoint(
+    name: string,
+    {
+      mask = [],
+      blocks = [],
+      positionTolerance = 0,
+      imageThreshold = 0.15,
+    }: CheckpointOptions = {},
+    region?: Region,
+  ) {
+    if (
+      !/^[a-zA-Z0-9_ -]{1,64}$/.test(name) ||
+      Object.hasOwn(this.samples, name)
+    )
+      throw Error("Invalid or duplicate checkpoint " + name);
+    if (
+      !(
+        imageThreshold >= 0 &&
+        imageThreshold <= 1 &&
+        positionTolerance >= 0 &&
+        Number.isFinite(positionTolerance)
+      ) ||
+      blocks.length > 32
+    )
+      throw Error("Invalid checkpoint options");
+    const seconds = (performance.now() - this.started) / 1000;
+
+    const image = join(this.directory, this.label + "-" + name + ".png");
+    const info = test.info();
+    if (region) {
+      writeFileSync(image, await region.png(mask));
+      this.samples[name] = {
+        visual: true,
+        image,
+        seconds,
+        errors: [],
+        threshold: imageThreshold,
+      };
+      await info.attach(this.label + " " + name, {
+        path: image,
+        contentType: "image/png",
+      });
+      return;
+    }
+    const {
+      player: { mountId, ...player },
+      entities,
+    } = await this.state();
+    const frame = await this.tools.frame_capture({ max_width: 1280 });
+    writeFileSync(image, frame.images[0]);
+    const observed = [];
+    for (const pos of blocks) {
+      const location = xyz(pos);
+      const {
+        data: { id, states },
+      } = await this.tools.block_inspect({ location });
+      observed.push({ id, states, location });
+    }
+    const sample = (this.samples[name] = {
+      player,
+      entities,
+      inventory: (await this.tools.inventory_get()).data,
       seconds,
       image,
       blocks: observed,
-      errors,
-      tolerance: positionTolerance,
+      errors: await this.logs(),
       threshold: imageThreshold,
-    };
-    return state;
+      tolerance: positionTolerance,
+    });
+    await info.attach(this.label + " " + name, {
+      path: image,
+      contentType: "image/png",
+    });
+    await info.attach(this.label + " " + name + " state", {
+      body: JSON.stringify(sample, null, 2),
+      contentType: "application/json",
+    });
   }
-
   async finish() {
-    if (!this.started) throw Error("Missing sterileWorld");
     await this.tools.input_send({ release_all: true });
-    await wait(700);
-    this.started = 0;
+    if (!this.recording) return;
+    await delay(700);
+    this.recording = false;
     const { data } = await this.tools.video_stop();
     if (!data.captured_frames || typeof data.path !== "string")
-      throw Error("Capture failed");
+      throw new SetupError("Capture failed");
     return data.path;
-  }
-
-  async abort() {
-    if (!this.started) return;
-    try {
-      await this.tools.input_send({ release_all: true });
-    } finally {
-      await this.tools.video_stop();
-    }
   }
 }
