@@ -17,6 +17,8 @@ import nbt from "prismarine-nbt";
 import { prepareWorld } from "./world.js";
 import type { Lease } from "./session.js";
 
+// Digits remain readable on the world card when only OCR is available.
+const worldTitle = "12345678";
 export function flatWorld(path: string) {
   const layers = {
     biome_id: 1,
@@ -32,7 +34,7 @@ export function flatWorld(path: string) {
   const data = nbt.writeUncompressed(
     nbt.comp(
       {
-        LevelName: nbt.string("CloudFlat"),
+        LevelName: nbt.string(worldTitle),
         Generator: nbt.int(2),
         GameType: nbt.int(1),
         Difficulty: nbt.int(0),
@@ -63,7 +65,7 @@ export function flatWorld(path: string) {
   header.writeInt32LE(data.length, 4);
   mkdirSync(join(path, "db"), { recursive: true });
   writeFileSync(join(path, "level.dat"), Buffer.concat([header, data]));
-  writeFileSync(join(path, "levelname.txt"), "CloudFlat");
+  writeFileSync(join(path, "levelname.txt"), worldTitle);
 }
 export function local(
   base: string[],

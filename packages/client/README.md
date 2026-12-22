@@ -5,7 +5,11 @@
 Use Node 22 or later, an installed bedrock-mcp 0.5.0 on PATH and a working Linux
 mcbe-gdk-linux installation. Start the game once through your launcher, then quit.
 The local host needs gamescope, bubblewrap, rsync, GNU coreutils, FFmpeg with
-drawtext and ffprobe. Keep a few GB free. Use an ESM project.
+drawtext and ffprobe. Keep several GB free. Use an ESM project.
+Use a game build supported by the installed server. Set `BEDROCK_TEST_GAME_DIR`
+to a clean game directory to test a different installation. The launcher copies
+that directory into its disposable profile. If setup skips twice, check the
+World selection attachment and the JSONL error before trusting the results.
 
 ```sh
 npm init -y
@@ -151,7 +155,7 @@ Use screen pixels at 1280 × 720. Masks are relative to the crop. Text uses
 exact case-insensitive matches, with English OCR when the control tree is
 unavailable. Names require a readable UI tree. Some slots and custom controls
 have no label or name. Use a region for those. A chest or furnace must be within
-reach. Trading requires a willing villager. Screen recognition depends on the
+reach. Trading requires a willing trader within reach. Keep it still while aiming. Screen recognition depends on the
 game build, layout, input bindings and language. Contrast compares the 5th and
 95th percentiles of luminance. The texture check flags bright magenta pixels,
 including intentional ones. Neither check understands what the artwork means.

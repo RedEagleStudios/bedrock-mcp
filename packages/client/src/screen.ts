@@ -247,8 +247,20 @@ export class Screen extends Region {
   async close() {
     const before = await this.names();
     await this.game.tools.input_send({ press: ["Escape"] });
+    // Settings returns through a transient loading screen to Pause.
+    // Wait for the parent panel so a following input cannot hit the transition.
     await expect
-      .poll(() => this.names(), { message: "Close the current panel" })
-      .not.toEqual(before);
+      .poll(
+        async () => {
+          const after = await this.names();
+          if (this.matches(before, "settings"))
+            return this.matches(after, "pause") || after.includes("hud_screen");
+          if (before.some((name) => name.endsWith("_screen")))
+            return after.includes("hud_screen");
+          return after.join("\n") !== before.join("\n");
+        },
+        { message: "Close the current panel", timeout: 10000 },
+      )
+      .toBe(true);
   }
 }

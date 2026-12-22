@@ -53,7 +53,7 @@ export function fixedOptions(text: string) {
   const lines = text.split(/\r?\n/).filter((line) => {
     const key = line.split(":")[0];
     if (/^show_.*_tip_times_remain$/.test(key)) values.set(key, 0);
-    return line && !values.has(key);
+    return line && !key.startsWith("dev_") && !values.has(key);
   });
   return (
     [...lines, ...Array.from(values, ([key, value]) => key + ":" + value)].join(

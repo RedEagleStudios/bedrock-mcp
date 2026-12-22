@@ -93,8 +93,21 @@ export class Session {
       await prepareMenu(tools);
     }
     const folder = host.menu?.world ?? "Scenario";
-    await tools.world_open({ name: folder });
-    await tools.automation_connect();
+    try {
+      await tools.world_open({ name: folder });
+      await tools.automation_connect();
+    } catch (error) {
+      // Preserve the original startup failure even when the game has exited.
+      const frame = await tools
+        .frame_capture({ max_width: 1280 })
+        .catch(() => undefined);
+      if (frame?.images[0])
+        await this.info.attach("World selection", {
+          body: frame.images[0],
+          contentType: "image/png",
+        });
+      throw error;
+    }
     this.game = new Game(tools, dir, o, host.head, folder);
   }
   async alive() {

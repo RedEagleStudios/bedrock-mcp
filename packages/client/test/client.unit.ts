@@ -97,9 +97,10 @@ test("compares state, tolerance boundaries and noisy checkpoints", (t) => {
 });
 test("pins view and hints without changing unrelated settings", () => {
   const result = fixedOptions(
-    "other:value\r\ngfx_toggleclouds:1\r\nshow_jump_tip_times_remain:3\r\n",
+    "other:value\r\ndev_overlay:1\r\ngfx_toggleclouds:1\r\nshow_jump_tip_times_remain:3\r\n",
   );
   assert.match(result, /other:value/);
+  assert.doesNotMatch(result, /dev_overlay/);
   assert.match(result, /gfx_toggleclouds:0/);
   assert.match(result, /show_jump_tip_times_remain:0/);
   assert.equal(fixedOptions(result), result);
