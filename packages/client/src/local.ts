@@ -232,13 +232,13 @@ export function local(
       };
     },
     async stop() {
-      if (root)
-        rmSync(root, {
-          recursive: true,
-          force: true,
-          maxRetries: 5,
-          retryDelay: 200,
-        });
+      // Remove only this lease's mkdtemp directory. The copied prefix can
+      // contain dangling Wine links and long paths. Never follow those links.
+      if (root) {
+        execFileSync("rm", ["-rf", "--", root], { timeout: 120000 });
+        if (existsSync(root)) throw Error("Test profile cleanup failed");
+        root = undefined;
+      }
       return { cost: 0 };
     },
   };

@@ -1,4 +1,4 @@
-import { defineConfig } from "../dist/index.js";
+import { defineConfig, serverVersion } from "../dist/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import {
@@ -15,10 +15,11 @@ export default defineConfig({
       lease(attempt, budget) {
         const [client, transport] = InMemoryTransport.createLinkedPair();
         const server = new Server(
-          { name: "bedrock-mcp", version: "0.5.0" },
+          { name: "bedrock-mcp", version: serverVersion },
           { capabilities: { tools: {} } },
         );
-        let head = false;
+        let head = false,
+          reloads = 0;
         const calls: Record<string, () => unknown> = {
           game_status: () => ({ running: true, pid: 12 }),
           game_launch: () => ({ pid: 12, already_running: true }),
@@ -54,8 +55,12 @@ export default defineConfig({
           })),
         }));
         server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-          if (params.name === "game_reload")
-            head = params.arguments?.packs?.toString() === "head";
+          if (params.name === "game_reload") {
+            reloads++;
+            head =
+              params.arguments?.packs?.toString() === "head" ||
+              (process.env.SIMULATION === "noise" && reloads === 2);
+          }
           if (
             params.name === "frame_capture" &&
             params.arguments?.inline === false
@@ -86,7 +91,11 @@ export default defineConfig({
         });
         return {
           async start() {
-            if (process.env.FAIL_HOST || budget !== 0.5)
+            if (
+              process.env.SIMULATION === "failure" ||
+              (process.env.SIMULATION === "recovered" && attempt === 0) ||
+              budget !== 0.5
+            )
               throw Error("Host unavailable");
             await server.connect(transport);
             return {
@@ -94,7 +103,11 @@ export default defineConfig({
               gpu: "simulated",
               menu: { pid: 12, world: "Scenario" },
               base: ["base"],
-              head: [process.env.CONTROL ? "base" : "head"],
+              head: [
+                ["control", "recovered"].includes(process.env.SIMULATION!)
+                  ? "base"
+                  : "head",
+              ],
             };
           },
           async stop() {

@@ -148,7 +148,23 @@ test("embeds the Bridge only in the new world and refuses to overwrite it", (t) 
       modules: [{ type: "script" }],
     }),
   );
-  const fixture = { shared, template, bridge, base: ["examples/base"] };
+  const resource = join(shared, "resource");
+  mkdirSync(resource);
+  writeFileSync(
+    join(resource, "manifest.json"),
+    JSON.stringify({
+      header: { uuid: "rp", version: "1.2.3" },
+      modules: [{ type: "resources" }],
+      subpacks: [{ folder_name: "blue" }],
+    }),
+  );
+  const fixture = {
+    shared,
+    template,
+    bridge,
+    base: ["examples/base", resource],
+    subpacks: { rp: "blue" },
+  };
   prepareWorld(fixture);
   const world = join(shared, "minecraftWorlds", "Scenario");
   assert.deepEqual(readdirSync(join(world, "behavior_packs")), [
@@ -158,12 +174,24 @@ test("embeds the Bridge only in the new world and refuses to overwrite it", (t) 
   assert.deepEqual(readdirSync(join(shared, "development_behavior_packs")), [
     "test-1",
   ]);
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(world, "world_resource_packs.json"), "utf8")),
+    [{ pack_id: "rp", version: [1, 2, 3], subpack: "blue" }],
+  );
   assert.throws(() => prepareWorld(fixture), /must have no worlds/);
 });
 
 test("runs real Playwright against a simulated MCP host", (t) => {
   const dir = temp(t);
-  for (const mode of ["control", "regression", "failure"]) {
+  const outcomes = {
+    control: ["passed"],
+    regression: ["regression"],
+    failure: ["setup failure", "setup failure"],
+    recovered: ["setup failure", "passed"],
+    noise: ["flaky"],
+    update: ["passed"],
+  };
+  for (const [mode, expected] of Object.entries(outcomes)) {
     const path = join(dir, mode);
     mkdirSync(path);
     const ledger = join(path, "runs.jsonl"),
@@ -188,8 +216,7 @@ test("runs real Playwright against a simulated MCP host", (t) => {
             STOP_LOG: stop,
             BEDROCK_LEDGER: ledger,
             PLAYWRIGHT_HTML_OUTPUT_DIR: join(path, "html"),
-            CONTROL: mode === "control" ? "1" : "",
-            FAIL_HOST: mode === "failure" ? "1" : "",
+            SIMULATION: mode,
           },
           timeout: 35000,
           stdio: "pipe",
@@ -203,13 +230,12 @@ test("runs real Playwright against a simulated MCP host", (t) => {
       .map((line) => JSON.parse(line));
     assert.deepEqual(
       entries.map((e) => e.result),
-      mode === "control"
-        ? ["passed"]
-        : mode === "regression"
-          ? ["regression"]
-          : ["setup failure", "setup failure"],
+      expected,
     );
-    assert.equal(readFileSync(stop, "utf8"), mode === "failure" ? "01" : "0");
+    assert.equal(
+      readFileSync(stop, "utf8"),
+      expected.length === 2 ? "01" : "0",
+    );
     assert(readFileSync(join(path, "html", "index.html")).length > 0);
   }
 });
