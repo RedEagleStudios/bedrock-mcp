@@ -32,6 +32,12 @@ attaches to a game that any launcher started.
 | Bridge pack | Optional behavior pack whose `re_mcp:*` commands answer with JSON. See [Packs](#packs). |
 | GameTest pack | Optional behavior pack for GameTest simulated players. |
 
+## TypeScript
+
+The [TypeScript client and scenario runner](packages/client/README.md) generate tool arguments
+from the server, replay a test against two pack builds, and compare state and screenshots. A
+side-by-side recording shows the changed checkpoints.
+
 ## Install
 
 Linux, x86_64:

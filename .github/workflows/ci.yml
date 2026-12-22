@@ -14,6 +14,17 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked -p protocol -p bedrock-mcp -p rtti -p ocr
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - run: cargo build --locked -p bedrock-mcp -j4
+      - working-directory: packages/client
+        run: |
+          npm ci
+          BEDROCK_MCP_BIN=../../target/debug/bedrock-mcp npm run build
+          npm test
+
   windows-crates:
     runs-on: ubuntu-24.04
     steps:
