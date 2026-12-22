@@ -8,6 +8,17 @@ if (profiles.length !== 2)
   throw Error(
     "Pass output directory, template, Bridge and two unused profile roots",
   );
+// The SDK leaves desktop sockets out of its default child environment.
+const env: Record<string, string> = {};
+for (const key of [
+  "XDG_RUNTIME_DIR",
+  "XDG_SESSION_TYPE",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "PULSE_SERVER",
+]) {
+  const value = process.env[key];
+  if (value) env[key] = value;
+}
 const base = [resolve("examples/base")];
 const head = process.env.CONTROL ? base : [resolve("examples/head")];
 const entry = await run(marker, {
@@ -29,7 +40,7 @@ const entry = await run(marker, {
             template,
             bridge,
           },
-          server: { command: resolve(root, "start-server") },
+          server: { command: resolve(root, "start-server"), env },
         };
       },
       async stop() {

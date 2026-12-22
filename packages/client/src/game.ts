@@ -27,6 +27,7 @@ export class Game {
 
   async load(packs: string[]) {
     const { data } = await this.tools.content_log_read({ levels: ["error"] });
+    if (!data.cursor) throw Error("Missing content log cursor");
     this.cursor = String(data.cursor);
     const reload = await this.tools.game_reload({ packs });
     if (!reload.data.world_back) throw Error("World did not reopen");
@@ -56,7 +57,7 @@ export class Game {
       settle_ms: 500,
     });
     if (!data.ok || !(data.warm_up as { done: boolean })?.done)
-      throw Error("Scene reset or warm-up failed");
+      throw Error("Scene reset or warm-up failed. " + JSON.stringify(data));
     await this.command("tp @s 0.5 -60 0.5 0 0");
     await this.tools.video_start({ audio: true, fps: 30 });
     this.started = performance.now();

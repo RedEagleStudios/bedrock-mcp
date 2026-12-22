@@ -1,7 +1,14 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PNG } from "pngjs";
@@ -18,7 +25,8 @@ import {
   imageDistance,
   type Sample,
 } from "../src/compare.js";
-import { fixedOptions } from "../src/world.js";
+import nbt from "prismarine-nbt";
+import { prepareWorld, fixedOptions } from "../src/world.js";
 
 const entity = (x: number, type = "cow") => ({
   location: { x, y: 0, z: 0 },
@@ -251,6 +259,8 @@ test("runs a pair and a noise control through the SDK, renders a marked clip wit
     },
   );
   assert.equal(entry.result, "regression", entry.cause ?? "");
+  assert.deepEqual(entry.changed, ["placed"]);
+  assert.deepEqual(entry.flaky, []);
   assert.equal(stops, 1);
   assert.equal(calls.filter((name) => name === "game_reload").length, 3);
   assert.equal(calls.at(-1), "game_stop");
@@ -274,4 +284,49 @@ test("runs a pair and a noise control through the SDK, renders a marked clip wit
   );
   assert.equal(result.streams[0].width, 2560);
   assert.equal(result.streams[1].codec_type, "audio");
+});
+
+test("embeds the Bridge only in the new world and refuses to overwrite it", (t) => {
+  const shared = temp(t);
+  const template = join(shared, "template");
+  const bridge = join(shared, "bridge");
+  for (const dir of [
+    join(template, "db"),
+    bridge,
+    join(shared, "minecraftpe"),
+    join(shared, "minecraftWorlds"),
+  ])
+    mkdirSync(dir, { recursive: true });
+  const metadata = nbt.writeUncompressed(
+    {
+      name: "",
+      type: "compound",
+      value: {
+        Generator: { type: "int", value: 2 },
+        RandomSeed: { type: "long", value: [0, 42] },
+      },
+    },
+    "little",
+  );
+  writeFileSync(
+    join(template, "level.dat"),
+    Buffer.concat([Buffer.alloc(8), metadata]),
+  );
+  writeFileSync(join(template, "levelname.txt"), "Example");
+  writeFileSync(join(shared, "minecraftpe", "options.txt"), "");
+  writeFileSync(
+    join(bridge, "manifest.json"),
+    JSON.stringify({
+      header: { uuid: "demo", version: [1, 0, 0] },
+      modules: [{ type: "script" }],
+    }),
+  );
+  const fixture = { shared, template, bridge, base: ["examples/base"] };
+  prepareWorld(fixture);
+  const world = join(shared, "minecraftWorlds", "Scenario");
+  assert.deepEqual(readdirSync(join(world, "behavior_packs")), ["bridge"]);
+  assert.deepEqual(readdirSync(join(shared, "development_behavior_packs")), [
+    "test-1",
+  ]);
+  assert.throws(() => prepareWorld(fixture), /must have no worlds/);
 });

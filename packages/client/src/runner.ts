@@ -53,13 +53,16 @@ async function replay(
     if (status.data.running)
       throw Error("Use a dedicated game host with Minecraft stopped");
     if (host.profile) prepareWorld({ ...host.profile, base: host.base });
+    // Startup can fail after creating the game process, before the menu appears.
+    launched = true;
     const launch = await tools.game_launch({
       headless: "1280x720",
       timeout_ms: 120000,
     });
-    if (launch.data.already_running)
+    if (launch.data.already_running) {
+      launched = false;
       throw Error("Refusing to use an existing game");
-    launched = true;
+    }
     await tools.world_open({ name: "Scenario" });
     await tools.automation_connect();
     async function play(label: string, packs: string[]) {
@@ -107,13 +110,16 @@ export async function run(scenario: Scenario, options: RunOptions) {
     const directory = resolve(options.out, String(attempt));
     mkdirSync(directory);
     const start = Date.now();
-    const lease = options.lease(attempt, 0.5);
+
     let gpu: string | null = null,
       cost: number | null = null,
       cause: string | null = null;
     let result: "pass" | "regression" | "neutral" = "neutral";
     let cleanupFailed = false;
+    let changed: string[] = [];
+    let flaky: string[] = [];
     try {
+      const lease = options.lease(attempt, 0.5);
       let samples;
       try {
         const host = await lease.start();
@@ -134,9 +140,13 @@ export async function run(scenario: Scenario, options: RunOptions) {
         JSON.stringify(rows, null, 2),
       );
       render(directory, rows, base, head);
-      result = rows.some((row) => row.result === "changed")
-        ? "regression"
-        : "pass";
+      changed = rows
+        .filter((row) => row.result === "changed")
+        .map((row) => row.name);
+      flaky = rows
+        .filter((row) => row.result === "flaky")
+        .map((row) => row.name);
+      result = changed.length ? "regression" : "pass";
     } catch (error) {
       cause = String(error);
     }
@@ -148,6 +158,8 @@ export async function run(scenario: Scenario, options: RunOptions) {
       attempt,
       gpu,
       result,
+      changed,
+      flaky,
       cause,
       cost,
       seconds: (Date.now() - start) / 1000,
