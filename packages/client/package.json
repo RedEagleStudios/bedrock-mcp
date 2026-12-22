@@ -1,6 +1,6 @@
 {
   "name": "@redeaglestudios/bedrock-mcp-test",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "type": "module",
   "exports": {
     ".": {
@@ -17,15 +17,18 @@
   "scripts": {
     "generate": "node generate.mjs",
     "build": "npm run generate && tsc",
-    "test": "tsc -p tsconfig.check.json && node --import tsx --test test/*.test.ts"
+    "test": "tsc -p tsconfig.check.json && node --import tsx --test test/*.unit.ts"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.0",
+    "@playwright/test": "^1.66.1",
+    "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
-    "prismarine-nbt": "^2.8.0"
+    "prismarine-nbt": "^2.8.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22",
@@ -44,5 +47,8 @@
   },
   "publishConfig": {
     "access": "public"
+  },
+  "bin": {
+    "bedrock-mcp-test": "dist/cli.js"
   }
 }

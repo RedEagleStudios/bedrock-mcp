@@ -14,6 +14,7 @@
 
 ## Driving it with bedrock-mcp
 
+- Use `await expect(game).toHaveNoContentErrors()` after the action. Read `await game.logs()` to inspect errors from this pass.
 - Take a baseline with `content_log_read {}`. Reload, then pass the cursor as since and set wait_ms to 2000. Check the file and severity.
 - With Minecraft closed, save `log_levels_get {}`, run `log_levels_set {"spec":"all=warn"}` and read back. Restore the saved filter after testing.
 

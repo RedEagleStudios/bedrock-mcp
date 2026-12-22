@@ -17,6 +17,7 @@
 
 ## Driving it with bedrock-mcp
 
+- Use `await player.inventory()` and `await world.block([0, -60, 2]).inventory()` to read the player and a chest. Check a stack with `await expect(player).toHaveItem("minecraft:apple")`.
 - Read `player_get {}` and `inventory_get {}`. Run `hotbar_select {"slot":1}` and compare the highlighted slot with the next read.
 - Use `entities_list {"radius":12}` and pass a returned id to `entity_inspect`. Compare `target_get {}` with `raycast {}`.
 - Pass the chest coordinates as `location` to `block_inspect` and `container_get`. Compare stacks with the open chest.

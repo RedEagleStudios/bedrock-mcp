@@ -18,6 +18,7 @@
 
 ## Driving it with bedrock-mcp
 
+- Use `await player.hold("forward", {seconds: 0.4})` in a Playwright test. Check the result with `await expect(player).toBeNear([0.5, -60, 2], 1)`.
 - Use `movement_set {"forward":1,"duration_ms":400}` and compare player positions. Check `target_get {}` before `block_break {}` and inspect the block afterward.
 - Run `action_sequence {"steps":[{"action":"hotbar_select","args":{"slot":1}}]}` and check the selected stack.
 - Repeat a longer sequence with `background:true`. Pass its run_id to `sequence_status` and `sequence_stop`. Check final step results and released inputs.

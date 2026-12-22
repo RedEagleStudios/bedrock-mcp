@@ -1,9 +1,14 @@
 import { isDeepStrictEqual } from "node:util";
-import { readFileSync } from "node:fs";
+import pixelmatch from "pixelmatch";
+import { writeFileSync, readFileSync } from "node:fs";
 import { PNG } from "pngjs";
 
 export type Point = { x: number; y: number; z: number };
-type Entity = { type: string; location: Point };
+type Entity = {
+  type: string;
+  location: Point;
+  drop?: { id: string; amount: number } | null;
+};
 export type State = {
   player: {
     location: Point;
@@ -23,7 +28,14 @@ export type Sample = State & {
   threshold: number;
   tolerance: number;
 };
-export type Samples = Record<string, Sample>;
+type Visual = {
+  visual: true;
+  seconds: number;
+  image: string;
+  threshold: number;
+  errors: string[];
+};
+export type Samples = Record<string, Sample | Visual>;
 
 function distance(a: Point, b: Point) {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -39,7 +51,9 @@ export function entitiesMatch(
   const owners = new Map<number, number>();
   const choices = left.map((a) =>
     right.flatMap((b, j) =>
-      a.type === b.type && distance(a.location, b.location) <= tolerance
+      a.type === b.type &&
+      isDeepStrictEqual(a.drop, b.drop) &&
+      distance(a.location, b.location) <= tolerance
         ? [j]
         : [],
     ),
@@ -59,44 +73,52 @@ export function entitiesMatch(
   return left.every((_, i) => assign(i, new Set()));
 }
 
-// Average 8x8 cells to suppress shimmer, then weight absolute channel changes by Rec. 709.
-export function imageDistance(a: Buffer, b: Buffer) {
-  const [left, right] = [a, b].map((bytes) => {
-    const frame = PNG.sync.read(bytes);
-    if (frame.width !== 1280 || frame.height !== 720)
-      throw Error("Expected a 1280x720 frame");
-    return frame.data;
+// Report the largest fraction of changed pixels in any 80 by 80 region.
+export function imageDistance(a: Buffer, b: Buffer, path?: string) {
+  const [left, right] = [a, b].map((bytes) => PNG.sync.read(bytes));
+  const { width, height } = left;
+  if (width !== right.width || height !== right.height) {
+    if (path) writeFileSync(path, b);
+    return 1;
+  }
+  const diff = new PNG({ width, height });
+  pixelmatch(left.data, right.data, diff.data, width, height, {
+    threshold: 0.12,
+    diffMask: true,
   });
-  let total = 0;
-  for (let y = 0; y < 720; y += 8)
-    for (let x = 0; x < 1280; x += 8) {
-      let r = 0,
-        g = 0,
-        b = 0;
-      for (let row = y; row < y + 8; row++)
-        for (let col = x; col < x + 8; col++) {
-          const p = 4 * (1280 * row + col);
-          r += left[p] - right[p];
-          g += left[p + 1] - right[p + 1];
-          b += left[p + 2] - right[p + 2];
-        }
-      total +=
-        0.2126 * Math.abs(r) + 0.7152 * Math.abs(g) + 0.0722 * Math.abs(b);
-    }
-  return total / (1280 * 720 * 255);
+  const cols = Math.ceil(width / 80);
+  const counts = new Uint32Array(cols * Math.ceil(height / 80));
+  for (let i = 0; i < width * height; i++)
+    if (diff.data[i * 4 + 3])
+      counts[
+        Math.floor(i / (width * 80)) * cols + Math.floor((i % width) / 80)
+      ]++;
+  if (path) writeFileSync(path, PNG.sync.write(diff));
+  return Math.max(...counts) / (Math.min(width, 80) * Math.min(height, 80));
 }
 
-export function differences(a: Sample, b: Sample) {
+export function differences(
+  a: Sample | Visual,
+  b: Sample | Visual,
+  path?: string,
+) {
   const changed: string[] = [];
-  for (const field of ["blocks", "inventory", "errors"] as const)
-    if (!isDeepStrictEqual(a[field], b[field])) changed.push(field);
-  for (const field of ["yaw", "pitch", "dimension", "riding"] as const)
-    if (a.player[field] !== b.player[field]) changed.push(field);
-  if (distance(a.player.location, b.player.location) > a.tolerance)
-    changed.push("position");
-  if (!entitiesMatch(a.entities, b.entities, a.tolerance))
-    changed.push("entities");
-  const score = imageDistance(readFileSync(a.image), readFileSync(b.image));
+  if (!("visual" in a) && !("visual" in b)) {
+    for (const field of ["blocks", "inventory", "errors"] as const)
+      if (!isDeepStrictEqual(a[field], b[field])) changed.push(field);
+    for (const field of ["yaw", "pitch", "dimension", "riding"] as const)
+      if (a.player[field] !== b.player[field]) changed.push(field);
+    if (distance(a.player.location, b.player.location) > a.tolerance)
+      changed.push("position");
+    if (!entitiesMatch(a.entities, b.entities, a.tolerance))
+      changed.push("entities");
+  } else if ("visual" in a !== "visual" in b)
+    throw Error("Checkpoint kind changed");
+  const score = imageDistance(
+    readFileSync(a.image),
+    readFileSync(b.image),
+    path,
+  );
   if (score > a.threshold) changed.push("image");
   return { changed, score };
 }
@@ -110,7 +132,11 @@ export function compare(base: Samples, head: Samples, repeat?: Samples) {
   )
     throw Error("Checkpoint sequence changed");
   return names.map((name) => {
-    const diff = differences(base[name], head[name]);
+    const diff = differences(
+      base[name],
+      head[name],
+      head[name].image + ".diff.png",
+    );
     const noise = repeat ? differences(base[name], repeat[name]).changed : [];
     return {
       name,

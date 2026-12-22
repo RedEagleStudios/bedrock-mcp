@@ -43,6 +43,21 @@ use std::{io, sync::Arc};
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
+        Some("bridge-files") => {
+            // Emit files without installing anything in a game profile.
+            let Some(pack) = embedded::PACKS
+                .iter()
+                .find(|pack| pack.folder.contains("Bridge"))
+            else {
+                eprintln!("Build the Bridge before compiling bedrock-mcp.");
+                std::process::exit(1);
+            };
+            if let Err(error) = serde_json::to_writer(io::stdout().lock(), pack.files) {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Some("docs") => {
             print!("{}", tools::reference());
             return;

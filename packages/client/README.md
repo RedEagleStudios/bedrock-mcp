@@ -1,145 +1,213 @@
-# TypeScript client and scenario runner
+# Playwright Test for Minecraft Bedrock
 
-Install Node 22 or newer and put the [released bedrock-mcp binary](https://github.com/RedEagleStudios/bedrock-mcp/releases)
-on your PATH. Choose the npm version that matches the server.
+## One-minute start
+
+Use Node 22 or later, an installed bedrock-mcp 0.5.0 on PATH and a working Linux
+mcbe-gdk-linux installation. Start the game once through your launcher, then quit.
+The local host needs gamescope, bubblewrap, rsync, GNU coreutils, FFmpeg with
+drawtext and ffprobe. Keep several GB free. Use an ESM project.
+Use a game build supported by the installed server. Set `BEDROCK_TEST_GAME_DIR`
+to a clean game directory to test a different installation. The launcher copies
+that directory into its disposable profile. If setup skips twice, check the
+World selection attachment and the JSONL error before trusting the results.
 
 ```sh
-bedrock-mcp --version
-npm install @redeaglestudios/bedrock-mcp-test@0.4.2
+npm init -y
+npm pkg set type=module
+npm install -D @redeaglestudios/bedrock-mcp-test@0.5.0
 ```
 
-The client includes generated types for every server tool. You can call tools without building
-the server or checking out the repository. For recording and comparison, install FFmpeg with
-drawtext, an installed font and ffprobe.
-
-## Call tools
+Save this as `blocks.test.ts`.
 
 ```ts
-import { connect } from "@redeaglestudios/bedrock-mcp-test";
+import { test, expect } from "@redeaglestudios/bedrock-mcp-test";
 
-const client = await connect({ command: "bedrock-mcp" });
-try {
-  const { data } = await client.tools.game_status();
-  console.log(data.running);
-} finally {
-  await client.close();
-}
-```
-
-`connect` accepts stdio server parameters or an SDK transport. It rejects a different
-server name or version. Pass environment variables explicitly in `env` if your launcher needs
-more than the SDK forwards. Every tool has typed arguments. The server supplies input schemas
-only, so replies expose JSON fields as unknown and images as buffers. Tool failures throw.
-
-## Write a scenario
-
-A test exports a function and its name. The runner invokes the same function for both builds.
-Use trusted scripts and packs only. A scenario has all the permissions of the Node process.
-
-```ts
-import { test } from "@redeaglestudios/bedrock-mcp-test";
-
-export default test("pick up an item", async ({ game }) => {
-  await game.sterileWorld();
-  await game.checkpoint("empty", { imageThreshold: 0.01 });
-  await game.command("give @s apple");
-  await game.wait(1000);
-  await game.checkpoint("apple", { imageThreshold: 0.01 });
+test("place a block", async ({ player, world }) => {
+  await player.equip("minecraft:gold_block");
+  await player.place([0, -61, 3]);
+  await expect(world.block([0, -60, 3])).toHaveBlock("minecraft:gold_block");
 });
 ```
 
-Call `sterileWorld()` once at the start. It resets the player and inventory, removes non-player
-entities, disables mob spawning, drops, daylight, weather changes and random ticks, sets noon
-and clear skies, warms up held items and starts recording with game audio. Each replay starts
-at (0.5, -60, 0.5) facing south. The builds share a session and world. Reset any blocks,
-scores or persistent pack data your test changes. Use `game.tools.action_sequence` for timed
-inputs. A checkpoint reads state first and then captures a frame, blocks and log entries.
-These reads take time, so allow movement to settle where timing matters.
+```sh
+npx bedrock-mcp-test run blocks.test.ts
+npx playwright show-report
+```
 
-A checkpoint name must be unique and contain 1 to 48 letters, digits, underscores or hyphens.
-The optional second argument accepts the following fields.
+Each test launches a dedicated game with a disposable profile, generates a seed 42
+flat world with cheats and grass at Y = −61, installs the Bridge and checkpoint scripts
+inside that world, clears mobs and inventory, sets noon and clear weather, warms up
+held items and records game audio. The creative player starts at [0.5, -60, 0.5]
+looking south (+Z). Coordinates are numeric tuples [x, y, z]. Use integer block positions and decimal actor positions. Both fill corners are inclusive. Slots start at zero. Run trusted
+tests and packs only. On a shared PC, use the lock shared by every game client,
+for example `flock "$GAME_LOCK" npx bedrock-mcp-test run blocks.test.ts`.
 
-| Field | Meaning |
+## Examples
+
+```ts
+import { test, expect } from "@redeaglestudios/bedrock-mcp-test";
+
+test("ride a pig", async ({ player, world }) => {
+  const pig = await world.spawn("minecraft:pig", [0, -60, 3]);
+  await player.equip("minecraft:saddle");
+  await player.interact(pig);
+  await player.sit(pig);
+  await expect(player).toBeRiding(pig);
+  await player.hold("forward", { seconds: 2 });
+  await player.dismount();
+});
+
+test("pick up an item", async ({ player, tools }) => {
+  await player.give("minecraft:apple");
+  await expect(player).toHaveItem("minecraft:apple");
+  await tools.item_drop({ quantity: 1 });
+  await expect(player).not.toHaveItem("minecraft:apple");
+  await player.moveTo([0.5, -60, 3.5]);
+  await expect(player).toHaveItem("minecraft:apple");
+});
+```
+
+Use a separate file for comparisons. The [example exports](https://github.com/RedEagleStudios/bedrock-mcp/tree/main/packages/client/examples)
+contain two packs with the same UUID. Their marker function places gold or diamond.
+
+```ts
+import { test, expect } from "@redeaglestudios/bedrock-mcp-test";
+
+test("marker", async ({ world }) => {
+  const position = [0, -59, 4] as const;
+  const block = world.block(position);
+  if (!(await block.read()).air) await world.setBlock(position, "minecraft:air");
+  await expect(block).toHaveBlock("minecraft:air");
+  await expect(world).toMatchBase("empty", { blocks: [position] });
+  await world.command("function marker");
+  await world.command("playsound random.orb @s ~ ~ ~ 1 1");
+  await expect(block).not.toHaveBlock("minecraft:air");
+  await expect(world).toMatchBase("marker", { blocks: [position] });
+});
+```
+
+`npx bedrock-mcp-test run marker.test.ts --base base --head head` runs the same
+body three times in one game, as Playwright steps named base, repeat and head.
+Reset blocks and persistent pack data your test changes. A difference between
+the two baselines marks that checkpoint flaky. Other changed checkpoints fail
+the test. The HTML report includes screenshots, state, pixel differences and
+side-by-side video. Setup failures trigger one fresh lease, then skip the test.
+The JSONL reporter records attempts in bedrock-runs.jsonl. Plain tests can use
+`--head` alone. Repeat a flag for each exported behavior or resource pack.
+
+## Upgrade a saved world
+
+Use both flags and `test.use({ mode: "update" })` in a dedicated test file.
+The body runs once. The save, handles and player survive the pack change.
+
+```ts
+import { test, expect } from "@redeaglestudios/bedrock-mcp-test";
+test.use({ mode: "update" });
+test("keep chest contents", async ({ world }) => {
+  const chest = world.block([1, -60, 2]);
+  await world.setBlock(chest.position, "minecraft:chest");
+  await chest.put(0, "minecraft:apple", 3);
+  await world.updateToHead({ reopen: true });
+  await expect(chest).toHaveItem("minecraft:apple", 3);
+});
+```
+
+## API
+
+| Fixture | Methods |
 | --- | --- |
-| `blocks` | Up to 32 loaded positions as `{ x, y, z }`. Compare block IDs and permutation states. |
-| `positionTolerance` | Maximum Euclidean distance in blocks for player and entity positions. Defaults to zero. |
-| `imageThreshold` | Maximum image difference from 0 to 1. Defaults to zero. |
+| world | spawn(type, position), entity(type or {type, name?, id?, near?, radius?}), block(position), setBlock(position, type), fill(from, to, type), command(text), time(value), weather(value), drops(), rejoin(), updateToHead({reopen?}) |
+| Entity | read(), resolve(), inventory(). Reads resolve the selector each time. |
+| Block | read(), inventory(), put(slot, item, count?) |
+| player | read(), lookAt(entity or position), moveTo(position), hold(direction, {seconds}), jump(seconds?), sneak(seconds?), use(), attack(entity), interact(entity), sit(entity), dismount(), mount(), place(against, face?), break(position), give(item, count?), equip(item, slot?), select(slot), inventory(), gamemode(mode) |
+| game | command(text), reload(packs?), logs(), state(), tools |
+| tools | Generated MCP calls such as tools.player_get() or tools.block_inspect({location:{x,y,z}}), returning data and images |
+| expect | toExist(), toHaveBlock(id), toHaveItem(id, minimum?), toBeRiding(entity), toBeNear(position, radius?), toHaveHealth(value), toHaveNoContentErrors(), toMatchBase(name, {blocks?, positionTolerance?, imageThreshold?}), expect.poll(callback) |
 
-The checkpoint pack reads the player, riding type and nearby entities together. It counts
-non-player entities within 32 blocks and rejects more than 256. The Bridge reads inventory
-separately. Matching uses type and position
-with a one-to-one assignment. Rotation, dimension, riding type, inventory and content errors
-compare exactly. The visual score averages absolute channel changes across 8×8 pixel cells,
-weighted by Rec. 709 luminance coefficients. It can miss small details. Use block and inventory
-checks for changes whose gameplay meaning is independent of their size on screen.
+Use namespaced item and block IDs. Use `expect.poll(() => world.drops())` for
+nearby dropped stacks before pickup, or assert the item in player inventory
+afterward. `player.gamemode("survival")` enables normal mining drops.
+Use `test.use({ clean: false, warmUp: false, record: false })` to opt out.
+Override `spawnPoint`, `time`, `weather`, `gamerules` or `noise` individually.
 
-## Build and test from source
+### UI checks
 
-From the [repository](https://github.com/RedEagleStudios/bedrock-mcp) root, run the following commands.
-
-```sh
-cargo build --locked -p bedrock-mcp -j4
-cd packages/client
-npm ci
-BEDROCK_MCP_BIN=../../target/debug/bedrock-mcp npm run build
-npm test
+```ts
+test("pause menu", async ({ screen }) => {
+  await screen.open("pause");
+  const resume = screen.getByText("Resume Game");
+  await expect(resume).toBeVisible();
+  await resume.hover();
+  await expect(resume).toHaveContrast(2);
+  await expect(screen.region({ x: 0, y: 0, width: 320, height: 180 }))
+    .toMatchBase("corner", { mask: [{ x: 0, y: 0, width: 40, height: 20 }] });
+  await resume.click();
+});
 ```
 
-The build reads every page of `tools/list` with the official MCP SDK and generates tool argument
-types in the ignored `src/generated.ts`. Rebuild after changing a tool. Tests use a simulated MCP
-server and FFmpeg. They need no game.
+| Fixture | Methods |
+| --- | --- |
+| screen | open("inventory" or "pause" or "settings" or "chat"), open("chest" or "furnace", position), open("trade", entity), close(), names(), getByText(label), getByName(name), region(rect) |
+| Screen, region or lazy element | png(mask?), bounds(), hover(), click() |
+| expect | toBeOpen(name) on screens, toBeVisible(), toHaveContrast(ratio), toHaveNoMissingTextures(), toMatchBase(name, {mask?, imageThreshold?}) on regions |
 
-## Run the marker example from source
+Use screen pixels at 1280 × 720. Masks are relative to the crop. Text uses
+exact case-insensitive matches, with English OCR when the control tree is
+unavailable. Names require a readable UI tree. Some slots and custom controls
+have no label or name. Use a region for those. A chest or furnace must be within
+reach. Trading requires a willing trader within reach. Keep it still while aiming. Screen recognition depends on the
+game build, layout, input bindings and language. Contrast compares the 5th and
+95th percentiles of luminance. The texture check flags bright magenta pixels,
+including intentional ones. Neither check understands what the artwork means.
 
-Build the Bridge with `bun install --frozen-lockfile && rgl run build` in `mc/bridge`. Supply an
-empty flat world template with seed 42, grass at Y = -61, and cheats enabled. Use two dedicated
-Linux test profiles, one per possible attempt. Keep the game stopped and run one client at a
-time. Each profile root contains two files.
+### Configuration and results
 
-- `shared-path` holds the absolute path of the profile's Shared `com.mojang` directory.
-- `start-server` is an executable that configures this profile's environment and runs
-  `exec bedrock-mcp`. Its launcher must use that same profile. Linux headless runs need gamescope.
+Save project defaults in `bedrock.config.ts`.
 
-Use unused profiles only. The runner writes options, pack copies and a throwaway world named
-`Scenario`. It refuses linked or populated world and development pack directories. It copies
-the Bridge and bundled checkpoint pack into the test world only. Make sure the test account
-uses the same settings, development packs and worlds as Shared. A separate account folder
-with default options can leave automation disabled. The runner enables unencrypted WebSockets
-for local automation and file logging in the disposable profile. It disables clouds, learning
-prompts and tips, sets FOV to 60 and render distance to 96 blocks. Frames and clips must be 1280×720.
+```ts
+import { defineConfig } from "@redeaglestudios/bedrock-mcp-test";
 
-From this directory, pass a new output directory, template, exported Bridge folder and both
-profile roots. Use fresh profiles and an unused output path each time.
-
-```sh
-node --import tsx examples/run.ts "$OUT" "$TEMPLATE" "$BRIDGE" "$FIRST" "$SECOND"
+export default defineConfig({
+  testDir: "./tests",
+  expect: { timeout: 8000 },
+  use: {
+    spawnPoint: [0.5, -60, 0.5],
+    gamerules: { doMobSpawning: false },
+    // Map a resource pack header UUID to one of its subpack folder names.
+    subpacks: {},
+  },
+});
 ```
 
-The [marker test](https://github.com/RedEagleStudios/bedrock-mcp/blob/main/packages/client/examples/marker.test.ts) expects an empty checkpoint followed by a changed
-block at `marker`. Base places gold and head places diamond. Both play the same sound
-to check the audio track. Set `CONTROL=1` to run base as head.
-The example exits with 0 for pass, 1 for regression and 2 for a neutral result.
+Use `test.use` for file or suite overrides. The runner uses one worker. Put
+repeatable setup inside the test body. Playwright hooks run once around the
+whole test. `mode: "single"` runs just one pass, `mode: "compare"` is the
+default, and `mode: "update"` starts on base for an in-place upgrade.
+`noise: false` skips the second base pass. Without a base, checkpoints
+only attach evidence. Assertions retry using Playwright's expect timeout.
+Checkpoints compare after the final pass. The report includes the underlying
+state and the largest changed fraction in an 80 × 80 pixel tile. The default
+`imageThreshold` is 0.15. Positions must match exactly unless you specify
+`positionTolerance` in blocks. World checkpoints inspect the listed blocks,
+the player, inventory, content errors and up to 256 nearby entities within
+32 blocks. Region checkpoints compare pixels only.
 
-## Read results and supply hosts
+For a dedicated remote host, set `use.host.lease(attempt, budget)` in the config.
+Return a `Lease` with `start()` and `stop()`. Start returns a `Host` with
+`server` (MCP stdio parameters or transport), `gpu` (host label), `base` and
+`head` (pack paths on that host). Supply `pull(remote, local)` for recordings
+and optionally `menu: {pid, world}` for a game your lease already launched.
+The host prepares a disposable profile and world. Use `flatWorld(directory)`
+and `prepareWorld({shared, template, bridge, base})` on that host, with the
+embedded Bridge files from `bedrock-mcp bridge-files`. The fixture calls
+`stop()` on success, failure and partial startup. Return `{cost}` from stop.
+Enforce the budget and an independent shutdown deadline at the provider.
+Each attempt gets half of `costCap` (default and maximum 1 per test).
+Use a fresh host for the retry. The default local launcher supports Linux.
+For other platforms supply a dedicated lease.
 
-`run(test, options)` takes a repository label, two refs, an output directory, a ledger path and
-a lease factory. See [the example](https://github.com/RedEagleStudios/bedrock-mcp/blob/main/packages/client/examples/run.ts). Each lease supplies an isolated host with
-exported base and head pack folders. Their manifest UUIDs must match. The runner uses
-`game_reload` before each replay. For a remote server, prepare the disposable profile there
-with `prepareWorld`, omit `host.profile`, use server-side pack paths and provide
-`pull(remote, local)` for recordings. If a dedicated launcher already started Minecraft and
-left it at the main menu, pass `menu: { pid, world }` with the expected process ID and the
-throwaway world's folder ID. The runner checks the process ID and leaves the world on
-success. The lease must stop the host, including when a test fails.
-
-The factory receives an attempt index and a budget of USD 0.50 per attempt. Enforce that cap and
-a shutdown deadline at the host provider. Allocate only in `start`. Make `stop` safe after a
-partial start and return the actual cost. It runs even after a setup error. Shutdown failure
-stops retries. Supply a different host on retry.
-
-Each attempt writes one JSON line to the ledger. A failed setup, missing audio, rejected capture
-or unclean baseline gets one retry and then a neutral result. With `noise: true`, a second base
-replay identifies flaky checkpoints. They appear in orange and do not count toward regressions.
-The per-attempt directory contains state JSON, PNGs, individual recordings, `report.json` and
-`comparison.mp4`. The red labels show changed checkpoints. Audio mixes both recordings. Only
-state and screenshot comparisons determine regressions. Keep artifacts outside source control.
+For direct MCP calls, use `const client = await connect()` and close it in a
+`finally` block with `await client.close()`. Tool arguments come from the server
+at package build time. The client checks its server version on connection.
+Fixture reads validate their state at runtime. Tools without a specialized
+reply schema expose JSON data and an array of image buffers.

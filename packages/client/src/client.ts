@@ -8,13 +8,21 @@ import { serverVersion, type Arguments } from "./generated.js";
 
 export type { Arguments };
 export { serverVersion };
-export type Reply = { data: Record<string, unknown>; images: Buffer[] };
+import { schemas } from "./schema.js";
+import { z } from "zod";
+type Output<K> = K extends keyof typeof schemas
+  ? z.output<(typeof schemas)[K]>
+  : { [key: string]: z.infer<ReturnType<typeof z.json>> };
+export type Reply<K extends keyof Arguments> = {
+  data: Output<K>;
+  images: Buffer[];
+};
 export type Tools = {
   [K in keyof Arguments]: (
     ...args: {} extends Arguments[K]
       ? [args?: Arguments[K]]
       : [args: Arguments[K]]
-  ) => Promise<Reply>;
+  ) => Promise<Reply<K>>;
 };
 
 export async function connect(
@@ -53,7 +61,10 @@ export async function connect(
             )?.text;
             if (reply.isError) throw Error(`${name} failed. ${message}`);
             return {
-              data: message ? JSON.parse(message) : {},
+              data: (Object.hasOwn(schemas, name)
+                ? schemas[name as keyof typeof schemas]
+                : z.record(z.string(), z.json())
+              ).parse(message ? JSON.parse(message) : {}),
               images: reply.content
                 .filter((part) => part.type === "image")
                 .map((part) => Buffer.from(part.data, "base64")),

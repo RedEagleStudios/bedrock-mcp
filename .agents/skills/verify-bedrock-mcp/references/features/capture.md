@@ -16,6 +16,7 @@
 
 ## Driving it with bedrock-mcp
 
+- Use `await expect(world).toMatchBase("after action")` in a comparison test. Open the Playwright HTML report for the diff and video with sound.
 - Check `unstable_status {}` and `frame_capture {}`. Run `video_start {"audio":true}`, perform the action and call `video_stop {}`.
 - Use the returned path with `video_analyze`. Compare `timeline_read {}` with playback. Check audio stream presence and listen for the trigger.
 - Run `camera_set {"perspective":"third_person_back"}` and check `camera_get {}`. After a free camera path use `camera_play {"release":true}` and restore the initial view.

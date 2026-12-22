@@ -35,12 +35,16 @@ system.beforeEvents.startup.subscribe((event) => {
           dimension: player.dimension.id,
           yaw: rotation.y,
           pitch: rotation.x,
+          mountId:
+            player.getComponent(EntityComponentTypes.Riding)?.entityRidingOn
+              .id ?? null,
           riding:
             player.getComponent(EntityComponentTypes.Riding)?.entityRidingOn
               .typeId ?? null,
         },
 
         entities: entities.map((entity) => ({
+          drop: describeDrop(entity),
           type: entity.typeId,
           location: entity.location,
         })),
@@ -48,3 +52,8 @@ system.beforeEvents.startup.subscribe((event) => {
     },
   );
 });
+
+function describeDrop(entity) {
+  const stack = entity.getComponent(EntityComponentTypes.Item)?.itemStack;
+  return stack ? { id: stack.typeId, amount: stack.amount } : null;
+}
