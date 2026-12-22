@@ -116,7 +116,8 @@ node --import tsx examples/run.ts "$OUT" "$TEMPLATE" "$BRIDGE" "$FIRST" "$SECOND
 ```
 
 The [marker test](https://github.com/RedEagleStudios/bedrock-mcp/blob/main/packages/client/examples/marker.test.ts) expects an empty checkpoint followed by a changed
-block at `marker`. Base places gold and head places diamond. Set `CONTROL=1` to run base as head.
+block at `marker`. Base places gold and head places diamond. Both play the same sound
+to check the audio track. Set `CONTROL=1` to run base as head.
 The example exits with 0 for pass, 1 for regression and 2 for a neutral result.
 
 ## Read results and supply hosts
