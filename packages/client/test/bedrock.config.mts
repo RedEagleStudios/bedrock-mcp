@@ -18,20 +18,31 @@ export default defineConfig({
           { name: "bedrock-mcp", version: serverVersion },
           { capabilities: { tools: {} } },
         );
+        const ocr = process.env.SIMULATION === "recovered";
+        let connected = false,
+          joins = 0;
         let head = false,
           reloads = 0;
         const calls: Record<string, () => unknown> = {
           game_status: () => ({ running: true, pid: 12 }),
           game_launch: () => ({ pid: 12, already_running: true }),
-          world_open: () => ({}),
-          automation_connect: () => ({}),
+          world_open: () => ({
+            waited: { detail: { source: ocr ? "ocr" : "screens" } },
+          }),
+          automation_connect: () => {
+            connected = true;
+            return {};
+          },
           world_leave: () => ({}),
-          game_reload: () => ({ world_back: true }),
+          game_reload: () => {
+            connected = !ocr;
+            return { world_back: connected };
+          },
           content_log_read: () => ({ entries: [], cursor: "1" }),
           scene_reset: () => ({ ok: true, warm_up: { done: true } }),
           input_send: () => ({}),
           command_execute: () => ({
-            ok: true,
+            ok: connected,
             status_message: JSON.stringify({
               player: {
                 dimension: "overworld",
@@ -55,6 +66,16 @@ export default defineConfig({
           })),
         }));
         server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+          if (
+            params.name === "automation_connect" &&
+            process.env.SIMULATION === "rejoin" &&
+            ++joins === 2
+          ) {
+            return {
+              isError: true,
+              content: [{ type: "text", text: "Socket disconnected" }],
+            };
+          }
           if (params.name === "game_reload") {
             reloads++;
             head =

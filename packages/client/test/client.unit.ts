@@ -191,6 +191,7 @@ test("runs real Playwright against a simulated MCP host", (t) => {
     recovered: ["setup failure", "passed"],
     noise: ["flaky"],
     update: ["passed"],
+    rejoin: ["setup failure", "setup failure"],
   };
   for (const [mode, expected] of Object.entries(outcomes)) {
     const path = join(dir, mode);

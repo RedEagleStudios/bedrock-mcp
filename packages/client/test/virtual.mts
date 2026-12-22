@@ -1,5 +1,5 @@
 import { test, expect } from "../dist/index.js";
-if (process.env.SIMULATION === "update") {
+if (["update", "rejoin"].includes(process.env.SIMULATION!)) {
   test.use({ mode: "update" });
   test("upgrade the same world", async ({ world }) => {
     const block = world.block([0, 0, 0]);

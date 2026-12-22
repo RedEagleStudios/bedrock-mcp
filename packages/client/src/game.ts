@@ -38,6 +38,7 @@ export class Game {
     readonly config: Options,
     readonly head: string[],
     readonly folder: string,
+    private readonly ocr = false,
   ) {}
   async command(command: string) {
     const { data } = await this.tools.command_execute({ command });
@@ -46,13 +47,31 @@ export class Game {
   }
   async reload(packs = this.head) {
     if (!packs.length) throw Error("Supply exported packs for reload");
-    const { data } = await this.tools.game_reload({ packs });
-    if (!data.world_back) throw new SetupError("World did not reopen");
+    const { data } = await this.tools.game_reload({
+      packs,
+      timeout_ms: this.ocr ? 20000 : undefined,
+    });
+    if (data.world_back) return;
+    if (!this.ocr) throw new SetupError("World did not reopen");
+    // With only OCR, reload loses its sole in-world signal when the socket
+    // closes. Confirm the new connection with a live checkpoint before use.
+    try {
+      await this.tools.automation_connect();
+      await this.state();
+    } catch (error) {
+      throw new SetupError(
+        "Could not confirm the world after reload. " + String(error),
+      );
+    }
   }
   async rejoin() {
-    await this.tools.world_leave();
-    await this.tools.world_open({ name: this.folder });
-    await this.tools.automation_connect();
+    try {
+      await this.tools.world_leave();
+      await this.tools.world_open({ name: this.folder });
+      await this.tools.automation_connect();
+    } catch (error) {
+      throw new SetupError("Could not rejoin the test world. " + String(error));
+    }
   }
   async logs() {
     const { data } = await this.tools.content_log_read({

@@ -61,6 +61,19 @@ export const schemas = {
   game_launch: z
     .object({ pid: z.number(), already_running: z.boolean() })
     .loose(),
+  world_open: z
+    .object({
+      waited: z
+        .object({
+          detail: z
+            .object({ source: z.string().optional() })
+            .loose()
+            .optional(),
+        })
+        .loose()
+        .optional(),
+    })
+    .loose(),
   game_reload: z.object({ world_back: z.boolean() }).loose(),
   entity_interact: action,
   attack: action,

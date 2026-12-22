@@ -93,8 +93,10 @@ export class Session {
       await prepareMenu(tools);
     }
     const folder = host.menu?.world ?? "Scenario";
+    let ocr = false;
     try {
-      await tools.world_open({ name: folder });
+      const { data } = await tools.world_open({ name: folder });
+      ocr = data.waited?.detail?.source === "ocr";
       await tools.automation_connect();
     } catch (error) {
       // Preserve the original startup failure even when the game has exited.
@@ -108,7 +110,7 @@ export class Session {
         });
       throw error;
     }
-    this.game = new Game(tools, dir, o, host.head, folder);
+    this.game = new Game(tools, dir, o, host.head, folder, ocr);
   }
   async alive() {
     try {
