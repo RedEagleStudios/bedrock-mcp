@@ -418,7 +418,9 @@ mod tests {
         let file = f._dir.path().join("file");
         std::fs::write(&file, []).unwrap();
         let path = file.join("read.png");
+        session.lock.chat_until = Some(clock.now() + Duration::from_secs(1));
         let deadline = clock.now() + Duration::from_millis(100);
+        // wait_until text passes its deadline. ui_click reads once per scroll.
         let _ = session.capture_within(&window, &path, None, Some(deadline));
         assert_eq!(clock.elapsed(), Duration::ZERO);
         let _ = session.capture(&window, &path, None);
@@ -441,6 +443,14 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(clock.elapsed(), Duration::from_secs(7));
         assert_eq!(banners(&f.game).len(), 3);
+
+        // A still inside a recording leaves the recording in charge.
+        session.quiet_capture();
+        let _ = session.capture_screenshot(&window, &path, Some(960), true);
+        assert!(session.lock.quiet);
+        assert_eq!(banners(&f.game).len(), 3);
+        session.resume_banner();
+        assert_eq!(banners(&f.game).len(), 4);
     }
 
     #[test]

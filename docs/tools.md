@@ -1391,7 +1391,7 @@ Choose one subject. The camera fits its bounds to the window, saves one PNG per 
 - Vanilla commands have no passenger or attack flag. A nearby actor within five blocks prevents posing. Disable holding for scripted combat.
 - Named views use a held mob, the player or a directional block state. Other blocks face the player. Side means right.
 - Unverified views use the camera bearing in degrees from +Z towards -X. front_symmetry is the overlap of the silhouette and its reflection, from 0 to 1. This can reject a turned body but cannot distinguish every front from a back.
-- Captures wait up to 3.5 seconds for an active input-lock banner to fade. F9 remains active. After connection, waits up to 12 seconds for the chat notice to fade.
+- The whole set waits once for an active input-lock banner to fade (up to 3.5 seconds). F9 remains active. After connection, waits up to 12 seconds for the chat notice to fade.
 - With one block, checks for a matching door or plant half, bed end or adjacent same-facing chest. Chest pairing is inferred. Use to for exact bounds or when names are localized.
 - Block shots without a size override use a wide view to measure the visible centre and correct once. A disconnected companion or busy background may need explicit bounds.
 - Custom mobs get a wide test shot. The server compares the centre with the background on each row, then adjusts once. Busy backgrounds can defeat the comparison.
@@ -1429,7 +1429,7 @@ Use this to see the game screen, or with ocr to read its text.
 
 Saves the game window's own buffer as a full-size PNG and returns it inline, scaled to max_width. It works while the window is hidden or covered (not minimized) and never shows other windows.
 
-- Waits up to 3.5 seconds for an active input-lock banner to fade. After connecting, the server waits up to 12 seconds for its chat notice to fade.
+- Pictures wait up to 3.5 seconds for the input-lock banner and up to 12 seconds for the connection notice to fade. Text reads (ocr: true, inline: false) skip both waits.
 - Captured with grim -T on Hyprland, elsewhere from the newest frame the agent copies from the game.
 - OCR matches the game's pixel fonts (Mojangles, Minecraft Seven/Ten/Five) from the installation, so it reads UI text exactly but not world signs, icons, textures, vector-font text (Noto, non-Latin scripts) or other overlays.
 - ocr with inline: false costs far fewer tokens than an image; take an image for layout, colours or anything visual.
