@@ -886,7 +886,7 @@ impl Session {
         });
         let frames = platform::frame_file(pid, unix_millis(self.clock.wall()));
         self.wait_for_chat();
-        self.quiet_capture()?;
+        self.quiet_capture();
         let mut notes = Vec::new();
         let restore_fps = platform::desktop()
             .raise_hidden_fps(hidden_fps)
@@ -983,7 +983,7 @@ impl Session {
         deadline: Option<Instant>,
     ) -> Result<Option<Vec<u8>>> {
         let video = self.recording.as_mut().is_some_and(Recording::running);
-        self.quiet_capture()?;
+        self.quiet_capture();
         let result = self.capture_buffer(window, path, max_width, deadline);
         if !video {
             self.resume_banner();

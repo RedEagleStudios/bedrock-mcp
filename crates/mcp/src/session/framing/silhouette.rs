@@ -12,7 +12,7 @@ pub(super) struct Shape {
     pub cut: bool,
 }
 
-pub(super) fn measure(path: &Path) -> Result<Option<Shape>> {
+pub(super) fn measure(path: &Path, block: bool) -> Result<Option<Shape>> {
     let image = ocr::Image::open(path).map_err(|e| Error::msg(e.to_string()))?;
     let width = image.width() as usize;
     let height = image.height() as usize;
@@ -47,7 +47,35 @@ pub(super) fn measure(path: &Path) -> Result<Option<Shape>> {
             mask[y * cols + x] = (0..3).any(|c| (color[c] - bg[c]).abs() > 42);
         }
     }
+    if block {
+        trim_horizon(&mut mask, cols, rows);
+    }
     Ok(component(mask, cols, rows))
+}
+
+// The sky/ground boundary can connect a thin strip all the way from
+// the image edge to a block. Stop at the first solid column.
+fn trim_horizon(mask: &mut [bool], cols: usize, rows: usize) {
+    for right in [false, true] {
+        for i in 1..cols / 2 {
+            let x = if right { cols - 1 - i } else { i };
+            let mut run = 0;
+            let mut thick = false;
+            for y in 0..rows {
+                run = if mask[y * cols + x] { run + 1 } else { 0 };
+                if run >= 3 {
+                    thick = true;
+                    break;
+                }
+            }
+            if thick {
+                break;
+            }
+            for y in 0..rows {
+                mask[y * cols + x] = false;
+            }
+        }
+    }
 }
 
 fn component(mut mask: Vec<bool>, cols: usize, rows: usize) -> Option<Shape> {
@@ -106,6 +134,19 @@ fn component(mut mask: Vec<bool>, cols: usize, rows: usize) -> Option<Shape> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horizon_does_not_make_a_door_touch_the_frame() {
+        let mut pixels = vec![false; 100 * 100];
+        for row in 15..85 {
+            pixels[row * 100 + 40..row * 100 + 60].fill(true);
+        }
+        pixels[2550..2599].fill(true);
+        trim_horizon(&mut pixels, 100, 100);
+        let shape = component(pixels, 100, 100).unwrap();
+        assert!(!shape.cut);
+        assert_eq!(shape.horizontal, 0.);
+    }
 
     #[test]
     fn ignores_background_noise_and_checks_reflected_shape() {

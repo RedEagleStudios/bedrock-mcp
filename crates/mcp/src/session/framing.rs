@@ -646,7 +646,7 @@ impl Setup<'_> {
         let check = path.with_extension("pose.png");
         let result = session
             .capture(self.window, &check, None)
-            .and_then(|_| silhouette::measure(&check));
+            .and_then(|_| silhouette::measure(&check, false));
         let _ = std::fs::remove_file(&check);
         Ok(result?.map(|shape| shape.symmetry))
     }
@@ -748,7 +748,7 @@ impl Setup<'_> {
             let mut measured = false;
             let check_front = hold.is_some() && angle == Angle::Front;
             let shape = if visual || check_front || flying {
-                silhouette::measure(path)?
+                silhouette::measure(path, s.blocks.is_some())?
             } else {
                 None
             };

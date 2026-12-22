@@ -199,20 +199,15 @@ fn command(world: &World, command: &str) -> Result<()> {
 }
 
 impl Session {
-    // A blank raw message leaves a dark action-bar rectangle. Clear titles
-    // only while our banner is up. Keep checking the physical F9 key.
-    pub(super) fn quiet_capture(&mut self) -> Result<()> {
-        if self.lock.quiet {
-            return Ok(());
-        }
-        if self.lock.banner_shown.is_some() {
-            let world = self.world()?;
-            command(&world, "title @s clear")?;
-            self.lock.banner_shown = None;
-            self.clock.sleep(Duration::from_millis(150));
-        }
+    // Bedrock ignores /title clear for action bars. A blank replacement
+    // leaves a black rectangle. Stop refreshing and let our last notice fade.
+    pub(super) fn quiet_capture(&mut self) {
         self.lock.quiet = true;
-        Ok(())
+        if let Some(shown) = self.lock.banner_shown.take() {
+            let remaining =
+                (shown + Duration::from_millis(3500)).saturating_duration_since(self.clock.now());
+            self.clock.sleep(remaining);
+        }
     }
 
     pub(super) fn resume_banner(&mut self) {
@@ -381,7 +376,7 @@ mod tests {
             .lock()
             .unwrap()
             .iter()
-            .filter(|command| command.starts_with("titleraw") || *command == "title @s clear")
+            .filter(|command| command.starts_with("titleraw"))
             .cloned()
             .collect()
     }
@@ -394,21 +389,23 @@ mod tests {
         f.session.lock.polled = None;
         f.session.check_lock();
         assert!(banners(&f.game).last().unwrap().contains(BANNER));
-        f.session.quiet_capture().unwrap();
+        f.session.lock.banner_shown = Some(Instant::now() - Duration::from_secs(4));
+        f.session.quiet_capture();
         f.session.lock.polled = None;
         f.session.check_lock();
-        assert_eq!(banners(&f.game).last().unwrap(), "title @s clear");
+        assert_eq!(banners(&f.game).len(), 1);
         assert!(f.session.lock.engaged);
         f.session.lock.polled = None;
         f.session.resume_banner();
         assert!(banners(&f.game).last().unwrap().contains(BANNER));
-        f.session.quiet_capture().unwrap();
+        f.session.lock.banner_shown = Some(Instant::now() - Duration::from_secs(4));
+        f.session.quiet_capture();
         f.agent.lock().unwrap().take_over();
         f.session.lock.polled = None;
         f.session.check_lock();
         f.session.resume_banner();
         assert!(f.session.lock.taken_over);
-        assert_eq!(banners(&f.game).last().unwrap(), "title @s clear");
+        assert_eq!(banners(&f.game).len(), 2);
     }
 
     #[test]
